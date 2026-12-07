@@ -84,7 +84,7 @@ proptest = "1"
 # kynos describes natively (its chrono mapping is deprecated: chrono is
 # unmaintained). api/src/temporal.rs converts between the two.
 chrono = { version = "0.4", features = ["serde"] }
-jiff = { version = "0.2", features = ["serde"] }
+jiff = { version = "1.0", features = ["serde"] }
 
 # Config & import/export formats
 toml = "1"
@@ -95,8 +95,8 @@ quick-xml = { version = "0.42", features = ["serialize"] }
 schemars = { version = "1.2", features = ["chrono04", "uuid1"] }
 
 # Metrics
-metrics = "0.24"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 
 # HTTP client (OIDC, notification channels, the AniList extras query). The
 # major cameo and the e2e crate's spargen client also use, so the lock holds
@@ -113,7 +113,7 @@ cameo = { git = "https://github.com/justin13888/cameo", rev = "b956b94a0a737eae2
 
 # Fault-injection tests for the metadata adapter and the mock OIDC issuer.
 wiremock = "0.6"
-metrics-util = { version = "0.20", default-features = false, features = ["debugging"] }
+metrics-util = { version = "0.21", default-features = false, features = ["debugging"] }
 
 # Full DWARF debug info bloats target/ under fast dev/test iteration. Line
 # tables keep file:line in the workspace crates' backtraces; dependency frames
