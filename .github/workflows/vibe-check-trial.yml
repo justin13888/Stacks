@@ -1,4 +1,4 @@
-# Non-required side-by-side trial of vibe-check v0.2.0-rc.1, running next to
+# Non-required side-by-side trial of vibe-check v0.2.0-rc.3, running next to
 # ci.yml without replacing it. Tracked by the "Replace existing CI with
 # vibe-check" issue; nothing here is part of ci-ok or any ruleset.
 name: vibe-check trial
@@ -58,4 +58,4 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run codegen
-      - uses: getkono/vibe-check@decf322ee2615905e007f62b74ebf421f0c61968 # v0.2.0-rc.1
+      - uses: getkono/vibe-check@40403e38b4d810c90c491ac21a7865d6d673ecba # v0.2.0-rc.3
