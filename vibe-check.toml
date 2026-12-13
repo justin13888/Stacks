@@ -1,0 +1,66 @@
+# vibe-check configuration, mirroring .github/workflows/ci.yml for the
+# side-by-side trial of vibe-check v0.2.0-rc.1. Every key is documented by
+# `vibe-check schema`.
+version = 1
+
+# The contract harness (CI's Contract job) exports its spec with cargo and
+# generates its client with orval before tsc and Vitest can run; vibe-check
+# has no step for that, so the package is left to ci.yml.
+ignore-paths = ["web/contract"]
+
+[rust]
+fmt = true
+clippy = true
+# CI runs `cargo test` per crate with default features.
+test = "cargo"
+features = "default"
+# CI does not run rustdoc with warnings denied.
+docs = false
+# CI runs `cargo deny check` (bans, licenses, sources, advisories).
+deny = true
+advisories = true
+# The pinned toolchain is the MSRV; CI has no separate MSRV build.
+msrv = false
+semver = false
+powerset = false
+unused-deps = false
+# CI's coverage job gates api and core at 80% line coverage.
+coverage = 80
+
+[js]
+package-manager = "bun"
+check = "biome"
+# web's tsc needs the gitignored orval client; the trial workflow runs
+# `bun run codegen` in web before vibe-check.
+typecheck = "tsc"
+# One choice covers every scope: e2e's test script is the Playwright suite,
+# which needs the composed stack (CI's E2E job), so no scope runs tests.
+# web's Vitest suite is left to ci.yml.
+test = "none"
+
+[[js.scope]]
+path = "e2e"
+
+[[js.scope]]
+path = "web"
+
+[repo]
+# CI lints PR titles and every commit pushed to master with convco.
+commits = "conventional"
+# CI runs no actionlint, zizmor, shellcheck, taplo, typos or dependable.
+actions = []
+shell = []
+toml = "none"
+typos = false
+deps = "none"
+
+# CI runs `biome format` and `biome lint`; vibe-check runs `biome ci`, which
+# also enforces the organizeImports assist web/biome.json turns on. Existing
+# unsorted imports are pre-existing; only new ones block.
+[baseline]
+"js.biome@web" = true
+
+# CI's `check:openapi`: web/openapi.json must match what the router emits.
+[[repo.freshness]]
+name = "openapi"
+command = ["mise", "run", "gen:openapi"]
