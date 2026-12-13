@@ -42,6 +42,12 @@ jobs:
       # before vibe-check's parallel checks race rustup for it.
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      # vibe-check runs each check with an environment allowlist that drops
+      # DATABASE_URL, and the DB-backed tests panic without it under CI.
+      # Cargo's user config (CARGO_HOME is on the allowlist) hands it to the
+      # test binaries instead; nothing in the repository changes.
+      - name: Hand DATABASE_URL to cargo's test runs
+        run: printf '[env]\nDATABASE_URL = "%s"\n' "$DATABASE_URL" >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       # web's tsc reads the orval client and route tree, which are gitignored
       # and generated from the committed web/openapi.json.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
