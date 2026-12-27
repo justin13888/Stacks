@@ -12,10 +12,12 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 ignore = [
     # The Marvin attack recovers an RSA *private* key from the timing of
-    # operations that use it (decryption, signing). `rsa` reaches Stacks only
-    # through openidconnect, which uses it to verify identity providers'
-    # id_token signatures with their public keys; Stacks holds no RSA private
-    # key and performs no private-key operation. No patched release exists.
+    # operations that use it (decryption, signing). The affected `rsa`
+    # 0.9.10 reaches Stacks only through openidconnect, which uses it to
+    # verify identity providers' id_token signatures with their public keys;
+    # Stacks holds no RSA private key and performs no private-key operation.
+    # rsa 0.10.0 is patched, but openidconnect 4.1.0 requires 0.9, so the fix
+    # is out of reach here. Drop this ignore once openidconnect moves to 0.10.
     { id = "RUSTSEC-2023-0071", reason = "rsa is used for public-key signature verification only (openidconnect id_tokens)" },
     # chrono is unmaintained (no vulnerability). It is load-bearing: core and
     # SeaORM keep chrono by design (jiff is used at the API edge only), and
