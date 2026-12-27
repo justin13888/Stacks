@@ -105,10 +105,10 @@ Register a **confidential web client**:
 | Redirect URI | `https://stacks.example.com/auth/callback` (the web app's route) |
 | Grant | authorization code (PKCE S256) |
 | Scopes | `openid email profile` |
-| Client authentication | client secret (basic or post) |
+| Client authentication | client secret (basic or post), or [a client key](#a-client-key-fapi-20) |
 
-Then set `WW_OIDC_ISSUER`, `WW_OIDC_CLIENT_ID`, `WW_OIDC_CLIENT_SECRET` and
-`WW_OIDC_REDIRECT_URI`. Accounts are identified by issuer and `sub`; the
+Then set `WW_OIDC_ISSUER`, `WW_OIDC_CLIENT_ID`, `WW_OIDC_REDIRECT_URI` and
+either `WW_OIDC_CLIENT_SECRET` or `WW_OIDC_CLIENT_KEY`. Accounts are identified by issuer and `sub`; the
 display name comes from `preferred_username`, then `name`, then the email's
 local part. Stacks never uses the provider's refresh tokens: its sessions last
 `WW_SESSION_TTL_SECS`.
@@ -145,6 +145,56 @@ set `WW_OIDC_INTERNAL_ISSUER` to the API's address: discovery and the token
 exchange use it, and the authorization URL handed to the browser is rewritten
 back onto `WW_OIDC_ISSUER`.
 
+### A client key (FAPI 2.0)
+
+A provider that enforces the FAPI 2.0 Security Profile takes no client secret.
+Give Stacks an Ed25519 key instead, and leave `WW_OIDC_CLIENT_SECRET` unset:
+Stacks does not start with both.
+
+1. Make the key, on one line for `.env`:
+
+   ```bash
+   openssl genpkey -algorithm ed25519 | awk '{printf "%s\\n", $0}'
+   ```
+
+   ```bash
+   WW_OIDC_CLIENT_KEY="-----BEGIN PRIVATE KEY-----\nMC4C…\n-----END PRIVATE KEY-----\n"
+   ```
+
+   Line breaks may be real ones or a written `\n`. Keep it like a password.
+2. Start Stacks. It prints the public half as a JSON Web Key on a line of its
+   own, before it contacts the provider, and again on every start:
+
+   ```bash
+   docker compose logs --no-log-prefix stacks-api | grep '"kty"'
+   ```
+3. Register that line at the provider as the client's key, with the client
+   authentication method `private_key_jwt`.
+
+Every sign-in is then strict. Stacks proves itself with a signed assertion,
+pushes the request to the provider so the browser carries only a reference to
+it, binds the tokens to a key of their own (DPoP), and accepts a callback only
+when its `iss` names your provider. The provider's metadata must list all of
+it, with `EdDSA` for assertions and DPoP proofs, and `PS256`, `ES256` or
+`EdDSA` for id_tokens (`RS256` is refused); Stacks refuses to start and names
+what is missing otherwise. When the provider does not answer at start,
+Stacks starts anyway and checks at the next sign-in. Keep the clocks of both
+machines right: what Stacks signs is valid for about a minute.
+
+- **symbolon.** Put the public half in the app's `keys`, with no `legacy_`
+  setting:
+
+  ```toml
+  [[app]]
+  id = "stacks"
+  name = "Stacks"
+  keys = ['{"alg":"EdDSA","crv":"Ed25519","kid":"…","kty":"OKP","use":"sig","x":"…"}']
+  redirect_uris = ["https://stacks.example.com/auth/callback"]
+  ```
+
+To replace the key, register the new public half beside the old one, change
+`WW_OIDC_CLIENT_KEY` and restart, then remove the old one.
+
 ## 3. Configure and start
 
 ```bash
@@ -158,7 +208,7 @@ At minimum set `STACKS_VERSION`, `POSTGRES_PASSWORD` (before the first
 start: the database keeps the password it was created with; letters, digits
 and `-_.~` only, such as `openssl rand -hex 32`, because compose writes it
 into the API's database URL unencoded, where `@ / : # %` break it),
-`WW_TMDB_API_KEY`, the four `WW_OIDC_*` values, `WW_ADMIN_EMAILS` and
+`WW_TMDB_API_KEY`, the `WW_OIDC_*` values above, `WW_ADMIN_EMAILS` and
 `WW_TRUSTED_PROXY_HOPS=2` (your proxy plus nginx). The full list is under
 [Configuration](#configuration).
 
@@ -221,36 +271,143 @@ server {
 The built-in rate limit (`WW_RATE_LIMIT_PER_MINUTE` per client on `/api/v1`)
 keeps its counters in memory, which suits one API process.
 
-### Notification receivers
+### Notifications
 
-Every user chooses where their webhook and Apprise channels deliver, and the
-API makes the request, so it checks each address it connects to (after DNS
-resolution, on every delivery). It never delivers to loopback, unspecified,
-link-local (including the `169.254.169.254` metadata service and
-`fe80::/10`), multicast, broadcast or reserved addresses, including their
-IPv4-mapped and NAT64 IPv6 forms. It delivers to private networks (RFC 1918,
-`100.64.0.0/10`, `fc00::/7`) only where `WW_NOTIFICATION_ALLOWED_HOSTS`
-allow-lists them. A self-hosted Apprise or ntfy on the LAN or the compose
-network needs an entry, either the host name the channel's URL names or a
-CIDR:
+Stacks can tell a user that a new episode is out or that their import
+is ready to review. You choose how: over Matrix, by email, both, or neither.
+Users choose only which events they hear about, under Settings → Notifications;
+every event starts off. With neither channel configured, that page says so
+and offers nothing.
+
+A user cannot type an address. Both come from your identity provider, at
+each sign-in:
+
+- **Email** is the `email` claim, and only when `email_verified` is `true`.
+- **Matrix** is the claim you name in `WW_MATRIX_ID_CLAIM`, when it holds a
+  Matrix ID such as `@ada:example.org`.
+
+Both are read from the id_token. A user without an address on a channel gets
+nothing there, and their settings page says why. After you add or fix a
+claim, or upgrade from a version without these settings, each user signs out
+and in once.
+
+#### Matrix
+
+Stacks writes as a bot: an ordinary Matrix account you create for it on your
+homeserver.
+
+1. **Create the bot's account.** On Synapse, run this where Synapse runs, and
+   pick a long password. The bot needs no admin rights.
+
+   ```bash
+   register_new_matrix_user -c /data/homeserver.yaml -u stacks --no-admin
+   ```
+
+   With the Matrix Authentication Service, use
+   `mas-cli manage register-user stacks` instead. On another homeserver,
+   register the account as you would any user's.
+
+2. **Get its access token.** Sign in once, as a device of its own:
+
+   ```bash
+   curl https://matrix.example.org/_matrix/client/v3/login \
+     -H "Content-Type: application/json" \
+     -d '{"type": "m.login.password",
+          "identifier": {"type": "m.id.user", "user": "stacks"},
+          "password": "<the password>",
+          "initial_device_display_name": "Stacks"}'
+   ```
+
+   The answer's `access_token` is what Stacks needs. With the Matrix
+   Authentication Service, `mas-cli manage issue-compatibility-token stacks`
+   prints one. Don't copy the token out of a chat app: signing out there
+   ends it.
+
+3. **Map each user's Matrix ID to a claim.** Your identity provider has to
+   put it in the **id_token** Stacks gets, as a top-level string such as
+   `"matrix_id": "@ada:example.org"`. Stacks asks for the scopes
+   `openid email profile`, so tie the claim to one of those.
+
+   - **Keycloak.** Add a user attribute `matrix_id`, one your users cannot
+     edit. On the client's dedicated scope, add a *User Attribute* mapper
+     from it to the claim `matrix_id`, type String, with *Add to ID token* on.
+   - **Authentik.** Create a *Scope Mapping* with the scope name `profile`
+     and the expression
+     `return {"matrix_id": request.user.attributes.get("matrix_id")}`, and add
+     it to the provider's scopes. Keep *Include claims in id_token* on. If all
+     your users are on one homeserver, `f"@{request.user.username}:example.org"`
+     needs no attribute.
+   - **Authelia.** Give the client a claims policy that maps the user's
+     attribute to a custom claim and lists that claim under `id_token`.
+
+   Make sure a user cannot set the value to somebody else's Matrix ID:
+   Stacks believes the provider.
+
+4. **Configure Stacks** and restart it:
+
+   ```sh
+   WW_MATRIX_HOMESERVER_URL=https://matrix.example.org
+   WW_MATRIX_ACCESS_TOKEN=syt_...
+   WW_MATRIX_ID_CLAIM=matrix_id
+   ```
+
+The bot opens one direct room with each user, on the first notification, and
+keeps using it. The user accepts the invitation once. The bot opens another
+room only when it can no longer use the first, for example because it was
+removed from it. It invites a user who left again when there is something new
+to say. The bot has to be allowed to create
+rooms and room aliases, which homeservers allow by default.
+
+**Messages are not end-to-end encrypted.** The homeservers taking part can
+read them: which show has a new episode, and how many titles an import
+matched. This holds even on a homeserver that encrypts new rooms by default
+(`encryption_enabled_by_default_for_room_type` in Synapse): the bot does not
+encrypt what it writes.
+
+#### Email
 
 ```sh
-WW_NOTIFICATION_ALLOWED_HOSTS=apprise,ntfy.lan,192.168.1.0/24
+WW_SMTP_HOST=mail.example.org
+WW_SMTP_FROM=Stacks <stacks@example.org>
+WW_SMTP_USERNAME=stacks@example.org
+WW_SMTP_PASSWORD=...
 ```
 
-A host name entry permits whatever private address that name resolves to; a
-CIDR permits its addresses under any name. Neither lifts the loopback or
-link-local refusal, nor the refusal of the cloud metadata services
-(`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`, `fd20:ce::254`,
-`100.100.100.200`),
-even where an allow-listed block covers them. An entry is a bare host name
-(no port, scheme, brackets, user name or wildcard), an address, or a CIDR;
-anything else fails startup with a message naming the entry. Deliveries follow no redirects (a 3xx is a failed
-delivery) and ignore `HTTP_PROXY` / `HTTPS_PROXY`, since a proxy would
-connect on the API's behalf where the address cannot be checked. A channel's
-test answers only `refused-address`, `timeout`, `http-error` or
-`unreachable`; the receiver's status and the transport error are in the API
-log.
+This signs in over STARTTLS on port 587 and refuses a server that does not
+offer it. Set `WW_SMTP_SECURITY=tls` for a server that speaks TLS from the
+start (port 465). `none` sends everything in the clear, the password too: use
+it only for a relay on the same machine or network. The server's certificate
+is checked against the system's trust store.
+
+The provider decides whether an address is verified. Some providers say
+`email_verified: false` unless told otherwise (Authentik's default `email`
+scope mapping, in recent releases); change the mapping only if you do verify
+the addresses.
+
+#### When a server is down
+
+Stacks checks the credentials when it starts. If a check fails, it logs an
+error and starts anyway, and the Admin page's Notifications tab says what is
+wrong. That tab also shows how many notifications are waiting and the last
+failure. No log line, metric or admin page holds a credential, an address or
+a message.
+
+A notification is stored in the database with the change that caused it, so
+a crash cannot lose one, and none is ever given up on: Stacks tries again
+after longer and longer waits, or after as long as the server asks for, up
+to 24 hours. A server that asks for longer is tried again after those 24
+hours.
+
+When the server is back, what piled up for a user arrives as one message. It
+lists the oldest ones first, up to 16 KiB of text, and ends with "and N more"
+when there were more; those count as delivered, and are not sent again. A
+notification already waiting when its user switches the event off is still
+sent: the switch decides what is stored from then on.
+
+A notification is sent once, with one exception. If Stacks dies after the
+mail server took an email and before Stacks noted it, the email goes out
+again, with the same `Message-ID`. Most mail programs show both. Matrix
+drops the repeat by itself.
 
 ## 4. Observability
 
@@ -272,9 +429,21 @@ log.
   `stacks_http_request_duration_seconds` by `operation` (the OpenAPI
   operationId) and `status`; `stacks_metadata_errors_total` by `provider`,
   `operation` and `class` (`unavailable`, `rate_limited`, …);
-  `stacks_metadata_request_duration_seconds`; and
+  `stacks_metadata_request_duration_seconds`;
   `stacks_metadata_circuit_state` per provider (0 closed, 1 half-open,
-  2 open). See [ADR 0005](https://github.com/justin13888/Stacks/blob/v0.1.0/docs/adr/0005-observability.md).
+  2 open); and, by `channel` (`matrix`, `email`),
+  `stacks_notification_channel_up` (0 or 1), `stacks_notifications_waiting`,
+  `stacks_notifications_delivered_total` and
+  `stacks_notification_failures_total` (with a `reason`). Alert on the first
+  of those being 0. See [ADR 0005](https://github.com/justin13888/Stacks/blob/v0.1.0/docs/adr/0005-observability.md).
+
+  When a server takes the credentials but then refuses to send a message for
+  want of them, `stacks_notification_channel_up` stays 0, and the Admin page
+  shows the channel as "Not working", until a message is delivered. A check that
+  passes does not clear it, because a check sends nothing. While no
+  notification is due, Stacks does not check the channel again either, so the
+  alert can outlast the fix. Restarting Stacks clears it if the check at
+  startup passes, though that does not show that sending works.
 - **Probes.** `GET /healthz` (the process is up; touches nothing) and
   `GET /readyz` (503 while the database is unreachable or migrations are
   pending; also reports each metadata provider's circuit, which never makes
@@ -342,15 +511,13 @@ the `backup` container's `/backups` first, or pipe it to
 
 Settings → Backup & export downloads one JSON document with the account's
 data: entries, every run and play, events, lists in order, tags, blocklist,
-settings, and notification channels with their subscriptions. A channel's
-configuration holds credentials, so it is left out unless a signed-in
-session asks for it (`include_secrets=true`); without it, re-enter each
-channel's secrets after a restore. Settings → Import restores the document,
-after a dry-run preview, into the same or another account or server.
-Scripts use `GET /api/v1/exports/backup` and `POST /api/v1/imports/backup`.
+settings, and which notifications are on. It holds no credentials. Settings →
+Import restores the document, after a dry-run preview, into the same or
+another account or server. A backup from an older Stacks still restores; the
+report names the notification channels it held, which are left out.
 
 It does not hold the import history (each import, its original file and
-its per-row outcomes), sign-in sessions, API tokens, or the shared catalog's
+its per-row outcomes), sign-in sessions, or the shared catalog's
 metadata, which a restore fetches again. Plays logged by an import keep
 their `import` source. Keep a database dump for everything else.
 
@@ -374,6 +541,25 @@ docker compose pull && docker compose up -d
   edited, and every upgrade applies only the ones it adds
   ([ADR 0008](https://github.com/justin13888/Stacks/blob/v0.1.0/docs/adr/0008-database-and-orm.md)). Downgrading across a
   migration means restoring a dump taken before it.
+- **Notification channels.** The version that brought Matrix and email
+  deletes every webhook and Apprise channel users had made, with its stored
+  secrets, and any notification still queued for one. Events a user had
+  switched on stay on. `WW_NOTIFICATION_ALLOWED_HOSTS` no longer does
+  anything. Set up [Notifications](#notifications), then have users sign out
+  and in once so Stacks learns their addresses.
+- **API tokens.** The version that removed them deletes every token. A script
+  that sends one gets a 401 from then on, and nothing replaces it: the only
+  credential is a signed-in browser's session. `WW_METRICS_TOKEN` still works.
+- **Imports.** The version that made an import a plan to adopt changes ones
+  already uploaded. A finished import counts as adopted, and what it did
+  stays; upload the file again to place a row it left unmatched. One still
+  pending or running, or that failed, had been changing the library row by
+  row: those changes stay too, its rows go into the plan, and nothing more
+  is applied until its owner adopts it. Titles it had already written show
+  no difference. A failed one can be adopted once an administrator has
+  retried its job; uploading the file again does as well. A row it had
+  skipped because the title was in the library is planned like the others,
+  and the choice between skip, overwrite and merge is gone.
 - Versions follow semantic versioning; read the release notes
   ([CHANGELOG.md](https://github.com/justin13888/Stacks/blob/master/CHANGELOG.md)) before a minor upgrade while Stacks is
   0.x.
@@ -405,7 +591,8 @@ them with `WW_BIND` / `WW_METRICS_BIND` rather than the config file
 | `WW_TMDB_API_KEY` | yes | — | TMDB credential: a v3 API key or a v4 read access token. |
 | `WW_OIDC_ISSUER` | yes | — | The provider's issuer, as the browser reaches it. |
 | `WW_OIDC_CLIENT_ID` | yes | — | Stacks' client id at the provider. |
-| `WW_OIDC_CLIENT_SECRET` | yes | — | That client's secret. |
+| `WW_OIDC_CLIENT_SECRET` | this or the key | — | That client's secret. |
+| `WW_OIDC_CLIENT_KEY` | this or the secret | — | An Ed25519 private key (PKCS #8 PEM), which turns the strict sign-in on; see [A client key](#a-client-key-fapi-20). |
 | `WW_OIDC_REDIRECT_URI` | yes | `http://localhost:3000/auth/callback` in compose | The web app's `/auth/callback`; `https://` makes the cookie `Secure`. |
 | `WW_OIDC_INTERNAL_ISSUER` | no | — | The issuer as the API reaches it, when different (split horizon). |
 | `WW_ADMIN_EMAILS` | no | — | Comma-separated verified emails made admins at sign-in. |
@@ -417,7 +604,15 @@ them with `WW_BIND` / `WW_METRICS_BIND` rather than the config file
 | `WW_RATE_LIMIT_PER_MINUTE` | no | `600` | Requests per client per minute on `/api/v1`. |
 | `WW_CORS_ALLOWED_ORIGINS` | no | — | Origins allowed with credentials, comma-separated; `*` is refused. |
 | `WW_IMPORT_MAX_BYTES` | no | `10485760` | Largest import upload; the original file is kept, so this bounds storage. |
-| `WW_NOTIFICATION_ALLOWED_HOSTS` | no | — | Host names and CIDRs, comma-separated, whose private-network addresses notification channels may deliver to; see [Notification receivers](#notification-receivers). |
+| `WW_MATRIX_HOMESERVER_URL` | no | — | The homeserver Stacks' Matrix bot is on, as the API reaches it. Set with the two below to send notifications over Matrix; see [Notifications](#notifications). |
+| `WW_MATRIX_ACCESS_TOKEN` | no | — | The bot account's access token. |
+| `WW_MATRIX_ID_CLAIM` | no | — | The id_token claim holding each user's Matrix ID (`@ada:example.org`). |
+| `WW_SMTP_HOST` | no | — | The mail server. Set with `WW_SMTP_FROM` to send notifications by email. |
+| `WW_SMTP_PORT` | no | `587`, `465` for `tls`, `25` for `none` | Its port. |
+| `WW_SMTP_SECURITY` | no | `starttls` | `starttls` (required, never skipped), `tls` (from the first byte), or `none` (a server on a network you trust). |
+| `WW_SMTP_USERNAME` | no | — | The account to sign in with; needs the password too. Unset sends without signing in. |
+| `WW_SMTP_PASSWORD` | no | — | That account's password. |
+| `WW_SMTP_FROM` | no | — | The sender, `stacks@example.com` or `Stacks <stacks@example.com>`. |
 | `WW_JOB_RETENTION_DAYS` | no | `30` | Days a completed background job is kept; the job runner prunes older ones at start and daily. `0` keeps them forever. |
 | `WW_FAILED_JOB_RETENTION_DAYS` | no | `90` | Days a failed background job is kept, so its error stays readable and retryable from the admin jobs view; `0` keeps them forever. Pending and running jobs are never pruned. |
 | `WW_METADATA_CONNECT_TIMEOUT_SECS` | no | `3` | Connect timeout per TMDB / AniList attempt. |
@@ -427,8 +622,8 @@ them with `WW_BIND` / `WW_METRICS_BIND` rather than the config file
 | `WW_LOG_LEVEL` | no | `info` | Log filter. |
 | `WW_CONFIG_FILE` | no | `config.toml` | Optional TOML file the environment overrides. |
 
-There is no application secret to generate: sessions and API tokens are
-random values stored hashed.
+There is no application secret to generate: sessions are random
+values stored hashed.
 
 ### Compose
 
@@ -451,18 +646,37 @@ secret. It is for trying Stacks and for the e2e suite only; never expose it.
 
 - **The API exits with `missing required environment variable`.** Set the
   named variable in `.env`.
+- **The API exits with `unsupported identity provider`.** The provider cannot
+  do the strict sign-in `WW_OIDC_CLIENT_KEY` asks for; the message names what
+  its metadata lacks. Use a client secret there.
 - **Sign-in answers 400 `sign-in-failed`.** The attempt expired (10 minutes)
   or was replayed, or the id_token failed verification (the API log says
   which). Start again; check the issuer matches the `iss` claim exactly.
 - **Sign-in answers 502 `identity-provider-unavailable`.** The API cannot
   reach the provider; set `WW_OIDC_INTERNAL_ISSUER` if it needs a different
-  address than the browser.
+  address than the browser. With a client key, it may also have refused the
+  request: check that the public key is registered (the API log says which).
 - **Sign-in loops back to the sign-in page.** The cookie was dropped: serve
   over HTTPS when `WW_OIDC_REDIRECT_URI` is `https://`.
+- **The API exits with `… go together`, or names a `WW_MATRIX_*` or
+  `WW_SMTP_*` variable.** That channel is half configured, or a value is not
+  what it should be. Wrong credentials never stop the API: look at Admin →
+  Notifications.
+- **A user has no address under Settings → Notifications.** The id_token from
+  their last sign-in had no usable claim. Fix the provider's mapping (the API
+  log says when `WW_MATRIX_ID_CLAIM` holds something that is no Matrix ID),
+  then have them sign out and in.
 - **403 on the Admin page.** Add your verified email to `WW_ADMIN_EMAILS` and
   sign in again.
 - **Everyone is rate-limited together.** Raise `WW_TRUSTED_PROXY_HOPS` to the
   number of proxies in front of the API.
+- **An import is slow, or waits.** TMDB and AniList each limit how many
+  requests an address may make, and AniList's limit is often 30 a minute, so
+  a MyAnimeList list takes about eleven minutes per hundred titles. Stacks
+  sends every request to a provider through one limiter that follows what the
+  provider reports, lets searches and pages go before imports, and waits out
+  a refusal without failing the import. The import page says when it goes on.
+  Each API process keeps its own count, so run one per public address.
 - **Titles show "may be out of date".** A metadata provider is failing; see
   `stacks_metadata_errors_total` and the API log. The library keeps working.
 - **`stacks-api` stays unhealthy.** `docker compose logs stacks-api`; a

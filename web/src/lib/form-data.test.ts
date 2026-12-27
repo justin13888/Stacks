@@ -6,13 +6,10 @@ describe("multipartFormData", () => {
     const file = new File(["[]"], "watchlist.json", {
       type: "application/json",
     });
-    const form = multipartFormData({
-      source: "tmdb_json",
-      conflict_strategy: null,
-      file,
-    });
+    const upload = { source: "tmdb_json", note: null, file } as const;
+    const form = multipartFormData(upload);
     expect(form.get("source")).toBe("tmdb_json");
-    expect(form.has("conflict_strategy")).toBe(false);
+    expect(form.has("note")).toBe(false);
     expect(form.get("file")).toBeInstanceOf(Blob);
   });
 

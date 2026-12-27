@@ -16,6 +16,7 @@ async fn serve(env: &support::Env) -> String {
     let db = env.db.db.clone();
     let app = api::app::App {
         auth: Arc::new(env.auth(&db)),
+        channels: env.channels.clone(),
         db,
         metadata: Arc::new(env.metadata.clone()),
         settings: Arc::new(settings.clone()),
@@ -67,6 +68,7 @@ async fn sign_in(idp: &MockIdp, base: &str, subject: &str) -> client::Client {
             client::types::NewSession {
                 code: "good-code".into(),
                 state,
+                iss: client::Nullable::Absent,
             },
         )
         .await
@@ -147,11 +149,7 @@ async fn sign_in_search_track_watch_and_export() {
 
     // Export. The backup is a file in the Stacks backup format, which the
     // API describes as JSON and docs/backup-format.schema.json details.
-    let backup = me
-        .export_backup(client::ExportBackupParams::default())
-        .await
-        .expect("a backup")
-        .into_inner();
+    let backup = me.export_backup().await.expect("a backup").into_inner();
     let backup: stacks_core::import_export::backup::Backup =
         serde_json::from_value(serde_json::to_value(backup).expect("JSON"))
             .expect("a Stacks backup document");
@@ -161,34 +159,4 @@ async fn sign_in_search_track_watch_and_export() {
         .find(|t| t.name == "Fight Club")
         .expect("the tracked title is in the backup");
     assert!(backup.entries.iter().any(|e| e.title_id == fight_club.id));
-}
-
-/// The request encodes, the server creates the channel, and the
-/// `ChannelConfig` in the response, an inline discriminated union, decodes
-/// (spargen 0.5 could not: getkono/spargen#1001, fixed in spargen 0.6).
-#[tokio::test]
-async fn a_notification_channel_round_trips() {
-    let idp = MockIdp::start().await;
-    let Some(env) = support::Env::with_issuer(&idp.issuer()).await else {
-        return;
-    };
-    let base = serve(&env).await;
-    let me = sign_in(&idp, &base, "ada").await;
-
-    let channel = me
-        .create_notification_channel(client::types::NewChannelBody {
-            name: "hook".into(),
-            enabled: client::Nullable::Absent,
-            config: client::types::NewChannelConfig::Webhook(Box::new(
-                client::types::NewChannelConfigWebhookRequired {
-                    r#type: client::types::NewChannelConfigWebhookType::Webhook,
-                    url: "https://hooks.example.com/stacks".into(),
-                }
-                .into(),
-            )),
-        })
-        .await
-        .expect("a channel")
-        .into_inner();
-    assert_eq!(channel.name, "hook");
 }

@@ -33,9 +33,13 @@ use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use stacks_core::auth::AuthService;
 use stacks_core::auth::oidc::{OidcHttp, OidcProvider};
-use stacks_core::config::models::{AuthConfig, OidcConfig};
-use stacks_core::entity::enums::{Role, Scope};
+use stacks_core::config::models::{
+    AuthConfig, ClientCredential, MatrixConfig, NotificationsConfig, OidcConfig, SmtpConfig,
+    SmtpSecurity,
+};
+use stacks_core::entity::enums::Role;
 use stacks_core::entity::{session, user};
+use stacks_core::notifications::Channels;
 use uuid::Uuid;
 
 /// How long [`Env::stalling_client`]'s server waits for a body's next frame.
@@ -70,28 +74,41 @@ pub fn settings() -> Settings {
     }
 }
 
+/// Both notification channels, on ports nothing listens on.
+pub fn channels() -> Arc<Channels> {
+    let config = NotificationsConfig {
+        matrix: Some(MatrixConfig {
+            homeserver_url: "http://127.0.0.1:9".into(),
+            access_token: "syt_hush".into(),
+            id_claim: "matrix_id".into(),
+        }),
+        smtp: Some(SmtpConfig {
+            host: "127.0.0.1".into(),
+            port: 9,
+            security: SmtpSecurity::None,
+            credentials: Some(("stacks".into(), "hush-mail".into())),
+            from: "stacks@example.test".into(),
+        }),
+    };
+    Arc::new(Channels::new(&config).unwrap())
+}
+
 pub struct Env {
     pub db: db::TestDb,
     pub metadata: MockMetadata,
     pub coverage: Coverage,
     pub document: Document,
+    /// None configured, until a suite sets some.
+    pub channels: Arc<Channels>,
     oidc: OidcConfig,
 }
 
-/// A signed-in account and its credentials.
+/// A signed-in account.
 #[derive(Clone, Debug)]
 pub struct TestUser {
     pub user: user::Model,
     /// The session cookie's value.
     pub session: String,
-    /// A token holding `read` only.
-    pub read: String,
-    /// A token holding `write` only.
-    pub write: String,
-    /// A token holding `read` and `write`.
-    pub read_write: String,
-    /// A token holding `admin`, for an administrator.
-    pub admin: Option<String>,
 }
 
 impl TestUser {
@@ -103,16 +120,11 @@ impl TestUser {
 /// Credentials on a request.
 pub trait Credentials: Sized {
     fn session(self, user: &TestUser) -> Self;
-    fn bearer(self, token: &str) -> Self;
 }
 
 impl<C> Credentials for TestRequest<'_, C> {
     fn session(self, user: &TestUser) -> Self {
         self.cookie(api::security::SESSION_COOKIE, &user.session)
-    }
-
-    fn bearer(self, token: &str) -> Self {
-        self.header("authorization", &format!("Bearer {token}"))
     }
 }
 
@@ -123,6 +135,18 @@ impl Env {
 
     /// An environment whose sign-ins go to `issuer`.
     pub async fn with_issuer(issuer: &str) -> Option<Self> {
+        Self::with_oidc(OidcConfig {
+            issuer: issuer.to_owned(),
+            client_id: idp::CLIENT_ID.to_owned(),
+            credential: ClientCredential::Secret(idp::CLIENT_SECRET.to_owned()),
+            redirect_uri: idp::REDIRECT_URI.to_owned(),
+            internal_issuer: None,
+        })
+        .await
+    }
+
+    /// An environment that signs in as `oidc` says.
+    pub async fn with_oidc(oidc: OidcConfig) -> Option<Self> {
         let db = db::TestDb::new().await?;
         let document = api::app::router(&settings())
             .openapi_as(SpecVersion::V3_1)
@@ -132,13 +156,8 @@ impl Env {
             metadata: MockMetadata::default(),
             coverage: Coverage::new(),
             document,
-            oidc: OidcConfig {
-                issuer: issuer.to_owned(),
-                client_id: idp::CLIENT_ID.to_owned(),
-                client_secret: idp::CLIENT_SECRET.to_owned(),
-                redirect_uri: idp::REDIRECT_URI.to_owned(),
-                internal_issuer: None,
-            },
+            channels: Arc::default(),
+            oidc,
         })
     }
 
@@ -154,13 +173,17 @@ impl Env {
                 session_ttl_secs: 3600,
                 admin_emails: vec!["root@example.test".into()],
             },
-            Arc::new(OidcProvider::new(
-                OidcConfig {
-                    issuer: issuer.to_owned(),
-                    ..self.oidc.clone()
-                },
-                http,
-            )),
+            Arc::new(
+                OidcProvider::new(
+                    OidcConfig {
+                        issuer: issuer.to_owned(),
+                        ..self.oidc.clone()
+                    },
+                    http,
+                )
+                .expect("a usable client credential")
+                .reading_matrix_id(Some(idp::MATRIX_ID_CLAIM.to_owned())),
+            ),
         )
     }
 
@@ -174,6 +197,7 @@ impl Env {
     fn app(&self, db: DatabaseConnection, auth: AuthService, settings: Settings) -> App {
         App {
             auth: Arc::new(auth),
+            channels: self.channels.clone(),
             db,
             metadata: Arc::new(self.metadata.clone()),
             settings: Arc::new(settings),
@@ -199,12 +223,12 @@ impl Env {
     }
 
     /// A client of a service whose database fails every query, except that
-    /// its credential store can still authenticate `credential` callers.
+    /// its credential store can still authenticate a session.
     ///
     /// Every operation's own queries fail, so this is how each declared 500
     /// is exercised without a fault hook in the server.
-    pub async fn degraded_client(&self, credential: db::Credential) -> TestClient<App> {
-        let restricted = self.db.restricted_pool(credential).await;
+    pub async fn degraded_client(&self) -> TestClient<App> {
+        let restricted = self.db.restricted_pool().await;
         let app = self.app(
             self.db.closed_pool().await,
             self.auth(&restricted),
@@ -245,7 +269,7 @@ impl Env {
         })
     }
 
-    /// A new account with a session and one token per scope set.
+    /// A new account with a session.
     pub async fn user(&self, role: Role) -> TestUser {
         let db = &self.db.db;
         let id = Uuid::now_v7();
@@ -254,6 +278,8 @@ impl Env {
             oidc_issuer: Set(self.oidc.issuer.clone()),
             oidc_subject: Set(id.to_string()),
             email: Set(Some(format!("{id}@example.test"))),
+            email_verified: Set(true),
+            matrix_id: Set(None),
             display_name: Set(format!("user-{}", &id.simple().to_string()[..8])),
             role: Set(role),
             settings: Set(serde_json::json!({})),
@@ -278,36 +304,10 @@ impl Env {
         .insert(db)
         .await
         .expect("insert a session");
-        let auth = self.auth(db);
-        let token = |scopes: &'static [Scope]| {
-            let auth = &auth;
-            let user = &user;
-            async move {
-                auth.create_api_token(user, "test", scopes, None)
-                    .await
-                    .expect("create a token")
-                    .1
-            }
-        };
-        let read = token(&[Scope::Read]).await;
-        let write = token(&[Scope::Write]).await;
-        let read_write = token(&[Scope::Read, Scope::Write]).await;
-        let admin = if role == Role::Admin {
-            Some(token(&[Scope::Read, Scope::Write, Scope::Admin]).await)
-        } else {
-            None
-        };
-        TestUser {
-            user,
-            session,
-            read,
-            write,
-            read_write,
-            admin,
-        }
+        TestUser { user, session }
     }
 
-    /// Deactivate an account, so its credentials are genuine and refused.
+    /// Deactivate an account, so its session is genuine and refused.
     pub async fn deactivate(&self, user: &TestUser) {
         stacks_core::user::UserService::new(self.db.db.clone())
             .deactivate(user.id())

@@ -93,17 +93,17 @@ const ALL_TIME: Stats = {
   ],
 };
 
-function statsServer() {
+/** `of` is the stats of one year. */
+function statsServer(
+  of = (year: number): Stats => (year === YEAR ? FULL : { ...EMPTY, year }),
+) {
   return mockApi((request) => {
     const url = new URL(request.url);
     const path = url.pathname.replace(/^\/api\/v1/, "");
     if (path === "/sessions/current") return json(makeSession());
     if (path === "/stats") {
       const year = url.searchParams.get("year");
-      if (!year) return json(ALL_TIME);
-      return json(
-        Number(year) === YEAR ? FULL : { ...EMPTY, year: Number(year) },
-      );
+      return json(year ? of(Number(year)) : ALL_TIME);
     }
     return undefined;
   });
@@ -173,20 +173,7 @@ describe("stats", () => {
   });
 
   test("a year without scores or dated plays says so", async () => {
-    mockApi((request) => {
-      const url = new URL(request.url);
-      const path = url.pathname.replace(/^\/api\/v1/, "");
-      if (path === "/sessions/current") return json(makeSession());
-      if (path === "/stats") {
-        return json({
-          ...EMPTY,
-          year: YEAR,
-          watch_time_minutes: 90,
-          movie_plays: 1,
-        });
-      }
-      return undefined;
-    });
+    statsServer((year) => ({ ...EMPTY, year, movie_plays: 1 }));
     renderApp(`/stats?year=${YEAR}`);
     await screen.findByRole("region", { name: `${YEAR} totals` });
     expect(
@@ -254,6 +241,16 @@ describe("stats", () => {
     expect(
       screen.getByRole("heading", { name: "Your library by category" }),
     ).toBeInTheDocument();
+  });
+
+  test("an empty library says so in place of its charts", async () => {
+    statsServer((year) => ({ ...EMPTY, year, by_category: [], by_status: [] }));
+    renderApp("/stats?year=2024");
+    for (const name of ["Your library by category", "Your library by status"]) {
+      const card = await screen.findByRole("region", { name });
+      expect(card).toHaveTextContent("Your library is empty.");
+      expect(within(card).queryByRole("figure")).not.toBeInTheDocument();
+    }
   });
 
   test("the year selector asks for that year", async () => {
@@ -341,6 +338,7 @@ describe("charts in both themes", () => {
     document.documentElement.dataset.theme = theme;
     const { container } = render(
       <HorizontalBars
+        empty="None"
         label="Genres"
         unit="titles"
         data={[
@@ -361,6 +359,8 @@ describe("charts in both themes", () => {
         (l) => l.textContent,
       ),
     ).toEqual(["5", "2"]);
+    // A caption sits outside its table's box: only an ancestor clips it.
+    expect(screen.getByRole("table").parentElement).toHaveClass("sr-only");
     // Recharts numbers its ids per render; they say nothing about the look.
     const svg = container
       .querySelector("[data-chart]")

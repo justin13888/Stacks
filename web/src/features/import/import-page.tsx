@@ -18,7 +18,7 @@ import { isActive, SOURCE_LABELS, STATUS_LABELS } from "./sources";
 const HISTORY_POLL_MS = 5000;
 
 export interface ImportSearch {
-  /** The import being watched or resolved. */
+  /** The import being watched or gone over. */
   import?: string;
 }
 
@@ -59,7 +59,7 @@ export function ImportPage({
     <>
       <PageHeader
         title="Import"
-        description="Bring your history from MyAnimeList or TMDB, or restore a Stacks backup."
+        description="Bring your history from MyAnimeList, MyDramaList or TMDB, or restore a Stacks backup."
       />
       <SettingsNav />
       <div className="flex flex-col gap-6">
@@ -102,7 +102,7 @@ function ImportHistory({
           className="py-6"
           icon={<History />}
           title="No imports yet"
-          description="Imports you run show here, so you can come back to resolve their rows."
+          description="Imports you run show here, so you can come back to review and adopt them."
         />
       ) : (
         <>
@@ -119,9 +119,10 @@ function ImportHistory({
                   </span>
                   <Meta>
                     {STATUS_LABELS[item.status]} ·{" "}
-                    {formatInstant(item.created_at)} · {item.counts.applied}{" "}
-                    matched, {item.counts.unmatched} unmatched,{" "}
-                    {item.counts.failed} failed, {item.counts.skipped} skipped
+                    {formatInstant(item.created_at)} ·{" "}
+                    {item.counts.matched + item.counts.applied} matched,{" "}
+                    {item.counts.unmatched} unmatched, {item.counts.failed}{" "}
+                    failed, {item.counts.set_aside} set aside
                   </Meta>
                 </div>
                 <Button
@@ -131,7 +132,7 @@ function ImportHistory({
                   aria-label={`Open import from ${formatInstant(item.created_at)}`}
                   onClick={() => onOpen(item.id)}
                 >
-                  {item.counts.unmatched > 0 ? "Resolve" : "Open"}
+                  {item.status === "planned" ? "Review" : "Open"}
                 </Button>
               </li>
             ))}

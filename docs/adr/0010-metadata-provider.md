@@ -34,20 +34,46 @@ provider was down.
   suite drives the real adapter against wiremock.
 - **Every call is bounded and classified.** Per-attempt connect and request
   timeouts (`WW_METADATA_CONNECT_TIMEOUT_SECS`,
-  `WW_METADATA_REQUEST_TIMEOUT_SECS`), a 25 s deadline over retries, cameo's
-  retry policy, a token-bucket pacer per provider under its documented rate
-  limit, and a circuit breaker per provider (five consecutive health
+  `WW_METADATA_REQUEST_TIMEOUT_SECS`), a 25 s deadline over retries, bounded
+  retries, one rate limiter per provider (below), and a circuit breaker per provider (five consecutive health
   failures open it; a probe after the cooldown closes it). Failures become a
   `MetadataErrorKind` (`not_found`, `rate_limited` with its Retry-After,
   `unavailable`, `bad_upstream_response`, `misconfigured`, `unsupported`),
   are counted in `stacks_metadata_errors_total{provider, operation, class}`
   and logged, and map to RFC 9457 problems (404, 503 with `Retry-After`,
   502/503 `upstream-*`). Nothing is `?`'d into a 500.
+- **One limiter per provider owns its budget** (amended for #178;
+  [`core/src/media/pacer.rs`](../../core/src/media/pacer.rs)). Every request
+  takes a slot from it in one place, the `call` envelope
+  (`core/src/media/provider/call.rs`), which also does all waiting and
+  retrying: cameo's own limiter and retries are switched off, so one cameo
+  call is one request, and Stacks' own AniList queries spend the same budget.
+  The providers differ only in their settings (TMDB 40 per 10 s, AniList 30
+  per minute to start with).
+  - It counts requests in a trailing window, starts at the configured rate
+    and follows `X-RateLimit-Limit` and `X-RateLimit-Remaining`. A 429 stops
+    all requests until `Retry-After` (or `X-RateLimit-Reset`; without either,
+    one window, doubling) and lowers the rate by a quarter; each clean window
+    wins a tenth back. cameo passes on only a refusal's `Retry-After`, so the
+    other headers are read from Stacks' own queries, one of which follows
+    every AniList detail call.
+  - A request a person waits for goes before a job's. Jobs use
+    `MetadataProvider::background`, which spreads its requests evenly, leaves
+    a tenth of the budget free, and gets a turn after four requests overtook
+    it. A person's request waits at most the 25 s deadline and is then
+    `rate_limited`; a job's waits up to five minutes, and past that its job
+    comes back when the limit allows, without spending an attempt.
+  - An import hands its turn on after five minutes, so notifications and
+    other imports are not held up for the hours a long list takes.
+  - The limiter is in memory, one per process. Several API replicas behind
+    one address each count for themselves and meet through refusals.
 - **The catalog snapshot is the fallback.** Every tracked title has a
   `media` row (plus seasons and episodes). A read that cannot reach the
   provider serves the snapshot marked `stale`, listings name the failed
   provider in `degraded`, and the web app shows a stale banner. The hourly
-  `metadata_refresh` job refreshes snapshots with backoff per title.
+  `metadata_refresh` job refreshes snapshots with backoff per title. While
+  one provider limits it, it goes on with the other's titles, then comes
+  back when the limit has passed, within the hour.
 - **Provider-correct routing.** AniList titles never go to TMDB; operations a
   provider cannot do (a movie's seasons, an airing feed on TMDB) are
   `unsupported` without a request. AniList lists no seasons, so an AniList

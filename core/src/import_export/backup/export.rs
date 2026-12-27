@@ -14,29 +14,21 @@ use uuid::Uuid;
 
 use crate::entity::{
     blocklist, entry_event, entry_tag, library_entry, list, list_item, media, media_ref,
-    notification_channel, notification_subscription, play, tag, user, watch_run,
+    notification_preference, play, tag, user, watch_run,
 };
 use crate::import_export::error::ImportExportError;
 use crate::lists::filter::read_stored;
 use crate::media::catalog;
 
 use super::format::{
-    Backup, Blocked, Channel, Entry, EntryTag, EpisodeRef, Event, FORMAT, FORMAT_VERSION, List,
-    ListItem, Play, Profile, Run, Subscription, Tag, Title, TitleRef,
+    Backup, Blocked, Entry, EntryTag, EpisodeRef, Event, FORMAT, FORMAT_VERSION, List, ListItem,
+    NotificationSwitch, Play, Profile, Run, Tag, Title, TitleRef,
 };
-
-/// What a backup includes beyond the defaults.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ExportOptions {
-    /// Include notification channel configurations, which hold credentials.
-    pub include_secrets: bool,
-}
 
 /// Everything `user_id` owns, as a backup document.
 pub async fn export_backup(
     db: &DatabaseConnection,
     user_id: Uuid,
-    options: ExportOptions,
 ) -> Result<Backup, ImportExportError> {
     let txn = db
         .begin_with_config(
@@ -44,16 +36,12 @@ pub async fn export_backup(
             Some(AccessMode::ReadOnly),
         )
         .await?;
-    let backup = read(&txn, user_id, options).await?;
+    let backup = read(&txn, user_id).await?;
     txn.commit().await?;
     Ok(backup)
 }
 
-async fn read<C: ConnectionTrait>(
-    db: &C,
-    user_id: Uuid,
-    options: ExportOptions,
-) -> Result<Backup, ImportExportError> {
+async fn read<C: ConnectionTrait>(db: &C, user_id: Uuid) -> Result<Backup, ImportExportError> {
     let owner = user::Entity::find_by_id(user_id)
         .one(db)
         .await?
@@ -117,14 +105,9 @@ async fn read<C: ConnectionTrait>(
         .order_by(blocklist::Column::Id, Order::Asc)
         .all(db)
         .await?;
-    let channels = notification_channel::Entity::find()
-        .filter(notification_channel::Column::UserId.eq(user_id))
-        .order_by(notification_channel::Column::Id, Order::Asc)
-        .all(db)
-        .await?;
-    let subscriptions = notification_subscription::Entity::find()
-        .filter(notification_subscription::Column::UserId.eq(user_id))
-        .order_by(notification_subscription::Column::Id, Order::Asc)
+    let switches = notification_preference::Entity::find()
+        .filter(notification_preference::Column::UserId.eq(user_id))
+        .order_by(notification_preference::Column::Id, Order::Asc)
         .all(db)
         .await?;
 
@@ -225,27 +208,12 @@ async fn read<C: ConnectionTrait>(
             }
         })
         .collect();
-    let mut subs_by_channel: HashMap<Uuid, Vec<Subscription>> = HashMap::new();
-    for s in subscriptions {
-        subs_by_channel
-            .entry(s.channel_id)
-            .or_default()
-            .push(Subscription {
-                id: s.id,
-                event_type: s.event_type,
-                enabled: s.enabled,
-                config: s.config.and_then(object),
-                created_at: s.created_at,
-                updated_at: s.updated_at,
-            });
-    }
 
     Ok(Backup {
         format: FORMAT.to_owned(),
         format_version: FORMAT_VERSION,
         exported_at: chrono::Utc::now(),
         generator: concat!("stacks ", env!("CARGO_PKG_VERSION")).to_owned(),
-        secrets_included: options.include_secrets,
         user: Some(Profile {
             id: owner.id,
             display_name: owner.display_name,
@@ -293,31 +261,17 @@ async fn read<C: ConnectionTrait>(
                 updated_at: b.updated_at,
             })
             .collect(),
-        notification_channels: channels
+        notifications: switches
             .into_iter()
-            .map(|c| Channel {
-                subscriptions: subs_by_channel.remove(&c.id).unwrap_or_default(),
-                id: c.id,
-                channel_type: c.channel_type,
-                name: c.name,
-                enabled: c.enabled,
-                config: if options.include_secrets {
-                    object(c.config)
-                } else {
-                    None
-                },
-                created_at: c.created_at,
-                updated_at: c.updated_at,
+            .map(|s| NotificationSwitch {
+                id: s.id,
+                event_type: s.event_type,
+                enabled: s.enabled,
+                created_at: s.created_at,
+                updated_at: s.updated_at,
             })
             .collect(),
     })
-}
-
-fn object(v: serde_json::Value) -> Option<serde_json::Map<String, serde_json::Value>> {
-    match v {
-        serde_json::Value::Object(map) => Some(map),
-        _ => None,
-    }
 }
 
 /// The rows `query` selects for each bounded chunk of `ids`, in order.

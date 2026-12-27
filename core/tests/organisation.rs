@@ -469,7 +469,7 @@ async fn tag_names_trim_colours_are_checked_and_counts_skip_the_trash() {
 /// follows its tag into a second account a backup is restored into.
 #[tokio::test]
 async fn a_smart_list_names_its_owners_tags() {
-    use stacks_core::import_export::backup::{self, ExportOptions, RestoreOptions};
+    use stacks_core::import_export::backup::{self, RestoreOptions};
     let t = test_db!();
     let db = &t.db;
     let (ada, bob) = (common::user(db).await, common::user(db).await);
@@ -512,10 +512,7 @@ async fn a_smart_list_names_its_owners_tags() {
     svc.update_list(ada.id, list.id, keep(serde_json::json!([rest.id])))
         .await
         .unwrap();
-    let options = ExportOptions {
-        include_secrets: false,
-    };
-    let doc = backup::export_backup(db, ada.id, options).await.unwrap();
+    let doc = backup::export_backup(db, ada.id).await.unwrap();
     let eve = common::user(db).await;
     let bytes = serde_json::to_vec(&doc).unwrap();
     backup::restore(db, eve.id, &bytes, RestoreOptions::default())

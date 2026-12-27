@@ -11,11 +11,11 @@
 //! The adapter bounds and classifies every call:
 //!
 //! - explicit connect and request timeouts per provider, plus a deadline over
-//!   the whole call including cameo's retries;
-//! - cameo's [`RetryPolicy`] (bounded, jittered; 429 and 5xx and transport
-//!   errors only, honouring `Retry-After`) and a per-provider [`RateLimit`],
-//!   plus a limiter of Stacks' own for its own AniList queries;
-//! - a [`CircuitBreaker`] per provider;
+//!   the whole call including its retries;
+//! - one adaptive, priority-aware limiter per provider ([`super::pacer`]),
+//!   which every request takes a slot from. cameo's own limiter and retries
+//!   are off, so one cameo call is one request;
+//! - a circuit breaker per provider;
 //! - routing on [`MediaId::provider`]: an AniList id never reaches TMDB, and
 //!   a capability the provider lacks is [`MetadataErrorKind::Unsupported`]
 //!   without any request;
@@ -23,7 +23,7 @@
 //!   `stacks_metadata_errors_total{provider,operation,class}`, with every call
 //!   timed in `stacks_metadata_request_duration_seconds{provider,operation,outcome}`.
 
-use std::time::Duration;
+use std::sync::Arc;
 
 use cameo::providers::anilist::{AnimeSort, AnimeStatus};
 use cameo::providers::tmdb::TvSortBy;
@@ -32,17 +32,18 @@ use cameo::{
     RateLimit, RecommendationProvider, RetryPolicy, SearchProvider, SeasonProvider, TimeWindow,
     TmdbClient, TmdbConfig, UnifiedSearchResult,
 };
+use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use thiserror::Error;
 
 use crate::entity::enums::Category;
 
-use super::breaker::{BreakerState, CircuitBreaker};
+use super::breaker::BreakerState;
 use super::catalog::MediaSnapshot;
 use super::error::{MetadataError, MetadataErrorKind, Operation, UnavailableCause};
 use super::id::{MediaId, MediaKind, Provider};
 use super::models::{EpisodeInfo, MediaDetails, MediaWithUserState, SeasonInfo};
-use super::pacer::Pacer;
+use super::pacer::Priority;
 use super::{anilist, mapping};
 
 mod call;
@@ -52,6 +53,7 @@ mod settings;
 
 pub use settings::{ANILIST_URL, ProviderSettings, RateSettings, RetrySettings};
 
+use call::{Upstream, map_title, unsupported};
 use message::sanitize;
 
 /// A discovery feed.
@@ -203,6 +205,19 @@ pub trait MetadataProvider: Send + Sync {
     fn circuits(&self) -> Vec<(Provider, BreakerState)> {
         Vec::new()
     }
+
+    /// This provider for background work: its requests give way to the ones
+    /// people wait for, and wait out a rate limit instead of failing. `None`
+    /// for an implementation that makes no difference, which is the default.
+    fn background(&self) -> Option<Arc<dyn MetadataProvider>> {
+        None
+    }
+
+    /// Until when `provider`'s rate limit holds background requests back,
+    /// when that is long enough to tell a person about.
+    fn waiting_until(&self, _provider: Provider) -> Option<DateTime<Utc>> {
+        None
+    }
 }
 
 /// The future every [`MetadataProvider`] method returns.
@@ -213,18 +228,19 @@ pub type MetadataFuture<'a, T> = BoxFuture<'a, Result<T, MetadataError>>;
 #[error("metadata provider configuration: {0}")]
 pub struct ProviderConfigError(String);
 
-/// [`MetadataProvider`] over cameo's TMDB and AniList clients.
+/// [`MetadataProvider`] over cameo's TMDB and AniList clients. Clones share
+/// each provider's limiter and breaker.
+#[derive(Clone)]
 pub struct CameoProvider {
     tmdb: TmdbClient,
     anilist: AniListClient,
     /// Stacks' own AniList requests (the extras and episode-count queries).
     extras_http: reqwest::Client,
-    /// Paces `extras_http`, which cameo's rate limiter does not see.
-    extras_rate: Pacer,
     anilist_url: String,
-    tmdb_breaker: CircuitBreaker,
-    anilist_breaker: CircuitBreaker,
-    call_deadline: Duration,
+    tmdb_upstream: Arc<Upstream>,
+    anilist_upstream: Arc<Upstream>,
+    /// Who this handle's calls are for.
+    priority: Priority,
 }
 
 impl CameoProvider {
@@ -234,12 +250,9 @@ impl CameoProvider {
         tmdb_credential: &str,
         settings: &ProviderSettings,
     ) -> Result<Self, ProviderConfigError> {
-        let retry = RetryPolicy::new(
-            settings.retry.max_retries,
-            settings.retry.base_delay,
-            settings.retry.max_delay,
-        );
-        let rate = |r: RateSettings| RateLimit::per(r.max_requests, r.per);
+        // One cameo call must be one request, which `call` takes a slot for:
+        // pacing and retrying are its alone.
+        let (retry, unpaced) = (RetryPolicy::disabled(), RateLimit::Unlimited);
 
         // v4 read-access tokens are JWTs; a 32-hex-char string is a v3 key.
         let mut tmdb_config = if tmdb_credential.len() <= 40 && !tmdb_credential.contains('.') {
@@ -251,7 +264,7 @@ impl CameoProvider {
             .with_connect_timeout(settings.connect_timeout)
             .with_request_timeout(settings.request_timeout)
             .with_retry(retry)
-            .with_rate_limit(rate(settings.tmdb_rate));
+            .with_rate_limit(unpaced);
         if let Some(lang) = &settings.tmdb_language {
             tmdb_config = tmdb_config.with_language(lang.clone());
         }
@@ -269,7 +282,7 @@ impl CameoProvider {
                 .with_connect_timeout(settings.connect_timeout)
                 .with_request_timeout(settings.request_timeout)
                 .with_retry(retry)
-                .with_rate_limit(rate(settings.anilist_rate)),
+                .with_rate_limit(unpaced),
         )
         .map_err(|e| ProviderConfigError(e.to_string()))?;
 
@@ -284,11 +297,10 @@ impl CameoProvider {
             tmdb,
             anilist,
             extras_http,
-            extras_rate: Pacer::new(settings.anilist_extras_rate),
             anilist_url,
-            tmdb_breaker: CircuitBreaker::new(Provider::Tmdb, settings.breaker),
-            anilist_breaker: CircuitBreaker::new(Provider::AniList, settings.breaker),
-            call_deadline: settings.call_deadline,
+            tmdb_upstream: Arc::new(Upstream::new(Provider::Tmdb, settings)),
+            anilist_upstream: Arc::new(Upstream::new(Provider::AniList, settings)),
+            priority: Priority::Interactive,
         })
     }
 }
@@ -340,7 +352,7 @@ impl MetadataProvider for CameoProvider {
                     MetadataErrorKind::NotFound,
                 ));
             };
-            self.call(Provider::AniList, Operation::Extras, async {
+            self.call(Provider::AniList, Operation::Extras, || async {
                 let found = self
                     .anilist
                     .find_by_mal_id(mal_id)
@@ -364,6 +376,18 @@ impl MetadataProvider for CameoProvider {
             .map(|p| (p, self.circuit_state(p)))
             .collect()
     }
+
+    fn background(&self) -> Option<Arc<dyn MetadataProvider>> {
+        Some(Arc::new(Self {
+            priority: Priority::Background,
+            ..self.clone()
+        }))
+    }
+
+    fn waiting_until(&self, provider: Provider) -> Option<DateTime<Utc>> {
+        Utc::now()
+            .checked_add_signed(chrono::Duration::from_std(self.upstream(provider).pause()?).ok()?)
+    }
 }
 
 impl CameoProvider {
@@ -376,7 +400,7 @@ impl CameoProvider {
         let page = page.max(1);
         let mut results = match provider {
             Provider::Tmdb => {
-                self.call(provider, Operation::Search, async {
+                self.call(provider, Operation::Search, || async {
                     SearchProvider::search_multi(&self.tmdb, query, Some(page))
                         .await
                         .map_err(classify)
@@ -384,7 +408,7 @@ impl CameoProvider {
                 .await?
             }
             Provider::AniList => {
-                self.call(provider, Operation::Search, async {
+                self.call(provider, Operation::Search, || async {
                     SearchProvider::search_multi(&self.anilist, query, Some(page))
                         .await
                         .map_err(classify)
@@ -416,7 +440,7 @@ impl CameoProvider {
         let mut title = match (id.provider, id.kind) {
             (Provider::Tmdb, MediaKind::Movie) => {
                 let d = self
-                    .call(id.provider, Operation::Details, async {
+                    .call(id.provider, Operation::Details, || async {
                         DetailProvider::movie_details(&self.tmdb, &cid)
                             .await
                             .map_err(classify)
@@ -427,7 +451,7 @@ impl CameoProvider {
             }
             (Provider::Tmdb, MediaKind::Show) => {
                 let d = self
-                    .call(id.provider, Operation::Details, async {
+                    .call(id.provider, Operation::Details, || async {
                         DetailProvider::tv_show_details(&self.tmdb, &cid)
                             .await
                             .map_err(classify)
@@ -438,7 +462,7 @@ impl CameoProvider {
             }
             (Provider::AniList, MediaKind::Movie) => {
                 let d = self
-                    .call(id.provider, Operation::Details, async {
+                    .call(id.provider, Operation::Details, || async {
                         DetailProvider::movie_details(&self.anilist, &cid)
                             .await
                             .map_err(classify)
@@ -448,7 +472,7 @@ impl CameoProvider {
             }
             (Provider::AniList, MediaKind::Show) => {
                 let d = self
-                    .call(id.provider, Operation::Details, async {
+                    .call(id.provider, Operation::Details, || async {
                         DetailProvider::tv_show_details(&self.anilist, &cid)
                             .await
                             .map_err(classify)
@@ -461,8 +485,18 @@ impl CameoProvider {
             // Best effort: the title is complete without the extras, and a
             // failure here is already counted and logged by `call`.
             let extras = self
-                .call_paced(Operation::Extras, self.anilist_extras(id.numeric))
+                .call(id.provider, Operation::Extras, || {
+                    self.anilist_extras(id.numeric)
+                })
                 .await;
+            // A job comes back once the limit allows, rather than store the
+            // title without them.
+            if self.priority == Priority::Background
+                && let Err(e) = &extras
+                && matches!(e.kind, MetadataErrorKind::RateLimited { .. })
+            {
+                return Err(e.clone());
+            }
             if let Ok(extras) = &extras {
                 mapping::apply_anilist_extras(&mut title.snapshot, extras);
             }
@@ -486,7 +520,7 @@ impl CameoProvider {
         }
         let cid = cameo_id(id);
         let s = self
-            .call(id.provider, Operation::Season, async {
+            .call(id.provider, Operation::Season, || async {
                 SeasonProvider::season_details(&self.tmdb, &cid, season)
                     .await
                     .map_err(classify)
@@ -509,7 +543,7 @@ impl CameoProvider {
         };
         Ok(match id.kind {
             MediaKind::Movie => mapping::movies_page(
-                self.call(id.provider, Operation::Recommendations, async {
+                self.call(id.provider, Operation::Recommendations, || async {
                     client
                         .movie_recommendations(&cid, page)
                         .await
@@ -518,7 +552,7 @@ impl CameoProvider {
                 .await?,
             ),
             MediaKind::Show => mapping::shows_page(
-                self.call(id.provider, Operation::Recommendations, async {
+                self.call(id.provider, Operation::Recommendations, || async {
                     client
                         .tv_recommendations(&cid, page)
                         .await
@@ -567,7 +601,7 @@ impl CameoProvider {
         };
         Ok(match (feed, kind) {
             (DiscoverCategory::Trending, MediaKind::Movie) => mapping::movies_page(
-                self.call(provider, op, async {
+                self.call(provider, op, || async {
                     client
                         .trending_movies(TimeWindow::Week, page)
                         .await
@@ -576,7 +610,7 @@ impl CameoProvider {
                 .await?,
             ),
             (DiscoverCategory::Trending, MediaKind::Show) => mapping::shows_page(
-                self.call(provider, op, async {
+                self.call(provider, op, || async {
                     client
                         .trending_tv_shows(TimeWindow::Week, page)
                         .await
@@ -585,25 +619,25 @@ impl CameoProvider {
                 .await?,
             ),
             (DiscoverCategory::Popular, MediaKind::Movie) => mapping::movies_page(
-                self.call(provider, op, async {
+                self.call(provider, op, || async {
                     client.popular_movies(page).await.map_err(classify)
                 })
                 .await?,
             ),
             (DiscoverCategory::Popular, MediaKind::Show) => mapping::shows_page(
-                self.call(provider, op, async {
+                self.call(provider, op, || async {
                     client.popular_tv_shows(page).await.map_err(classify)
                 })
                 .await?,
             ),
             (DiscoverCategory::TopRated, MediaKind::Movie) => mapping::movies_page(
-                self.call(provider, op, async {
+                self.call(provider, op, || async {
                     client.top_rated_movies(page).await.map_err(classify)
                 })
                 .await?,
             ),
             (DiscoverCategory::TopRated, MediaKind::Show) => mapping::shows_page(
-                self.call(provider, op, async {
+                self.call(provider, op, || async {
                     client.top_rated_tv_shows(page).await.map_err(classify)
                 })
                 .await?,
@@ -635,8 +669,9 @@ impl CameoProvider {
         let (provider, op) = (Provider::AniList, Operation::Feed);
         Ok(match kind {
             MediaKind::Movie => mapping::movies_page(
-                self.call(provider, op, async {
+                self.call(provider, op, || async {
                     discover
+                        .clone()
                         .execute_movies()
                         .await
                         .map_err(|e| classify(e.into()))
@@ -644,8 +679,12 @@ impl CameoProvider {
                 .await?,
             ),
             MediaKind::Show => mapping::shows_page(
-                self.call(provider, op, async {
-                    discover.execute_tv().await.map_err(|e| classify(e.into()))
+                self.call(provider, op, || async {
+                    discover
+                        .clone()
+                        .execute_tv()
+                        .await
+                        .map_err(|e| classify(e.into()))
                 })
                 .await?,
             ),
@@ -666,7 +705,7 @@ impl CameoProvider {
         page: u32,
     ) -> Result<MetadataPage<MediaWithUserState>, MetadataError> {
         let shows = self
-            .call(Provider::Tmdb, Operation::Feed, async {
+            .call(Provider::Tmdb, Operation::Feed, || async {
                 self.tmdb
                     .discover_tv()
                     // `|` is TMDB's OR between values.
@@ -704,28 +743,6 @@ fn cameo_id(id: &MediaId) -> cameo::MediaId {
         Provider::Tmdb => cameo::MediaId::tmdb(numeric),
         Provider::AniList => cameo::MediaId::anilist(numeric),
     }
-}
-
-fn unsupported(provider: Provider, operation: Operation) -> MetadataError {
-    let err = MetadataError::new(provider, operation, MetadataErrorKind::Unsupported);
-    report(&err);
-    err
-}
-
-/// A detail payload whose id does not map is an unusable response.
-fn map_title(
-    id: &MediaId,
-    mapped: Result<TitleDetails, super::id::MediaIdError>,
-) -> Result<TitleDetails, MetadataError> {
-    mapped.map_err(|e| {
-        let err = MetadataError::new(
-            id.provider,
-            Operation::Details,
-            MetadataErrorKind::BadUpstreamResponse(e.to_string()),
-        );
-        report(&err);
-        err
-    })
 }
 
 fn search_ref(r: &UnifiedSearchResult) -> String {
@@ -786,34 +803,10 @@ fn status_kind(status: u16) -> Option<MetadataErrorKind> {
     })
 }
 
-/// Count and log one classified failure.
-fn report(err: &MetadataError) {
-    metrics::counter!(
-        "stacks_metadata_errors_total",
-        "provider" => err.provider.as_str(),
-        "operation" => err.operation.as_str(),
-        "class" => err.class(),
-    )
-    .increment(1);
-    let (provider, operation, class) = (err.provider.as_str(), err.operation.as_str(), err.class());
-    match &err.kind {
-        MetadataErrorKind::Misconfigured(msg) => {
-            tracing::error!(provider, operation, class, message = %msg, "metadata request rejected; check the provider configuration");
-        }
-        MetadataErrorKind::BadUpstreamResponse(msg) => {
-            tracing::warn!(provider, operation, class, body = %msg, "unusable metadata response");
-        }
-        MetadataErrorKind::Unavailable(_) | MetadataErrorKind::RateLimited { .. } => {
-            tracing::warn!(provider, operation, class, error = %err, "metadata provider unavailable");
-        }
-        MetadataErrorKind::NotFound | MetadataErrorKind::Unsupported => {
-            tracing::debug!(provider, operation, class, "metadata call returned no data");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]

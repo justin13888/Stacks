@@ -1,4 +1,4 @@
-//! The baseline schema's own guarantees, tested against PostgreSQL 18:
+//! The schema's own guarantees, tested against PostgreSQL 18:
 //! up/down, CHECK constraints, no cascades, append-only plays and events,
 //! and undeletable user data.
 
@@ -19,7 +19,7 @@ const LE: &str = "00000000-0000-7000-8000-000000000006";
 const R: &str = "00000000-0000-7000-8000-000000000007";
 const L: &str = "00000000-0000-7000-8000-000000000008";
 const T: &str = "00000000-0000-7000-8000-000000000009";
-const C: &str = "00000000-0000-7000-8000-00000000000a";
+const B: &str = "00000000-0000-7000-8000-00000000000a";
 const P: &str = "00000000-0000-7000-8000-00000000000b";
 const EV: &str = "00000000-0000-7000-8000-00000000000c";
 
@@ -29,8 +29,6 @@ async fn seed(db: &DatabaseConnection) {
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name) VALUES ('{U}', 'iss', 'sub', 'u');
         INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ('{U}', repeat('a', 64), now() + interval '1 day');
-        INSERT INTO api_tokens (user_id, name, token_prefix, lookup_hash, scopes)
-            VALUES ('{U}', 't', 'stk_abcd', repeat('b', 64), ARRAY['read']);
         INSERT INTO oidc_login_states (state, nonce, pkce_verifier, expires_at) VALUES ('st', 'n', 'v', now());
         INSERT INTO media (id, kind, category, title) VALUES ('{M}', 'show', 'series', 'T');
         INSERT INTO media_refs (media_id, provider, kind, external_id, is_primary) VALUES ('{M}', 'tmdb', 'show', '1', true);
@@ -48,8 +46,12 @@ async fn seed(db: &DatabaseConnection) {
         INSERT INTO entry_tags (entry_id, tag_id) VALUES ('{LE}', '{T}');
         INSERT INTO blocklist (user_id, media_id) VALUES ('{U}', '{M}');
         INSERT INTO jobs (job_type) VALUES ('import');
-        INSERT INTO notification_channels (id, user_id, channel_type, name) VALUES ('{C}', '{U}', 'webhook', 'n');
-        INSERT INTO notification_subscriptions (user_id, channel_id, event_type) VALUES ('{U}', '{C}', 'new_episode');
+        INSERT INTO notification_preferences (user_id, event_type, enabled) VALUES ('{U}', 'new_episode', true);
+        INSERT INTO notification_batches (id, user_id, channel, title, body, next_attempt_at)
+            VALUES ('{B}', '{U}', 'matrix', 't', 'b', now());
+        INSERT INTO notification_outbox (user_id, channel, event_type, event_key, title, body, batch_id)
+            VALUES ('{U}', 'matrix', 'new_episode', 'k', 't', 'b', '{B}');
+        INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) VALUES ('{U}', '@bot:x', '@u:x');
         "#
     );
     db.execute_unprepared(&sql).await.expect("seed every table");
@@ -142,10 +144,8 @@ async fn every_enum_column_has_a_check_constraint() {
             "UPDATE imports SET status = '{v}'".into(),
         ),
         (
-            ConflictStrategy::iter()
-                .map(ConflictStrategy::as_str)
-                .collect(),
-            "UPDATE imports SET conflict_strategy = '{v}'".into(),
+            MatchMethod::iter().map(MatchMethod::as_str).collect(),
+            "UPDATE import_items SET matched_by = '{v}'".into(),
         ),
         (
             ImportOutcome::iter().map(ImportOutcome::as_str).collect(),
@@ -161,17 +161,23 @@ async fn every_enum_column_has_a_check_constraint() {
         ),
         (
             ChannelType::iter().map(ChannelType::as_str).collect(),
-            "UPDATE notification_channels SET channel_type = '{v}'".into(),
+            "UPDATE notification_batches SET channel = '{v}'".into(),
+        ),
+        (
+            ChannelType::iter().map(ChannelType::as_str).collect(),
+            "UPDATE notification_outbox SET channel = '{v}'".into(),
         ),
         (
             NotificationEventType::iter()
                 .map(NotificationEventType::as_str)
                 .collect(),
-            "UPDATE notification_subscriptions SET event_type = '{v}'".into(),
+            "UPDATE notification_preferences SET event_type = '{v}'".into(),
         ),
         (
-            Scope::iter().map(Scope::as_str).collect(),
-            "UPDATE api_tokens SET scopes = ARRAY['{v}']".into(),
+            NotificationEventType::iter()
+                .map(NotificationEventType::as_str)
+                .collect(),
+            "UPDATE notification_outbox SET event_type = '{v}'".into(),
         ),
     ];
 
@@ -195,11 +201,16 @@ async fn every_enum_column_has_a_check_constraint() {
         "UPDATE users SET settings = '{\"title_language\": \"klingon\"}'",
         "UPDATE users SET settings = '{\"spoilers\": \"maybe\"}'",
         "UPDATE users SET settings = '[]'",
-        "UPDATE api_tokens SET scopes = '{}'",
         "UPDATE list_items SET position = 'V0'",
         "UPDATE list_items SET position = ''",
         "UPDATE media SET refresh_failures = -1",
         "UPDATE users SET display_name = '  '",
+        "UPDATE users SET matrix_id = 'ada@example.org'",
+        // An alert is delivered by a batch, never on its own.
+        "UPDATE notification_outbox SET delivered_at = now(), batch_id = NULL",
+        "UPDATE imports SET findings = '{}', no_place_count = 0, unexpected_count = 0",
+        "UPDATE imports SET findings = '[]', no_place_count = -1, unexpected_count = 0",
+        "UPDATE imports SET findings = '[]'", // findings without their counts
     ] {
         assert_rejected_by_check(db, sql).await;
     }
@@ -331,8 +342,95 @@ async fn updated_at_is_maintained_by_trigger() {
     assert!(row.try_get::<bool>("", "fresh").unwrap());
 }
 
-/// The baseline applies to an empty database (the harness does that) and
-/// `down` removes every object it created; it then re-applies cleanly.
+/// The upgrade that takes notification channels from users deletes them with
+/// their secrets, and keeps what each user had chosen to hear about.
+#[tokio::test]
+async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
+    let t = test_db!();
+    let db = &t.db;
+    migration::Migrator::down(db, Some(4)).await.expect("down");
+    db.execute_unprepared(&format!(
+        r#"
+        INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)
+            VALUES ('{U}', 'iss', 'sub', 'u', 'u@example.test');
+        INSERT INTO notification_channels (id, user_id, channel_type, name, enabled, config) VALUES
+            ('{L}', '{U}', 'webhook', 'on', true, '{{"url": "https://x.example/s3cr3t"}}'),
+            ('{T}', '{U}', 'apprise', 'off', false, '{{}}');
+        INSERT INTO notification_subscriptions (user_id, channel_id, event_type, enabled) VALUES
+            ('{U}', '{L}', 'new_episode', true),
+            ('{U}', '{T}', 'import_completed', true);
+        INSERT INTO jobs (job_type) VALUES ('notification'), ('import');
+        "#
+    ))
+    .await
+    .expect("rows of the release before");
+    migration::Migrator::up(db, None).await.expect("up");
+    let rows = db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT event_type, enabled, \
+                 (SELECT string_agg(job_type, ',') FROM jobs) AS jobs, \
+                 (SELECT email_verified FROM users) AS verified \
+             FROM notification_preferences",
+        ))
+        .await
+        .unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("one switch: {rows:?}");
+    };
+    assert_eq!(
+        row.try_get::<String>("", "event_type").unwrap(),
+        "new_episode"
+    );
+    assert!(row.try_get::<bool>("", "enabled").unwrap());
+    assert_eq!(row.try_get::<String>("", "jobs").unwrap(), "import");
+    // Nobody vouched for the address in this database yet.
+    assert!(!row.try_get::<bool>("", "verified").unwrap());
+}
+
+/// Going back past the MyDramaList source keeps its imports on record as TMDB
+/// ones, and fails those nobody adopted.
+#[tokio::test]
+async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
+    let t = test_db!();
+    let db = &t.db;
+    db.execute_unprepared(&format!(
+        r#"
+        INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)
+            VALUES ('{U}', 'iss', 'sub', 'u');
+        INSERT INTO imports (id, user_id, source, status, original_size) VALUES
+            (uuidv7(), '{U}', 'mdl_paste', 'pending', 1),
+            (uuidv7(), '{U}', 'mdl_paste', 'running', 1),
+            (uuidv7(), '{U}', 'mdl_paste', 'planned', 1),
+            (uuidv7(), '{U}', 'mdl_paste', 'adopted', 1),
+            (uuidv7(), '{U}', 'mdl_paste', 'discarded', 1),
+            (uuidv7(), '{U}', 'mal_xml', 'planned', 1);
+        "#
+    ))
+    .await
+    .expect("imports of every kind");
+    migration::Migrator::down(db, Some(2)).await.expect("down");
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT string_agg(concat_ws(' ', source, status, error), '; ' ORDER BY id) AS said \
+             FROM imports",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let failed = "tmdb_json failed a MyDramaList list cannot be read";
+    assert_eq!(
+        row.try_get::<String>("", "said").unwrap(),
+        format!(
+            "{failed}; {failed}; {failed}; tmdb_json adopted; tmdb_json discarded; mal_xml planned"
+        )
+    );
+    migration::Migrator::up(db, None).await.expect("up");
+}
+
+/// The migrations apply to an empty database (the harness does that) and
+/// `down` removes every object they created; they then re-apply cleanly.
 #[tokio::test]
 async fn migration_down_drops_everything_and_reapplies() {
     let t = test_db!();
@@ -362,4 +460,37 @@ async fn migration_down_drops_everything_and_reapplies() {
     );
     migration::Migrator::up(db, None).await.expect("re-apply");
     seed(db).await;
+}
+
+/// The upgrade that removes API tokens deletes the ones users had, and
+/// leaves their sessions alone.
+#[tokio::test]
+async fn the_upgrade_deletes_api_tokens_and_keeps_sessions() {
+    let t = test_db!();
+    let db = &t.db;
+    migration::Migrator::down(db, Some(1)).await.expect("down");
+    db.execute_unprepared(&format!(
+        r#"
+        INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)
+            VALUES ('{U}', 'iss', 'sub', 'u');
+        INSERT INTO sessions (user_id, token_hash, expires_at)
+            VALUES ('{U}', repeat('a', 64), now() + interval '1 day');
+        INSERT INTO api_tokens (user_id, name, token_prefix, lookup_hash, scopes)
+            VALUES ('{U}', 't', 'stk_abcd', repeat('b', 64), ARRAY['read']);
+        "#
+    ))
+    .await
+    .expect("rows of the release before");
+    migration::Migrator::up(db, None).await.expect("up");
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('api_tokens') IS NULL AS gone, \
+                 (SELECT count(*) FROM sessions) AS sessions",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(row.try_get::<bool>("", "gone").unwrap());
+    assert_eq!(row.try_get::<i64>("", "sessions").unwrap(), 1);
 }

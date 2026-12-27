@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entity::enums::{ImportStatus, JobType};
+use crate::entity::enums::ImportStatus;
 use crate::import_export::ImportPipeline;
-use crate::jobs::{JobContext, JobError, repo};
-use crate::notifications::service::NotificationEvent;
+use crate::import_export::import::pipeline::Pause;
+use crate::jobs::{JobContext, JobError};
 
 /// Payload for an `import` job. The uploaded file itself lives on the
 /// `imports` row ([`crate::import_export::import::pipeline::submit`]).
@@ -29,15 +29,18 @@ pub async fn give_up(ctx: &JobContext, payload: Option<&serde_json::Value>, why:
     }
 }
 
-/// Run the import, then queue its completion notification.
+/// Match the import's rows. The run that reads the last one leaves a plan for
+/// its owner to adopt, and queues its notification in the same transaction.
 ///
 /// An import with rows still waiting for the metadata provider is not done:
 /// the job answers [`JobError::Deferred`], so the runner reschedules it, and
-/// the next run picks up exactly the waiting rows. A run that settled rows
-/// does not spend an attempt. An import whose stored file no longer parses
-/// is failed for good, with no completion notification.
+/// the next run picks up exactly the waiting rows. Only an outage in which
+/// the run settled no row spends an attempt; waiting for a rate limit, or
+/// letting other jobs have a turn, does not. An import whose stored file no longer parses
+/// is failed for good, with no notification.
 pub async fn handle(ctx: &JobContext, payload: ImportPayload) -> Result<(), JobError> {
-    let pipeline = ImportPipeline::new(ctx.db.clone(), ctx.metadata.clone());
+    let pipeline = ImportPipeline::new(ctx.db.clone(), ctx.metadata.clone())
+        .notifying(ctx.channels.configured());
     let run = pipeline
         .run(payload.import_id)
         .await
@@ -52,56 +55,35 @@ pub async fn handle(ctx: &JobContext, payload: ImportPayload) -> Result<(), JobE
             return Ok(());
         }
         ImportStatus::Pending => {
-            tracing::warn!(
+            let reason = run
+                .paused
+                .map_or_else(|| "rows are waiting".to_owned(), |p| p.to_string());
+            tracing::info!(
                 import_id = %payload.import_id,
                 waiting = report.pending_retry,
                 settled = run.settled,
-                "import deferred: the metadata provider is unavailable"
+                %reason,
+                "import paused"
             );
             return Err(JobError::Deferred {
-                reason: format!(
-                    "{} rows wait for the metadata provider",
-                    report.pending_retry
-                ),
+                reason: format!("{} rows left: {reason}", report.pending_retry),
                 progressed: run.settled > 0,
+                resume_in: run.paused.and_then(Pause::resume_in),
             });
         }
-        ImportStatus::Completed | ImportStatus::Running => {}
+        ImportStatus::Planned
+        | ImportStatus::Adopted
+        | ImportStatus::Discarded
+        | ImportStatus::Running => {}
     }
     tracing::info!(
         import_id = %payload.import_id,
         total = report.total,
-        applied = report.applied,
-        skipped = report.skipped,
+        status = %run.status,
+        matched = report.matched,
         unmatched = report.unmatched,
         failed = report.failed,
         "import job complete"
     );
-
-    let user_id =
-        match crate::import_export::import::pipeline::owner(&ctx.db, payload.import_id).await {
-            Ok(Some(u)) => u,
-            _ => return Ok(()),
-        };
-    // Enqueued rather than dispatched inline so delivery retries stay with the
-    // JobRunner; failing to enqueue must not fail an import that succeeded.
-    let event = NotificationEvent::ImportCompleted {
-        import_id: payload.import_id.to_string(),
-        total: report.total,
-        succeeded: report.applied,
-        failed: report.failed + report.unmatched,
-    };
-    let notification = repo::build_job(
-        JobType::Notification,
-        Some(serde_json::json!({ "user_id": user_id, "event": event })),
-        3,
-    );
-    if let Err(e) = repo::enqueue_job(&ctx.db, notification).await {
-        tracing::warn!(
-            import_id = %payload.import_id,
-            error = %e,
-            "import finished but the completion notification could not be enqueued"
-        );
-    }
     Ok(())
 }

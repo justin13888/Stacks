@@ -25,6 +25,7 @@ fn adapter(tmdb: &MockServer, anilist: &MockServer) -> CameoProvider {
         connect_timeout: Duration::from_millis(300),
         request_timeout: Duration::from_millis(500),
         call_deadline: Duration::from_secs(5),
+        background_patience: Duration::from_secs(5),
         retry: RetrySettings {
             max_retries: 0,
             base_delay: Duration::from_millis(10),
@@ -32,7 +33,6 @@ fn adapter(tmdb: &MockServer, anilist: &MockServer) -> CameoProvider {
         },
         tmdb_rate: unlimited,
         anilist_rate: unlimited,
-        anilist_extras_rate: unlimited,
         breaker: BreakerConfig {
             failure_threshold: 1_000,
             cooldown: Duration::from_secs(60),

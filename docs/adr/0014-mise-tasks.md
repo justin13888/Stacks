@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-10-29
+- Amended: 2026-12-27 (#168: CI's `vibe-check` job runs some checks with its
+  own commands)
 
 ## Context
 
@@ -29,7 +31,13 @@ source of truth for every command and the tools they need:
 - **CI installs mise with `jdx/mise-action`**. Each job installs only the
   tools it needs (`install_args`) and sets `MISE_TASK_RUN_AUTO_INSTALL=false`,
   so `mise run` never fetches the rest. Steps call `mise run <task>`, as the
-  hooks in `lefthook.yml` do.
+  hooks in `lefthook.yml` do, with the exception below.
+- **vibe-check runs its own commands.** The action in CI's `vibe-check` job
+  runs the checks [`vibe-check.toml`](../../vibe-check.toml) lists, with the
+  tool versions vibe-check pins, instead of the tasks they replace. A check
+  moves there only when it blocks on everything its task blocks on. The tasks
+  remain what contributors and the hooks run, so a change to one of them may
+  need the same change in `vibe-check.toml`.
 - **Bash lives in `scripts/`.** mise renders inline `run` strings as Tera
   templates, so bash syntax such as `${#x}` cannot appear there. A task
   whose body needs more than a short POSIX command calls a script, as the
@@ -53,5 +61,7 @@ source of truth for every command and the tools they need:
   (`mise trust`). Without mise the git hooks fail.
 - Dependabot does not update `mise.toml`, so its pins are bumped by hand.
   The GitHub Actions ecosystem still covers `jdx/mise-action` itself.
-- `scripts/check-compose` reads the `e2e:down` command from
-  `mise run --dry-run e2e:down`, as it read `just --dry-run` before.
+- `scripts/check-compose` reads the `e2e:down` command from `mise.toml` with
+  `mise config get` and fills in its `{{vars.*}}` itself. The command
+  `mise run --dry-run` prints is for display: mise shortens it in some
+  environments (#187).

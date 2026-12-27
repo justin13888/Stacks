@@ -24,10 +24,12 @@ Router/Query stack with an orval-generated typed client.
   `runtime-tokio-rustls`). One baseline migration in `core/migration`, run at
   API startup.
 - **Auth:** `openidconnect` (authorization code + PKCE, full id_token
-  verification), opaque server-side sessions in an httpOnly cookie, and
-  scoped `stk_` API tokens stored as SHA-256
-  ([ADR 0004](docs/adr/0004-auth-sessions.md)). `hmac` + `sha2` sign
-  outbound notification webhooks.
+  verification), and opaque server-side sessions in an httpOnly cookie, the
+  only credential ([ADR 0004](docs/adr/0004-auth-sessions.md)).
+- **Notifications:** Matrix (its client-server API through `reqwest`) and
+  email (`lettre`), both configured by the administrator. Addresses come only
+  from the identity provider: no user-supplied address or URL may reach a
+  delivery.
 - **Metadata SDK:** [cameo](https://github.com/justin13888/cameo) 0.5,
   pinned by git `rev` to its release commit until 0.5.0 is on crates.io,
   `default-features = false, features = ["tmdb", "anilist"]`. The `cache`
@@ -54,6 +56,9 @@ Router/Query stack with an orval-generated typed client.
   `cargo-mutants` for mutation testing of `core` (weekly, non-blocking), a
   per-package file-length gate (`scripts/check-file-length`), the latest
   stable toolchain via `rust-toolchain.toml` (`rust-version` is only a floor).
+  In CI, [vibe-check](https://github.com/getkono/vibe-check) 0.2, configured
+  by `vibe-check.toml`, runs the checks it covers at least as strictly as the
+  tasks do.
 - **No CLI.** Earlier scaffolding had one; it was dropped. Operator surface
   is the admin API.
 
@@ -67,8 +72,8 @@ api/                  stacks-api binary + library (kynos HTTP)
     main.rs           Bootstrap: config, db, migrations, job runner, the API
                       listener and the operator (/metrics) listener
     bin/gen_openapi.rs  Writes the router's 3.1 document (`mise run gen:openapi`)
-    security.rs       Session and token schemes, scopes, Verifier, the
-                      Reader / Writer / Administrator / SessionOnly guards
+    security.rs       The session scheme, Verifier, and the SignedIn /
+                      Administrator guards
     problem.rs        Shared RFC 9457 problems: Internal, TitleNotFound,
                       Upstream, CatalogError; the problem-type BASE
     page.rs           Page<T>, PageParams, opaque keyset cursors
@@ -98,7 +103,7 @@ core/                 stacks-core domain library (no HTTP)
     entity/           SeaORM entities (one per table)
     patch.rs          Patch<T>: merge-patch semantics for nullable columns
     pagination.rs     Slice<T>: one keyset window (the cursor is the API's)
-    auth/             OIDC (openidconnect), sessions, API tokens, AuthService
+    auth/             OIDC (openidconnect), sessions, AuthService
     user/             repo + service + settings + the explicit purge
     media/            id (canonical MediaId / EpisodeId), provider
                       (MetadataProvider + CameoProvider; provider/graphql.rs
@@ -111,13 +116,16 @@ core/                 stacks-core domain library (no HTTP)
                       typed smart-list filters
     tags/             per-user tags + entry tags
     blocklist/        suppress from search, feeds and recommendations
-    notifications/    NotificationService + webhook / Apprise channels
+    notifications/    event (what is said), outbox (durable, one row per
+                      user, event and channel), dispatcher (folds, sends,
+                      retries), channels/{matrix,email}, address,
+                      preferences (a switch per event)
     stats/            counts, activity, genre breakdown
     import_export/    backup/ (the lossless stacks-backup format: export,
                       versioned upgrade, restore), import/ (MAL XML, MAL
-                      JSON, TMDB JSON parsers, matching, apply, the import
-                      pipeline), export/ (the flat CSV)
-    jobs/             JobRunner, repo, handlers/{import,notification,metadata_refresh}
+                      JSON, TMDB JSON and MyDramaList paste parsers, matching,
+                      apply, the import pipeline), export/ (the flat CSV)
+    jobs/             JobRunner, repo, handlers/{import,metadata_refresh}
   migration/          The baseline migration (append-only after v0.1.0)
 tests/e2e/            spargen client of web/openapi.json + black-box journeys
 web/                  Bun + Vite + React 19 SPA
@@ -138,6 +146,7 @@ deploy/               Dex config and the backup sidecar's scripts
 mise.toml             pinned tools + format / lint / test / coverage / codegen / commit-lint / release tasks
 lefthook.yml          pre-commit (format-fix + lint-fix), commit-msg (commit-lint), pre-push (full)
 .versionrc            convco commit rule (types, scopes)
+vibe-check.toml       the checks CI's vibe-check job runs, and why the rest stay in ci.yml
 release-please-config.json / .release-please-manifest.json   release automation
 .github/workflows/    ci.yml (ci-ok aggregate) + release.yml (release-please, images, assets)
                       + mutants.yml (weekly cargo-mutants, gates nothing)
@@ -186,11 +195,10 @@ PRD.md                The pre-kynos product draft, superseded by docs/adr/
   description. `gen-openapi` writes the 3.1 document to `web/openapi.json`
   (committed; `mise run check:openapi` fails on drift). Nothing ever edits the
   document by hand or post-processes it.
-- **Auth.** OIDC only, ending in an opaque session cookie; scripts use
-  scoped API tokens. A guard is the handler's first argument: `Reader`
-  (session, or token with `read`), `Writer` (`write`), `Administrator`
-  (an admin's session, or an admin's token with `admin`), `SessionOnly`
-  (credential management). `api/tests/scopes.rs` checks every operation.
+- **Auth.** OIDC only, ending in an opaque session cookie, the only
+  credential. A guard is the handler's first argument: `SignedIn` (any
+  session) or `Administrator` (an admin's). `api/tests/guards.rs` checks
+  every operation.
 - **The backup format is a contract.** A user's data leaves and comes back
   as a `stacks-backup` document whose Rust types are
   `core/src/import_export/backup/format.rs`, documented in
@@ -266,9 +274,9 @@ and on every push to `master` CI runs it on each pushed commit
   `Cargo.toml` and in `web/package.json`; release-please bumps both, and
   the next version follows the commits (`bump-minor-pre-major`: before 1.0
   a `feat` or a `!` bumps the minor version, anything else the patch).
-  GitHub holds the release PR's `pull_request` runs for approval because a
-  bot opened it, so the required `ci-ok` stays pending: a maintainer
-  approves those runs from the PR's checks, then merges once they pass.
+  A GitHub App opens the release PR (the `RELEASE_APP_CLIENT_ID` variable
+  and the `RELEASE_APP_PRIVATE_KEY` secret), so CI runs on it like on any
+  other PR: merge it once `ci-ok` passes.
 - **Signing.** No personal GPG/SSH signing keys, PATs or signing secrets are
   used anywhere. GitHub signs the squash commits on `master`, and the
   release workflow (`GITHUB_TOKEN` only) attests every image and release
@@ -279,9 +287,16 @@ and on every push to `master` CI runs it on each pushed commit
 
 [`mise.toml`](mise.toml) is the single source of truth for every command
 and the tools they need — CI (`.github/workflows/`) and `lefthook.yml` both
-call into the same tasks. `mise install` provides the tools (bun, lefthook,
-convco, cargo-llvm-cov, cargo-deny, cargo-audit, cargo-mutants; Rust comes
-from `rust-toolchain.toml`). Run `mise tasks` to see them all; don't inline
+call into the same tasks. The one exception is CI's `vibe-check` job: it runs
+the checks `vibe-check.toml` lists (Rust format, lint, tests and cargo-deny,
+the web type check and Vitest, the browser suite's static checks, the OpenAPI,
+env-docs and compose gates) with its own commands, so a change to one of those
+tasks may need the same change there. A check moves into that job only when it
+blocks on everything its task blocks on; `mise run lint:e2e` stays as a step of
+the job, because a workspace-wide build hides a feature `tests/e2e` forgot to
+declare. `mise install` provides the tools (bun, lefthook, convco,
+cargo-llvm-cov, cargo-deny, cargo-audit, cargo-mutants; Rust comes from
+`rust-toolchain.toml`). Run `mise tasks` to see them all; don't inline
 cargo / bun / biome commands in hooks, CI, or new docs — add or extend a
 task instead. A task whose script needs bash syntax calls a file in
 `scripts/`, because mise renders inline `run` strings as Tera templates.
@@ -326,7 +341,7 @@ Per-package shortcuts (`format:api`, `lint:core`, `test:web`, …) exist in
    `#[problem(base = crate::problem::BASE)]`, declaring exactly the statuses
    the operation can send. Add each new problem slug to ADR 0006.
 4. **Handler.** `#[kynos::get("/path", operation_id = "camelCase")]` with a
-   one-line doc summary; the guard first (`Reader`, `Writer`, …), then
+   one-line doc summary; the guard first (`SignedIn` or `Administrator`), then
    `Path`/`Query`/`Inject<…>` extractors, the body last; return
    `Result<Json<T>, YourError>`. No `unwrap`/`expect` (clippy denies them).
 5. **Wire it up.** Mount it in the area's `group()`; a new area adds its
@@ -359,30 +374,43 @@ Per-package shortcuts (`format:api`, `lint:core`, `test:web`, …) exist in
    job). The runner polls every 10s (`api/src/main.rs`); a failure backs off
    `30s × 2^(attempts-1)` (30s, 60s, 120s, …), capped at 1h.
 
+### Adding a new notification event
+
+1. Add a variant to the `NotificationEventType` `text_enum!` in
+   [`core/src/entity/enums.rs`](core/src/entity/enums.rs), and its token to
+   the `event_type` CHECK constraints of `notification_preferences` and
+   `notification_outbox` in a new migration; `core/tests/schema.rs` tries
+   every variant.
+2. Add the event to `NotificationEvent` in
+   [`core/src/notifications/event.rs`](core/src/notifications/event.rs): what
+   it carries, its `key()` (the same for the same happening, or it is sent
+   twice) and its text.
+3. Call `outbox::enqueue` in the transaction of the change that causes it.
+4. Add its switch to `NotificationEvents` and `NotificationEventsPatch` in
+   [`api/src/notifications.rs`](api/src/notifications.rs), run
+   `mise run gen:openapi`, and add its label in
+   `web/src/features/settings/notifications.tsx`.
+
 ### Adding a new notification channel
 
 1. Add a variant to the `ChannelType` `text_enum!` in
    [`core/src/entity/enums.rs`](core/src/entity/enums.rs), and its token to
-   the `notification_channels.channel_type` CHECK constraint in a new
-   migration; `core/tests/schema.rs` inserts every variant.
-2. Add a channel type in a new file under `channels/`, with a
-   `FooChannelConfig` struct (and its own `validate`) that the channel
-   `serde_json::from_value`s from the stored config JSON, as
-   `WebhookChannelConfig` and `AppriseChannelConfig` do, and an async `send`
-   method that gets the rendered notification and that JSON. Send through
-   the shared `DeliveryClient`, so a delivery is bounded by
-   `DELIVERY_TIMEOUT`.
-3. Re-export the channel and its config from `channels/mod.rs`, and add the
-   variant's arm to `deliver` there
-   ([`core/src/notifications/channels/mod.rs`](core/src/notifications/channels/mod.rs)),
-   the one path both dispatch and test deliveries take.
-4. Add the variant's arm to `validate_config` in
-   [`core/src/notifications/service.rs`](core/src/notifications/service.rs).
-5. Describe the config to clients: add the variant to `NewChannelConfig`
-   (as written), `ChannelConfig` (as read back, secrets hidden) and
-   `ChannelConfigPatch` in
+   the `channel` CHECK constraints of `notification_batches` and
+   `notification_outbox` in a new migration.
+2. Say where the identity provider names a user's address on it, in both
+   `address_on` and `reachable`
+   ([`core/src/notifications/address.rs`](core/src/notifications/address.rs)).
+   An address never comes from the user.
+3. Add the channel under `core/src/notifications/channels/`: a `check` of its
+   credentials that sends nothing, and a `send` that a repeat with the same
+   batch id does not show twice where the protocol allows. Its failures are
+   `DeliveryFailure`s, whose text holds no secret, address or message. Bound
+   every request by `DELIVERY_TIMEOUT`.
+4. Hold it in `Channels` and add its arm to `Dispatcher`; configure it in
+   `NotificationsConfig` (see "New env var").
+5. Add it to `NotificationChannelKind` in
    [`api/src/notifications.rs`](api/src/notifications.rs), then
-   `mise run gen:openapi`.
+   `mise run gen:openapi`, and to `docs/DEPLOY.md`.
 
 ### Other common edits
 

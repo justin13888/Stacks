@@ -35,9 +35,10 @@ describe does not compile, and `gen-openapi` exports with
 `api::app::router` is the only description of the public API. The document
 `gen-openapi` writes to `web/openapi.json`, the routes `main` serves and every
 test are built from that one value, and nothing edits the document afterwards.
-`web/openapi.json` is committed; `api/tests/router.rs` and CI's
-`mise run check:openapi` fail when it differs from what the router emits, so the
-web client and the e2e client always build from the real contract.
+`web/openapi.json` is committed; `api/tests/router.rs` and CI's `vibe-check`
+job (`mise run check:openapi` locally) fail when it differs from what the
+router emits, so the web client and the e2e client always build from the real
+contract.
 
 ### Shape
 
@@ -61,8 +62,7 @@ web client and the e2e client always build from the real contract.
 - `PATCH` has merge semantics (`Nullable<T>` tells "absent" from `null`),
   `PUT` creates or replaces, and deletes are soft where the data model is.
 - Errors are RFC 9457 problem documents, per operation (ADR 0006).
-- Guards are types: `Reader`, `Writer`, `Administrator`, `SessionOnly`
-  (ADR 0004).
+- Guards are types: `SignedIn` and `Administrator` (ADR 0004).
 
 ### Interceptors
 
@@ -108,15 +108,15 @@ the workarounds that remain are candidates to remove.
 
 | Gap | Upstream | In Stacks |
 | --- | --- | --- |
-| `Scoped<S, R>` takes one scheme, so "a session, or a token with `write`" cannot be a scope set | [getkono/kynos#1000](https://github.com/getkono/kynos/issues/1000) | One scheme type per scope set (`ReadToken`, `WriteToken`, `AdminToken`, `AdminSession`) registered under shared component keys as default scopes |
+| `Scoped<S, R>` takes one scheme, so "a session, or a token with `write`" cannot be a scope set | [getkono/kynos#1000](https://github.com/getkono/kynos/issues/1000) | Nothing to work around since #184 left the session as the one scheme; `AdminSession` still carries `admin` as its default scope, which keeps `Auth(caller)` destructuring |
 | Every guard declares a 403, even one whose authenticator cannot forbid | [getkono/kynos#1001](https://github.com/getkono/kynos/issues/1001) | The metrics test leaves that one 403 out of its coverage check, with the issue linked |
 | An authenticator can answer only 401 or 403 when its store fails | [getkono/kynos#993](https://github.com/getkono/kynos/issues/993) (fixed in 0.5) | A 403 with its own problem type, `credential-store-unavailable` (ADR 0004) |
 | `Option<T>` parameters are described as nullable | [getkono/kynos#992](https://github.com/getkono/kynos/issues/992) (fixed in 0.5) | The document now describes them as not required and not nullable; the web client still drops `null` query values (ADR 0002) |
-| `#[problem(extension)]` members are not in the response schema | [getkono/kynos#991](https://github.com/getkono/kynos/issues/991) (fixed in 0.5) | The members are declared now: `category` (`DeliveryFailureCategory`) on `testNotificationChannel`'s 502 and `job_status` on `retryJob`'s 409 |
+| `#[problem(extension)]` members are not in the response schema | [getkono/kynos#991](https://github.com/getkono/kynos/issues/991) (fixed in 0.5) | The member is declared now: `job_status` on `retryJob`'s 409 |
 | `Json<T>` admits a JSON array for an object whose members all default | [getkono/kynos#1002](https://github.com/getkono/kynos/issues/1002) | Such bodies nest a defaulted member so serde reads only a map; the generic sweep sends `[]` to every body and fails on any 2xx |
 | A `Reply` variant holds only a body, so one return type cannot answer both `201` with `Location` and `200` | [getkono/kynos#1004](https://github.com/getkono/kynos/issues/1004) | `putLibraryEntry`'s reply implements `IntoResponse` and `Responses` by hand |
 | A multipart field must be `String`, `Bytes` or `FilePart`, not a `ParamValue` enum | [getkono/kynos#1005](https://github.com/getkono/kynos/issues/1005) | The import upload's two enums implement `FromPart` and `IntoPart` by hand |
-| spargen 0.5 reads an inline discriminated branch's tag from the name it generated rather than from the branch's `const`, so it cannot decode the `oneOf` kynos emits for an internally tagged enum | [getkono/spargen#1001](https://github.com/getkono/spargen/issues/1001) (fixed in spargen 0.6) | The document is correct and orval reads it; the e2e journey's notification-channel round trip runs again on spargen 0.8 |
+| spargen 0.5 reads an inline discriminated branch's tag from the name it generated rather than from the branch's `const`, so it cannot decode the `oneOf` kynos emits for an internally tagged enum | [getkono/spargen#1001](https://github.com/getkono/spargen/issues/1001) (fixed in spargen 0.6) | No operation has such a response since #180 |
 
 None of these needed a git pin: every one had a working 0.4.0 form. kynos 0.5
 fixes every kynos gap above, and spargen 0.6 fixes spargen#1001. The fixes

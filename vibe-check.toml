@@ -1,0 +1,90 @@
+# The checks CI's vibe-check job runs (.github/workflows/ci.yml). A check is
+# here only where vibe-check blocks on at least what the `mise run` task it
+# replaced did; ci.yml keeps the rest. Every key is documented by
+# `vibe-check schema`.
+version = 1
+
+# The contract harness (CI's Contract job) exports its spec with cargo and
+# generates its client with orval before tsc and Vitest can run; vibe-check
+# has no step for that, so the package is left to ci.yml.
+ignore-paths = ["web/contract"]
+
+# The DB-backed tests panic without DATABASE_URL under CI, and vibe-check
+# drops every variable not named here. The name counts as a credential; the
+# value is the CI job's throwaway PostgreSQL service.
+[env]
+pass-secrets = ["DATABASE_URL"]
+
+# Clippy and the tests run over the whole workspace, which unifies features and
+# so hides one tests/e2e uses without declaring; the CI job follows vibe-check
+# with `mise run lint:e2e`, which compiles that crate alone.
+[rust]
+fmt = true
+clippy = true
+test = "cargo"
+features = "default"
+# Rustdoc with warnings denied is not gated.
+docs = false
+# These two together are `cargo deny check`, at mise.toml's cargo-deny.
+deny = true
+advisories = true
+# `rust-version` is only a floor; there is no MSRV build.
+msrv = false
+semver = false
+powerset = false
+unused-deps = false
+# No `coverage`: it gates one percentage over the whole workspace, where CI's
+# Coverage job holds api and core to 80% each.
+
+[js]
+package-manager = "bun"
+check = "biome"
+# web's tsc and Vitest need the gitignored orval client and route tree; the
+# CI job runs `mise run codegen` before vibe-check.
+typecheck = "tsc"
+
+# The test script is the Playwright suite, which needs the composed stack
+# (CI's E2E job).
+[[js.scope]]
+path = "e2e"
+test = "none"
+
+# The test script is Vitest. Format and lint stay in CI's Web job: `biome ci`
+# also enforces the organizeImports assist, which existing files fail.
+[[js.scope]]
+path = "web"
+check = "none"
+test = "script"
+
+[repo]
+# CI lints the PR title and the commits a push adds to master, never a PR's own
+# commits: the squash discards them. vibe-check lints exactly those, and has no
+# title check, so the rule is left to ci.yml.
+commits = "none"
+# Never gated here: actionlint, zizmor, shellcheck, taplo, typos, dependable.
+actions = []
+shell = []
+toml = "none"
+typos = false
+deps = "none"
+
+# Every advisory blocks, as `cargo deny check` does, and not only new ones: on
+# a push to master the merge base is the pushed head, so a baselined check
+# would call every finding there pre-existing.
+[baseline]
+"rust.advisories" = false
+
+# `mise run check:openapi`: web/openapi.json must match what the router emits.
+[[repo.freshness]]
+name = "openapi"
+command = ["mise", "run", "gen:openapi"]
+
+# `check:file-length` stays in ci.yml: it needs the base commit as an argument
+# to check that the allow-list only shrinks, and a command here is fixed.
+[[repo.command]]
+name = "env-docs"
+command = ["mise", "run", "check:env-docs"]
+
+[[repo.command]]
+name = "compose"
+command = ["mise", "run", "check:compose"]

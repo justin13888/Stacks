@@ -300,22 +300,20 @@ When no Beam server is configured or the item is unavailable, `availability.avai
 
 ### 5.5 Notifications
 
-**Channels:** Webhooks (generic JSON POST to a user-configured URL). Additionally, Apprise support via a sidecar container for users who want Discord/Telegram/ntfy/Gotify/email/etc. — Stacks sends a JSON payload to the Apprise endpoint and Apprise handles routing.
+**Channels:** Matrix and email, configured by the administrator ([`docs/DEPLOY.md`](docs/DEPLOY.md#notifications)). Addresses come from the identity provider.
 
 **Events:**
 
 - New episode aired for a show the user is tracking (status `watching` or `plan_to_watch`).
 - Import completed (see §5.7).
 
-**Per-user configuration:** Each user selects which events they subscribe to and which webhook/Apprise channels to route them to. Stored in `notification_subscriptions`.
+**Per-user configuration:** Each user switches each event on or off. Stored in `notification_preferences`.
 
 ### 5.6 Multi-User & Permissions
 
 **Authentication is OIDC-only.** Stacks does not maintain local password credentials; bring your own provider (Authelia, Authentik, Keycloak, Dex, …). Users are auto-provisioned on first login, identified by the OIDC `sub` claim (`users.oidc_sub`, unique). The username comes from `preferred_username` when present, else `user_<first-8-of-sub>`.
 
 **Roles:** `admin` (full control: Beam connector config, user management, job management) and `user` (personal watch state, lists, settings, notifications). New users default to `user`; the first admin is promoted manually with an `UPDATE` against the `users` table (see [`docs/DEPLOY.md`](docs/DEPLOY.md)).
-
-**API tokens:** Users can create scoped, expirable API tokens for third-party / non-interactive clients (`stk_<ULID>` plaintext, argon2id-hashed at rest). Scopes: `read`, `write`, `admin`. Plaintext is shown exactly once at creation.
 
 ### 5.7 Import
 
@@ -417,7 +415,6 @@ The authoritative schema is the **SeaORM migration set** in [`core/migration/src
 ### 6.1 User Tables
 
 - **`users`** — Core account. Identified by `oidc_sub` (unique) — Stacks is OIDC-only, there is no `password_hash`. Carries `username` (unique), optional `email`, `role` (`'user'` or `'admin'`, default `'user'`), and a JSON `settings` blob.
-- **`api_tokens`** — User-issued bearer tokens for non-interactive clients. Argon2id-hashed (`stk_…` plaintext shown once), with `scopes` JSON (`read` / `write` / `admin`) and optional `expires_at`.
 - **`refresh_tokens`** — Session refresh tokens; stored as SHA-256 hashes, rotated on each refresh.
 
 ### 6.2 Watch State Tables
@@ -440,9 +437,9 @@ The authoritative schema is the **SeaORM migration set** in [`core/migration/src
 
 ### 6.5 Notification & Job Tables
 
-- **`notification_channels`** — Per-user channels (`webhook`, `apprise`) with a free-form `config` JSON.
-- **`notification_subscriptions`** — Per-user event subscriptions (`new_episode`, `import_completed`).
-- **`jobs`** — Background queue. Job types today are `import`, `notification`, `metadata_refresh`. Statuses are `pending`, `running`, `completed`, `failed`. The runner ([`core/src/jobs/runner.rs`](core/src/jobs/runner.rs)) claims pending rows whose `run_at` has elapsed, attempts the job up to `max_attempts`, and reschedules with exponential backoff (30s, 60s, 120s, …, capped at 1h) on transient failure.
+- **`notification_preferences`** — Per-user event switches (`new_episode`, `import_completed`).
+- **`notification_outbox`**, **`notification_batches`** — Alerts waiting for a channel, and the messages they are sent in.
+- **`jobs`** — Background queue. Job types today are `import`, `metadata_refresh`. Statuses are `pending`, `running`, `completed`, `failed`. The runner ([`core/src/jobs/runner.rs`](core/src/jobs/runner.rs)) claims pending rows whose `run_at` has elapsed, attempts the job up to `max_attempts`, and reschedules with exponential backoff (30s, 60s, 120s, …, capped at 1h) on transient failure.
 
 ---
 
@@ -453,7 +450,7 @@ The authoritative schema is the **SeaORM migration set** in [`core/migration/src
 - **JSON REST** over HTTP/1.1 and HTTP/2.
 - **OpenAPI 3.1 spec** auto-generated from Salvo `#[endpoint]` annotations and `ToSchema`/`ToParameters` derives. Served at `/api/docs` (Swagger UI) and `/api/openapi.json`. Zero manual spec maintenance.
 - **Versioned:** All endpoints under `/api/v1/`. Breaking changes increment the version.
-- **Auth:** Bearer token (JWT, 15-minute lifetime, configurable) + refresh token (opaque, long-lived, stored hashed in `refresh_tokens`). API tokens as an alternative for non-interactive clients.
+- **Auth:** Bearer token (JWT, 15-minute lifetime, configurable) + refresh token (opaque, long-lived, stored hashed in `refresh_tokens`).
 - **Pagination:** Cursor-based (`?cursor=<ulid>&limit=50`). No offset-based pagination.
 - **Filtering:** Query parameter filter objects for listing endpoints.
 - **Bulk operations:** POST endpoints that accept arrays for batch watch-state updates.
@@ -573,7 +570,6 @@ Required: `WW_DATABASE_URL`, `WW_TMDB_API_KEY`, `WW_OIDC_ISSUER`, `WW_OIDC_CLIEN
 - API keys for Beam servers are encrypted at rest (AES-256-GCM, key derived from `WW_SECRET_KEY` via SHA-256 with a domain-separated prefix — see [`core/src/crypto.rs`](core/src/crypto.rs)).
 - Auth is OIDC-only — there are no local password credentials to leak.
 - JWT access tokens are short-lived (15 min default, `WW_ACCESS_TOKEN_TTL_SECS`). Refresh tokens stored as SHA-256 hashes and rotated on every refresh.
-- API tokens stored as argon2id hashes (`stk_<ULID>` plaintext shown once at creation).
 - CORS is allowlist-based (`WW_CORS_ALLOWED_ORIGINS`). A bare `*` is accepted but logs a warning. Default falls back to localhost dev ports.
 - The public auth router is per-IP rate-limited to 30 req/min (`api/src/middleware/rate_limit.rs`), honouring `X-Forwarded-For` behind a trusted proxy.
 - Security headers are emitted on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'`, `Referrer-Policy: strict-origin-when-cross-origin`.
@@ -587,7 +583,7 @@ Required: `WW_DATABASE_URL`, `WW_TMDB_API_KEY`, `WW_OIDC_ISSUER`, `WW_OIDC_CLIEN
 
 - Salvo server with auto-generated OpenAPI 3.1, PostgreSQL via SeaORM, migrations on startup.
 - Cameo integration: search, detail, seasons / episodes, recommendations, discover feeds (trending / popular / top-rated for both movies and TV).
-- Auth via OIDC; JWT access + refresh tokens; opaque API tokens with `read` / `write` / `admin` scopes.
+- Auth via OIDC; JWT access + refresh tokens.
 - Watch state: status, score, episode tracking, append-only history, bulk updates.
 - Watchlist, favourites, custom + smart lists, tags, blocklist.
 - Beam connector: library sync (matched by external provider ids), availability, deep / playback links, HMAC-verified webhooks.
@@ -595,7 +591,7 @@ Required: `WW_DATABASE_URL`, `WW_TMDB_API_KEY`, `WW_OIDC_ISSUER`, `WW_OIDC_CLIEN
 - Export: JSON, CSV.
 - Background job runner (PostgreSQL-backed, exponential backoff, admin retry).
 - Periodic Beam sync scheduler.
-- Notifications: webhook + Apprise channels with per-event subscriptions.
+- Notifications: Matrix and email, configured by the administrator, with a switch per event.
 - Stats: yearly counts, monthly heatmap, genre breakdown, estimated watch-time.
 - Prometheus `/metrics`, JSON logs, liveness + readiness.
 - Hardening middleware: CORS allowlist, rate limiter, security headers, encrypted streaming-server credentials.
