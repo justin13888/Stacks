@@ -179,7 +179,7 @@ async fn list_lifecycle(env: &Env) {
         .json();
     assert_eq!(
         all.items.iter().map(|l| l.id).collect::<Vec<_>>(),
-        [scripted.id, list.id]
+        [undescribed.id, list.id]
     );
     let first: Page<List> = client
         .get("/api/v1/lists?limit=1")
@@ -261,7 +261,7 @@ async fn list_lifecycle(env: &Env) {
         .json();
     assert_eq!(
         live.items.iter().map(|l| l.id).collect::<Vec<_>>(),
-        [scripted.id]
+        [undescribed.id]
     );
     let trash: Page<List> = client
         .get("/api/v1/lists?deleted=true")
