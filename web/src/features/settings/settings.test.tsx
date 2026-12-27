@@ -392,7 +392,7 @@ describe("settings", () => {
     // Nothing here takes an address.
     expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();
     expect(
-      within(section).getByRole("checkbox", { name: "An import finished" }),
+      within(section).getByRole("checkbox", { name: "An import is ready" }),
     ).toBeChecked();
 
     const episodes = within(section).getByRole("checkbox", {

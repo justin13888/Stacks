@@ -12,10 +12,14 @@ import type {
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { PlanActions } from "./use-plan";
 
 const PAGE_SIZE = 50;
 
-/** What a file says is fixed once it is uploaded, so a page never goes stale. */
+/**
+ * What a file says is fixed once it is uploaded, so a page never goes stale;
+ * acknowledging a part asks for the pages again.
+ */
 function findingPagesOptions(importId: string, group: FindingGroup) {
   return infiniteQueryOptions({
     queryKey: [
@@ -38,9 +42,16 @@ function findingPagesOptions(importId: string, group: FindingGroup) {
 /**
  * The parts of an import's file Stacks did not keep: what it could not make
  * sense of, open, and what it read but has no place for, folded away.
- * Everything else in the file was used.
+ * Everything else in the file was used. The unexpected parts have to be
+ * acknowledged, one by one or at once, before the import can be adopted.
  */
-export function ImportFindings({ detail }: { detail: ImportDetail }) {
+export function ImportFindings({
+  detail,
+  actions,
+}: {
+  detail: ImportDetail;
+  actions?: PlanActions;
+}) {
   const { findings } = detail;
   if (!findings) return null;
   return (
@@ -57,7 +68,21 @@ export function ImportFindings({ detail }: { detail: ImportDetail }) {
             Stacks doesn't know these fields, or can't read their values. It
             left them out rather than guess.
           </p>
-          <FindingList importId={detail.id} group="unexpected" />
+          {actions && detail.readiness.unacknowledged > 0 && (
+            <Button
+              size="sm"
+              className="self-start"
+              disabled={actions.busy}
+              onClick={() => actions.acknowledge()}
+            >
+              Acknowledge all {detail.readiness.unacknowledged}
+            </Button>
+          )}
+          <FindingList
+            importId={detail.id}
+            group="unexpected"
+            actions={actions}
+          />
         </section>
       )}
       {findings.no_place > 0 && <NoPlace detail={detail} />}
@@ -95,9 +120,11 @@ function parts(n: number): string {
 function FindingList({
   importId,
   group,
+  actions,
 }: {
   importId: string;
   group: FindingGroup;
+  actions?: PlanActions;
 }) {
   const pages = useInfiniteQuery(findingPagesOptions(importId, group));
   if (pages.isPending) return <Skeleton className="h-20" />;
@@ -105,16 +132,15 @@ function FindingList({
     return (
       <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />
     );
-  // A repeated field has the same path and may have the same value, so each
-  // finding is named by its place in the list, which never changes.
-  const findings = pages.data.pages.flatMap((page, at) =>
-    page.items.map((finding, nth) => ({ ...finding, id: `${at}.${nth}` })),
-  );
+  const findings = pages.data.pages.flatMap((page) => page.items);
   return (
     <>
       <ul className="flex flex-col divide-y divide-line text-sm">
         {findings.map((finding) => (
-          <li key={finding.id} className="flex min-w-0 flex-col gap-0.5 py-2">
+          <li
+            key={finding.number}
+            className="flex min-w-0 flex-col gap-0.5 py-2"
+          >
             <span className="text-xs text-fg-muted">
               {finding.row == null ? "The file itself" : `Row ${finding.row}`}
               {" · "}
@@ -126,6 +152,21 @@ function FindingList({
             {finding.reason && (
               <span className="text-xs text-fg-muted">{finding.reason}</span>
             )}
+            {actions &&
+              (finding.acknowledged ? (
+                <span className="text-xs text-fg-muted">Acknowledged</span>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="self-start"
+                  aria-label={`Acknowledge ${finding.path}`}
+                  disabled={actions.busy}
+                  onClick={() => actions.acknowledge([finding.number])}
+                >
+                  Acknowledge
+                </Button>
+              ))}
           </li>
         ))}
       </ul>

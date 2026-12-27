@@ -3,7 +3,8 @@ import { stack } from "./tests/support/stack.ts";
 
 // The suite drives one shared, stateful stack (`mise run e2e:up`), so it runs in
 // a fixed order on one worker: the journey builds the library, the screens
-// pass photographs it, and the drills break the upstreams last. A retry would
+// pass photographs it, the import changes the second account's, and the drills
+// break the upstreams last. A retry would
 // replay the journey over the data its first attempt left, so there is none;
 // the trace of a failure is kept instead.
 export default defineConfig({
@@ -40,9 +41,14 @@ export default defineConfig({
       dependencies: ["journey"],
     },
     {
+      name: "import",
+      testMatch: /import\.spec\.ts/,
+      dependencies: ["screens"],
+    },
+    {
       name: "drills",
       testMatch: /drills\.spec\.ts/,
-      dependencies: ["screens"],
+      dependencies: ["import"],
     },
   ],
 });
