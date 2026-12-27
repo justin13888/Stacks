@@ -7,7 +7,7 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 
 use crate::import_export::error::ImportExportError;
-use crate::import_export::import::fields::{Field, MAX_TAGS, Value, too_many_tags};
+use crate::import_export::import::fields::{Field, MAX_TAGS, Value, tag_name, too_many_tags};
 use crate::import_export::import::report::{Fate, Ledger, Read};
 
 /// One JSON value, as its text.
@@ -202,7 +202,7 @@ impl Value for Json<'_> {
         listed(ledger, row, &list)
             .into_iter()
             .filter_map(|tag| {
-                let name = tag.value.text();
+                let name = tag_name(tag.value.text());
                 super::fields::take(ledger, row, &tag, name)
             })
             .collect()
