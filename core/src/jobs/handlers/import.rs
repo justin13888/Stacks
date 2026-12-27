@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use crate::entity::enums::{ImportStatus, JobType};
 use crate::import_export::ImportPipeline;
+use crate::import_export::import::pipeline::Pause;
 use crate::jobs::{JobContext, JobError, repo};
 use crate::notifications::service::NotificationEvent;
 
@@ -33,8 +34,9 @@ pub async fn give_up(ctx: &JobContext, payload: Option<&serde_json::Value>, why:
 ///
 /// An import with rows still waiting for the metadata provider is not done:
 /// the job answers [`JobError::Deferred`], so the runner reschedules it, and
-/// the next run picks up exactly the waiting rows. A run that settled rows
-/// does not spend an attempt. An import whose stored file no longer parses
+/// the next run picks up exactly the waiting rows. Only an outage in which
+/// the run settled no row spends an attempt; waiting for a rate limit, or
+/// letting other jobs have a turn, does not. An import whose stored file no longer parses
 /// is failed for good, with no completion notification.
 pub async fn handle(ctx: &JobContext, payload: ImportPayload) -> Result<(), JobError> {
     let pipeline = ImportPipeline::new(ctx.db.clone(), ctx.metadata.clone());
@@ -52,18 +54,20 @@ pub async fn handle(ctx: &JobContext, payload: ImportPayload) -> Result<(), JobE
             return Ok(());
         }
         ImportStatus::Pending => {
-            tracing::warn!(
+            let reason = run
+                .paused
+                .map_or_else(|| "rows are waiting".to_owned(), |p| p.to_string());
+            tracing::info!(
                 import_id = %payload.import_id,
                 waiting = report.pending_retry,
                 settled = run.settled,
-                "import deferred: the metadata provider is unavailable"
+                %reason,
+                "import paused"
             );
             return Err(JobError::Deferred {
-                reason: format!(
-                    "{} rows wait for the metadata provider",
-                    report.pending_retry
-                ),
+                reason: format!("{} rows left: {reason}", report.pending_retry),
                 progressed: run.settled > 0,
+                resume_in: run.paused.and_then(Pause::resume_in),
             });
         }
         ImportStatus::Completed | ImportStatus::Running => {}

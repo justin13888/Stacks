@@ -10,35 +10,47 @@
 //! five.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sea_orm::ActiveValue::{NotSet, Set, Unchanged};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, Iterable,
-    Order, QueryFilter, QueryOrder, QuerySelect, Select, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Iterable, Order, QueryFilter,
+    QueryOrder, QuerySelect, Select, TransactionTrait,
 };
 use uuid::Uuid;
+
+mod outcome;
+
+use outcome::{Outcome, lock_if, tally, write_outcome};
 
 use crate::db::now;
 use crate::entity::enums::{ConflictStrategy, ImportOutcome, ImportSource, ImportStatus, JobType};
 use crate::entity::{import, import_item, media};
 use crate::import_export::error::ImportExportError;
-use crate::import_export::import::apply::{self, Applied, Unapplied};
+use crate::import_export::import::apply::{self, Unapplied};
 use crate::import_export::import::matching::{Matcher, Resolution};
 use crate::import_export::import::{mal, tmdb};
 use crate::import_export::models::{ImportEntry, ImportReport};
 use crate::jobs::repo as jobs_repo;
 use crate::media::{MediaError, MediaId, MediaService, MetadataProvider};
 
-/// How many times the `import` job runs before it gives up. Each run after
-/// a metadata outage backs off (30 s doubling, capped at an hour), so this
-/// keeps retrying a deferred import for about a day.
+/// How many runs in a row an `import` job may settle nothing in because the
+/// metadata provider is down before it gives up. Each backs off (30 s
+/// doubling, capped at an hour), so this keeps trying for about a day.
 pub const IMPORT_JOB_ATTEMPTS: i32 = 30;
+
+/// How long one run goes on before it lets other jobs have a turn. The job
+/// runner takes one job at a time, and a long list takes hours at a
+/// provider's rate.
+pub const TURN: Duration = Duration::from_secs(300);
 
 pub struct ImportPipeline {
     db: DatabaseConnection,
     metadata: Arc<dyn MetadataProvider>,
+    turn: Duration,
 }
 
 /// Parse an uploaded file into normalised rows.
@@ -261,7 +273,17 @@ pub struct Resolved {
 
 impl ImportPipeline {
     pub fn new(db: DatabaseConnection, metadata: Arc<dyn MetadataProvider>) -> Self {
-        Self { db, metadata }
+        Self {
+            db,
+            metadata,
+            turn: TURN,
+        }
+    }
+
+    /// Stop a run after `turn` instead of [`TURN`].
+    pub fn with_turn(mut self, turn: Duration) -> Self {
+        self.turn = turn;
+        self
     }
 
     /// Process a submitted import: read the file into rows (once), then
@@ -269,11 +291,14 @@ impl ImportPipeline {
     /// retry. Safe to re-run after a crash: a row with an outcome is never
     /// applied twice.
     ///
-    /// When the metadata provider cannot answer a row (it is down or
-    /// rate-limiting), that row and every row after it wait as
-    /// `pending_retry` without another call, the import goes back to
-    /// `pending`, and the report says how many are waiting and how many
-    /// this run settled: the job reschedules itself.
+    /// When the metadata provider cannot answer a row (it is down, or its
+    /// rate limit is too long to wait out), that row and every row after it
+    /// wait as `pending_retry` without another call, the import goes back to
+    /// `pending`, and the report says why, how many are waiting and how many
+    /// this run settled: the job reschedules itself. A run also stops after
+    /// [`TURN`], so other jobs get one.
+    ///
+    /// The import's counts follow every row, so its progress can be watched.
     ///
     /// A stored file that no longer parses fails the import for good: the
     /// report's status is then [`ImportStatus::Failed`].
@@ -293,22 +318,35 @@ impl ImportPipeline {
                 self.set_status(imp.id, ImportStatus::Failed, Some(e.to_string()))
                     .await?;
                 return Ok(RunReport {
-                    counts: self.tally(imp.id).await?,
+                    counts: tally(&self.db, imp.id).await?,
                     settled: 0,
                     status: ImportStatus::Failed,
+                    paused: None,
                 });
             }
         };
         self.record_items(imp.id, &entries).await?;
+        tally(&self.db, imp.id).await?;
 
+        let began = tokio::time::Instant::now();
         let matcher = Matcher::new(self.db.clone(), self.metadata.clone(), imp.user_id);
         let mut settled = 0;
         // Why the provider could not answer, once it has said so: the rest
         // of the rows wait for the next run rather than ask it again.
         let mut halted: Option<String> = None;
+        let mut paused = None;
+        let mut counted = settled;
         for item in items(&self.db, imp.id).await? {
             if !WAITING.contains(&item.outcome) {
                 continue;
+            }
+            if settled > counted {
+                counted = settled;
+                tally(&self.db, imp.id).await?;
+            }
+            if halted.is_none() && settled > 0 && began.elapsed() >= self.turn {
+                paused = Some(Pause::TurnOver);
+                break;
             }
             // A row resolved by hand meanwhile keeps the outcome it has now,
             // here and below: `settle` only writes a row still waiting.
@@ -372,7 +410,8 @@ impl ImportPipeline {
                     ),
                     ..Outcome::new(ImportOutcome::Unmatched)
                 },
-                Resolution::Retry(why) => {
+                Resolution::Retry { why, limited } => {
+                    paused = Some(limited.map_or(Pause::Outage, Pause::RateLimit));
                     halted = Some(why.clone());
                     let _ = self.settle(&item, WAITING, Outcome::retry(why)).await?;
                     continue;
@@ -384,11 +423,12 @@ impl ImportPipeline {
             }
         }
 
-        let (counts, status) = self.finish(imp.id).await?;
+        let (counts, status) = self.finish(imp.id, paused).await?;
         Ok(RunReport {
             counts,
             settled,
             status,
+            paused,
         })
     }
 
@@ -479,7 +519,7 @@ impl ImportPipeline {
             .apply_item(&imp, &item, MATCHABLE, chosen, &entry, false)
             .await?
             .map_err(refused)?;
-        self.tally(import_id).await?;
+        tally(&self.db, import_id).await?;
         Ok(Resolved {
             item,
             media,
@@ -509,7 +549,7 @@ impl ImportPipeline {
                 outcome,
                 allowed: "only an unmatched, failed or retrying row can be skipped",
             })?;
-        self.tally(import_id).await?;
+        tally(&self.db, import_id).await?;
         Ok(skipped)
     }
 
@@ -624,7 +664,16 @@ impl ImportPipeline {
             ..Default::default()
         };
         match status {
-            ImportStatus::Running => am.started_at = Set(Some(now())),
+            // Kept from the first run: an import that comes back is still
+            // the one that began then.
+            ImportStatus::Running => {
+                import::Entity::update_many()
+                    .col_expr(import::Column::StartedAt, Expr::current_timestamp())
+                    .filter(import::Column::Id.eq(import_id))
+                    .filter(import::Column::StartedAt.is_null())
+                    .exec(&self.db)
+                    .await?;
+            }
             ImportStatus::Completed | ImportStatus::Failed => am.completed_at = Set(Some(now())),
             ImportStatus::Pending => {}
         }
@@ -632,39 +681,14 @@ impl ImportPipeline {
         Ok(())
     }
 
-    /// Count the rows' outcomes onto the import.
-    async fn tally(&self, import_id: Uuid) -> Result<ImportReport, ImportExportError> {
-        let rows = items(&self.db, import_id).await?;
-        let count = |o: ImportOutcome| rows.iter().filter(|r| r.outcome == o).count() as u32;
-        let report = ImportReport {
-            total: rows.len() as u32,
-            applied: count(ImportOutcome::Applied),
-            skipped: count(ImportOutcome::Skipped),
-            unmatched: count(ImportOutcome::Unmatched),
-            failed: count(ImportOutcome::Failed),
-            pending_retry: count(ImportOutcome::PendingRetry) + count(ImportOutcome::Pending),
-        };
-        import::ActiveModel {
-            id: Unchanged(import_id),
-            total_count: Set(report.total as i32),
-            applied_count: Set(report.applied as i32),
-            skipped_count: Set(report.skipped as i32),
-            unmatched_count: Set(report.unmatched as i32),
-            failed_count: Set(report.failed as i32),
-            ..Default::default()
-        }
-        .update(&self.db)
-        .await?;
-        Ok(report)
-    }
-
     /// Count the outcomes, and mark the import completed — or, with rows
     /// still waiting for the metadata provider, pending again.
     async fn finish(
         &self,
         import_id: Uuid,
+        paused: Option<Pause>,
     ) -> Result<(ImportReport, ImportStatus), ImportExportError> {
-        let report = self.tally(import_id).await?;
+        let report = tally(&self.db, import_id).await?;
         let status = if report.pending_retry > 0 {
             ImportStatus::Pending
         } else {
@@ -672,8 +696,9 @@ impl ImportPipeline {
         };
         let error = (status == ImportStatus::Pending).then(|| {
             format!(
-                "{} rows are waiting for the metadata provider; the import retries them",
-                report.pending_retry
+                "{} rows are waiting: {}",
+                report.pending_retry,
+                paused.unwrap_or(Pause::Outage)
             )
         });
         self.set_status(import_id, status, error).await?;
@@ -692,6 +717,40 @@ pub struct RunReport {
     /// Where the run left the import: completed, pending (rows wait for the
     /// metadata provider), or failed (the stored file no longer parses).
     pub status: ImportStatus,
+    /// Why the run stopped with rows still waiting.
+    pub paused: Option<Pause>,
+}
+
+/// Why a run stopped before the import was done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pause {
+    /// Its turn was over; the import goes on after the other queued jobs.
+    TurnOver,
+    /// The provider's rate limit lasts this long.
+    RateLimit(Duration),
+    /// The provider is down.
+    Outage,
+}
+
+impl Pause {
+    /// When to go on, for a pause that is not a failure.
+    pub fn resume_in(self) -> Option<Duration> {
+        match self {
+            Pause::TurnOver => Some(Duration::ZERO),
+            Pause::RateLimit(wait) => Some(wait),
+            Pause::Outage => None,
+        }
+    }
+}
+
+impl fmt::Display for Pause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Pause::TurnOver => "the import goes on after the other queued jobs",
+            Pause::RateLimit(_) => "the metadata provider's rate limit has to pass first",
+            Pause::Outage => "the metadata provider is unavailable, and the import retries them",
+        })
+    }
 }
 
 /// Rows the import job works on.
@@ -723,49 +782,6 @@ struct Match<'a> {
     candidates: Option<serde_json::Value>,
 }
 
-/// Lock an import row for the rest of `txn`, if its outcome is one of
-/// `expected`; otherwise `Err` with the outcome it has now.
-async fn lock_if(
-    txn: &DatabaseTransaction,
-    item_id: Uuid,
-    expected: &[ImportOutcome],
-) -> Result<Result<import_item::Model, ImportOutcome>, ImportExportError> {
-    let locked = import_item::Entity::find_by_id(item_id)
-        .lock_exclusive()
-        .one(txn)
-        .await?
-        .ok_or_else(|| ImportExportError::Internal(format!("import row {item_id} vanished")))?;
-    Ok(if expected.contains(&locked.outcome) {
-        Ok(locked)
-    } else {
-        Err(locked.outcome)
-    })
-}
-
-/// Store a row's outcome.
-async fn write_outcome(
-    txn: &DatabaseTransaction,
-    item: &import_item::Model,
-    o: Outcome,
-) -> Result<import_item::Model, ImportExportError> {
-    let mut am = import_item::ActiveModel {
-        id: Unchanged(item.id),
-        outcome: Set(o.outcome),
-        matched_media_id: Set(o.media_id),
-        confidence: Set(o.confidence),
-        error: Set(o.error),
-        ..Default::default()
-    };
-    // A matched row keeps the candidates it was shown, if it was resolved
-    // by hand from them, unless its match brings its own.
-    if o.candidates.is_some()
-        || !matches!(o.outcome, ImportOutcome::Applied | ImportOutcome::Skipped)
-    {
-        am.candidates = Set(o.candidates);
-    }
-    Ok(am.update(txn).await?)
-}
-
 /// Mark an import failed because its job gave up on it (its attempts are
 /// spent), unless it already finished. Its waiting rows keep their outcome,
 /// so retrying the job resumes it.
@@ -791,54 +807,4 @@ pub async fn give_up(
         .exec(db)
         .await?;
     Ok(())
-}
-
-/// What one row came to, as it is stored.
-#[derive(Debug)]
-struct Outcome {
-    outcome: ImportOutcome,
-    media_id: Option<Uuid>,
-    confidence: Option<f32>,
-    candidates: Option<serde_json::Value>,
-    error: Option<String>,
-}
-
-impl Outcome {
-    fn new(outcome: ImportOutcome) -> Self {
-        Self {
-            outcome,
-            media_id: None,
-            confidence: None,
-            candidates: None,
-            error: None,
-        }
-    }
-
-    fn failed(why: String) -> Self {
-        Self {
-            error: Some(why),
-            ..Self::new(ImportOutcome::Failed)
-        }
-    }
-
-    fn retry(why: String) -> Self {
-        Self {
-            error: Some(why),
-            ..Self::new(ImportOutcome::PendingRetry)
-        }
-    }
-
-    fn applied(applied: Result<Applied, String>, media_id: Uuid, confidence: f32) -> Self {
-        let (outcome, error) = match applied {
-            Ok(Applied::Applied) => (ImportOutcome::Applied, None),
-            Ok(Applied::Skipped) => (ImportOutcome::Skipped, None),
-            Err(why) => (ImportOutcome::Failed, Some(why)),
-        };
-        Self {
-            media_id: Some(media_id),
-            confidence: Some(confidence),
-            error,
-            ..Self::new(outcome)
-        }
-    }
 }

@@ -15,7 +15,7 @@ use stacks_core::entity::enums::{
     ConflictStrategy, DatePrecision, EntryEventKind, EntryStatus, ImportOutcome, ImportSource,
     ImportStatus, JobStatus, PlaySource, RefProvider,
 };
-use stacks_core::entity::{entry_event, import_item, job};
+use stacks_core::entity::{entry_event, import, import_item, job};
 use stacks_core::import_export::ImportExportError;
 use stacks_core::import_export::import::ImportPipeline;
 use stacks_core::import_export::import::apply::Unapplied;
@@ -1307,10 +1307,7 @@ async fn an_import_during_an_outage_completes_later_without_losing_rows() {
             .all(|r| r.outcome == ImportOutcome::PendingRetry)
     );
     assert!(items.iter().all(|r| r.error.is_some()));
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Pending);
     assert!(imp.error.as_deref().unwrap().contains("waiting"));
     assert_accounted(&t.db, ada.id, import_id).await;
@@ -1336,19 +1333,14 @@ async fn an_import_during_an_outage_completes_later_without_losing_rows() {
 
     // The backoff passes; AniList is back.
     mock.set_down(None);
-    t.db.execute_unprepared("UPDATE jobs SET run_at = now()")
-        .await
-        .unwrap();
+    make_due(&t.db).await;
     assert_eq!(runner.run_once().await.unwrap(), 1);
     use ImportOutcome::*;
     assert_eq!(
         outcomes(&rows(&t.db, import_id).await),
         [Applied, Applied, Applied, Unmatched, Applied, Failed]
     );
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Completed);
     assert_eq!(imp.error, None);
     assert_accounted(&t.db, ada.id, import_id).await;
@@ -1462,6 +1454,19 @@ async fn a_completed_row_without_a_finish_date_leaves_it_empty() {
     assert_eq!(runs[0].completed_precision, None);
 }
 
+async fn find(db: &sea_orm::DatabaseConnection, user: Uuid, id: Uuid) -> import::Model {
+    pipeline::find_for_user(db, user, id)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn make_due(db: &sea_orm::DatabaseConnection) {
+    db.execute_unprepared("UPDATE jobs SET run_at = now()")
+        .await
+        .unwrap();
+}
+
 /// The import job of `import_id`.
 async fn import_job(db: &sea_orm::DatabaseConnection) -> job::Model {
     job::Entity::find()
@@ -1473,11 +1478,11 @@ async fn import_job(db: &sea_orm::DatabaseConnection) -> job::Model {
 }
 
 /// Under a rate limit the job stops asking at the first refusal, every row
-/// after it waits, and a run that settled rows does not spend an attempt;
-/// one that settled none does. When the attempts run out the import says
-/// it failed, and retrying the job resumes it.
+/// after it waits, and no run spends an attempt, whether it settled rows or
+/// not. Only an outage does. When the attempts run out the import says it
+/// failed, and retrying the job resumes it.
 #[tokio::test]
-async fn a_rate_limited_import_keeps_its_attempts_while_it_progresses() {
+async fn waiting_for_a_rate_limit_spends_no_attempt_and_an_outage_does() {
     let t = test_db!();
     let ada = common::user(&t.db).await;
     let mock = Mock::scripted();
@@ -1518,16 +1523,24 @@ async fn a_rate_limited_import_keeps_its_attempts_while_it_progresses() {
     assert_accounted(&t.db, ada.id, import_id).await;
     let queued = import_job(&t.db).await;
     assert_eq!(queued.status, JobStatus::Pending);
-    assert_eq!(
-        queued.attempts, 0,
-        "a run that progressed is not an attempt"
-    );
+    assert_eq!(queued.attempts, 0);
     assert!(queued.run_at.to_utc() > chrono::Utc::now());
 
-    // Still refused: no progress, so that run is an attempt.
-    t.db.execute_unprepared("UPDATE jobs SET run_at = now()")
-        .await
-        .unwrap();
+    // Still refused, for as long as the provider says: still no attempt.
+    mock.script().down = Some(MetadataErrorKind::RateLimited {
+        retry_after: Some(std::time::Duration::from_secs(600)),
+    });
+    mock.script().budget = None;
+    make_due(&t.db).await;
+    assert_eq!(runner.run_once().await.unwrap(), 1);
+    let queued = import_job(&t.db).await;
+    assert_eq!((queued.attempts, queued.status), (0, JobStatus::Pending));
+    let wait = queued.run_at.to_utc() - chrono::Utc::now();
+    assert!((590..=601).contains(&wait.num_seconds()), "{wait}");
+
+    // An outage in which nothing settles is one.
+    mock.set_down(Some(unavailable()));
+    make_due(&t.db).await;
     assert_eq!(runner.run_once().await.unwrap(), 1);
     assert_eq!(import_job(&t.db).await.attempts, 1);
 
@@ -1539,16 +1552,13 @@ async fn a_rate_limited_import_keeps_its_attempts_while_it_progresses() {
     assert_eq!(runner.run_once().await.unwrap(), 1);
     let failed = import_job(&t.db).await;
     assert_eq!(failed.status, JobStatus::Failed);
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Failed);
     assert!(imp.error.as_deref().unwrap().contains("gave up"));
     assert_accounted(&t.db, ada.id, import_id).await;
 
     // Retrying the job resumes the waiting rows.
-    mock.script().budget = None;
+    mock.set_down(None);
     stacks_core::jobs::repo::retry_job(&t.db, failed.id)
         .await
         .unwrap();
@@ -1557,10 +1567,7 @@ async fn a_rate_limited_import_keeps_its_attempts_while_it_progresses() {
         outcomes(&rows(&t.db, import_id).await),
         [Applied, Applied, Applied, Unmatched, Applied, Failed]
     );
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!((imp.status, imp.error), (ImportStatus::Completed, None));
     assert_eq!(import_job(&t.db).await.status, JobStatus::Completed);
 }

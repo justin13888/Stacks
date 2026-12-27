@@ -17,6 +17,7 @@
 //! [`anilist::aired`]).
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use chrono::Utc;
 use sea_orm::sea_query::LockType;
@@ -33,7 +34,7 @@ use crate::jobs::handlers::notification::NotificationPayload;
 use crate::jobs::repo as jobs_repo;
 use crate::jobs::{JobContext, JobError};
 use crate::media::id::{EpisodeId, MediaId, MediaKind, Provider};
-use crate::media::{anilist, catalog};
+use crate::media::{MetadataError, MetadataErrorKind, anilist, catalog};
 use crate::notifications::service::NotificationEvent;
 
 /// Titles refreshed per run when the payload does not say.
@@ -45,6 +46,9 @@ pub const FRESH_FOR_SECS: i64 = 24 * 60 * 60;
 /// At most this many episodes of one title are announced per refresh, so a
 /// provider that suddenly lists a whole back catalogue cannot flood anyone.
 const MAX_ANNOUNCED_PER_TITLE: usize = 20;
+
+/// How long to leave a rate limit that names no time.
+const UNNAMED_WAIT: Duration = Duration::from_secs(30);
 
 /// Attempts for each queued notification job.
 const NOTIFICATION_ATTEMPTS: i32 = 3;
@@ -87,8 +91,10 @@ pub async fn handle(ctx: &JobContext, payload: MetadataRefreshPayload) -> Result
     Ok(())
 }
 
-/// Refresh one batch. Only a database failure fails the run; a provider
-/// failure is recorded on its title and the batch goes on.
+/// Refresh one batch. A provider failure is recorded on its title and the
+/// batch goes on; only a database failure fails the run. A rate limit too
+/// long to wait out is nothing the title did: the rest of the batch is
+/// deferred until it has passed.
 pub async fn run(
     ctx: &JobContext,
     payload: MetadataRefreshPayload,
@@ -119,6 +125,19 @@ pub async fn run(
     Ok(report)
 }
 
+fn limited(e: &MetadataError) -> bool {
+    matches!(e.kind, MetadataErrorKind::RateLimited { .. })
+}
+
+/// The run stops at a rate limit and comes back when it has passed.
+fn deferred(e: &MetadataError, report: &RefreshReport) -> JobError {
+    JobError::Deferred {
+        reason: e.to_string(),
+        progressed: report.refreshed > 0,
+        resume_in: Some(e.retry_after().unwrap_or(UNNAMED_WAIT)),
+    }
+}
+
 async fn refresh_one(
     ctx: &JobContext,
     row: &media::Model,
@@ -127,6 +146,7 @@ async fn refresh_one(
 ) -> Result<(), JobError> {
     let title = match ctx.metadata.details(id).await {
         Ok(title) => title,
+        Err(e) if limited(&e) => return Err(deferred(&e, report)),
         Err(e) => {
             catalog::record_refresh_failure(&ctx.db, row.id, &e.to_string()).await?;
             report.failed += 1;
@@ -203,6 +223,8 @@ async fn refresh_one(
         }
         let details = match ctx.metadata.season(id, season.season_number).await {
             Ok(details) => details,
+            // The title stays unchecked, so the deferred run takes it again.
+            Err(e) if limited(&e) => return Err(deferred(&e, report)),
             // Already classified, counted and logged by the provider. The
             // mark is not moved, so the next refresh fetches the season
             // again — except on a baseline, which falls back to what is
