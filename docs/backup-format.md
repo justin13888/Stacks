@@ -11,13 +11,8 @@ is stale.
 
 ## Taking a backup
 
-```sh
-curl -H "Authorization: Bearer $STACKS_TOKEN" \
-     -o stacks-backup.json \
-     https://stacks.example.com/api/v1/exports/backup
-```
-
-Any `read` token works; the operation is `exportBackup`.
+Settings → Backup & export downloads one. The operation is `exportBackup`
+(`GET /api/v1/exports/backup`), and it needs a signed-in session.
 
 A backup holds no credentials. Keep it private all the same: it is
 everything the account watched, with its notes.
@@ -62,13 +57,10 @@ provider when the refresh job fetches it.
 
 ## Restoring
 
-```sh
-curl -H "Authorization: Bearer $STACKS_TOKEN" \
-     -F file=@stacks-backup.json \
-     "https://stacks.example.com/api/v1/imports/backup?mode=merge&dry_run=true"
-```
-
-The operation is `restoreBackup`, and it needs a `write` token. It answers
+Settings → Import restores one, after a preview. The operation is
+`restoreBackup` (`POST /api/v1/imports/backup?mode=merge&dry_run=true`, with
+the document as the multipart field `file`), and it needs a signed-in session.
+It answers
 with a report: how many titles were matched in the catalog or created, a
 tally for every kind of row (`inserted`, `updated`, `unchanged`, `skipped`),
 each entry's outcome, the notification channels an older backup held

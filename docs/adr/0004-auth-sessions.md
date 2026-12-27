@@ -1,7 +1,7 @@
-# ADR 0004: Sign-in, sessions and API tokens
+# ADR 0004: Sign-in and sessions
 
 - Status: accepted
-- Date: 2026-10-23
+- Date: 2026-10-23, revised 2026-12-27 (API tokens removed, #184)
 - Issue: #6
 
 ## Context
@@ -13,8 +13,7 @@ tokens and rotating refresh tokens. The web app kept the refresh token in
 scopes that nothing enforced. `jsonwebtoken` and `WW_SECRET_KEY` existed only
 for this.
 
-Stacks is a self-hosted app with one web client served from its own origin
-and, for automation, personal API tokens.
+Stacks is a self-hosted app with one web client served from its own origin.
 
 ## Decision
 
@@ -109,28 +108,23 @@ Cross-site request forgery is refused twice: by the cookie's `SameSite=Lax`
 in the browser, and by the API's Fetch Metadata check (`Csrf`), which refuses
 an unsafe request whose `Sec-Fetch-Site` says it came from another site.
 
-### API tokens: scoped bearer credentials
-
-`stk_` plus 256 random bits, stored as SHA-256 (one indexed lookup per
-request; there is nothing to brute-force, so no salt or slow hash is needed),
-with scopes `read`, `write` and `admin`, an optional expiry, and soft
-revocation. Only an administrator can grant `admin`, and an `admin` token
-stops working as such when its owner is demoted. Tokens are created and
-revoked only from a signed-in browser (`SessionOnly`), so a leaked token
-cannot mint more or end its owner's sessions.
-
 ### Guards
+
+The session is the only credential, so there are two guards:
 
 | Guard | Accepts | Used by |
 | --- | --- | --- |
-| `Reader` | a session, or a token holding `read` | every read |
-| `Writer` | a session, or a token holding `write` | every change to the caller's data |
-| `Administrator` | an administrator's session, or an administrator's token holding `admin` | `/admin/*` |
-| `SessionOnly` | a session | credential management |
+| `SignedIn` | a session | everything of the caller's own |
+| `Administrator` | an administrator's session | `/admin/*` |
 
-A token without the scope an operation needs gets 403 `insufficient-scope`;
-`api/tests/scopes.rs` checks every operation in the document. A valid
-credential of a deactivated account gets 403 `account-deactivated`.
+Anyone else's session at an administrative operation gets 403
+`administrator-required`. A request without the cookie is signed out (401),
+whatever `Authorization` header it carries. A valid session of a deactivated
+account gets 403 `account-deactivated`. `api/tests/guards.rs` checks every
+operation in the document.
+
+The operator's `/metrics` listener is not part of this API: a scraper sends
+`WW_METRICS_TOKEN` there (ADR 0005).
 
 When PostgreSQL cannot be reached to check a credential, kynos 0.4 let an
 authenticator answer only 401 or 403
@@ -153,6 +147,10 @@ it is a change of its own, not yet made.
   the API can set the cookie itself.
 - **Sessions in Redis.** One more service to run for a single-process app
   whose database is already PostgreSQL.
+- **API tokens for scripts.** Stacks had them until #184: personal `stk_`
+  bearer tokens with `read`, `write` and `admin` scopes. Nothing in Stacks
+  used them, and they were a second kind of credential to secure, document
+  and maintain. The upgrade deletes every token.
 - **A hand-rolled OIDC client.** It has to implement signature, issuer,
   audience, expiry and nonce checks itself, and omitting any one of them
   still lets sign-in appear to work. `openidconnect` verifies everything the

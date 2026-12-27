@@ -515,10 +515,9 @@ settings, and which notifications are on. It holds no credentials. Settings →
 Import restores the document, after a dry-run preview, into the same or
 another account or server. A backup from an older Stacks still restores; the
 report names the notification channels it held, which are left out.
-Scripts use `GET /api/v1/exports/backup` and `POST /api/v1/imports/backup`.
 
 It does not hold the import history (each import, its original file and
-its per-row outcomes), sign-in sessions, API tokens, or the shared catalog's
+its per-row outcomes), sign-in sessions, or the shared catalog's
 metadata, which a restore fetches again. Plays logged by an import keep
 their `import` source. Keep a database dump for everything else.
 
@@ -548,6 +547,9 @@ docker compose pull && docker compose up -d
   switched on stay on. `WW_NOTIFICATION_ALLOWED_HOSTS` no longer does
   anything. Set up [Notifications](#notifications), then have users sign out
   and in once so Stacks learns their addresses.
+- **API tokens.** The version that removed them deletes every token. A script
+  that sends one gets a 401 from then on, and nothing replaces it: the only
+  credential is a signed-in browser's session. `WW_METRICS_TOKEN` still works.
 - **Imports.** The version that made an import a plan to adopt changes ones
   already uploaded. A finished import counts as adopted, and what it did
   stays; upload the file again to place a row it left unmatched. One still
@@ -620,8 +622,8 @@ them with `WW_BIND` / `WW_METRICS_BIND` rather than the config file
 | `WW_LOG_LEVEL` | no | `info` | Log filter. |
 | `WW_CONFIG_FILE` | no | `config.toml` | Optional TOML file the environment overrides. |
 
-There is no application secret to generate: sessions and API tokens are
-random values stored hashed.
+There is no application secret to generate: sessions are random
+values stored hashed.
 
 ### Compose
 
