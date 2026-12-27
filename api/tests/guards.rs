@@ -17,10 +17,13 @@ use stacks_core::entity::enums::Role;
 use support::Credentials;
 use support::example::Examples;
 
-/// The operations open to anyone: signing in, and the probes.
-const OPEN: [&str; 4] = [
+/// The operations open to anyone: signing in, the reference, and the
+/// probes.
+const OPEN: [&str; 6] = [
     "createOidcAuthorization",
     "createSession",
+    "docs_api_docs",
+    "docs_api_openapi_json",
     "getLiveness",
     "getReadiness",
 ];

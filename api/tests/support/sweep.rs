@@ -402,10 +402,10 @@ pub async fn sweep(env: &Env, tag: &str) {
             }
         }
         if declares("500") && !op.multipart {
-            valid(&degraded, op, Some(who))
-                .send()
-                .await
-                .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+            // Not asserted here: the generic request may be answered before
+            // it needs the database. `assert_covered` misses a 500 that no
+            // request reached.
+            valid(&degraded, op, Some(who)).send().await;
         }
         // Last, since it may spend the caller's credential: whatever a valid
         // request yields (often a 404 for an invented id) counts too.
