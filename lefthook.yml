@@ -74,8 +74,12 @@ pre-push:
       run: mise run lint:web
     lint-browser:
       run: mise run lint:browser
-    typecheck-web:
-      run: mise run typecheck:web
+    # One mise process, so the `codegen` both tasks depend on runs once: orval
+    # empties web/src/api/ before writing it, so a second run would delete the
+    # client while the other task reads it. Any other task that depends on
+    # `codegen` belongs in this command too.
+    typecheck-and-test-web:
+      run: "mise run typecheck:web ::: test:web"
     typecheck-browser:
       run: mise run typecheck:browser
     test-api:
@@ -84,13 +88,13 @@ pre-push:
       run: mise run test:core
     test-e2e:
       run: mise run test:e2e
-    test-web:
-      run: mise run test:web
     contract:
       run: mise run contract
     check-openapi:
       run: mise run check:openapi
     check-env-docs:
       run: mise run check:env-docs
+    check-compose:
+      run: mise run check:compose
     check-file-length:
       run: mise run check:file-length
