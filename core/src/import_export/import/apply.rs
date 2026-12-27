@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::library::Tracked;
 use super::plan::{Plan, Plays};
+use crate::blocklist;
 use crate::db::{INSERT_CHUNK, now};
 use crate::entity::enums::{EntryEventKind, EntryStatus, PlaySource};
 use crate::entity::{entry_tag, library_entry, play, tag, watch_run};
@@ -78,6 +79,7 @@ impl Adoption<'_> {
             });
         }
         self.log(&logging).await?;
+        self.block(plans).await?;
         self.tag(plans, &entries).await
     }
 
@@ -289,6 +291,14 @@ impl Adoption<'_> {
                 .on_conflict_do_nothing_on([entry_tag::Column::EntryId, entry_tag::Column::TagId])
                 .exec(self.txn)
                 .await?;
+        }
+        Ok(())
+    }
+
+    /// The titles that go on the blocklist.
+    async fn block(&self, plans: &[(Uuid, Plan)]) -> Result<(), DbErr> {
+        for (media_id, _) in plans.iter().filter(|(_, p)| p.writes.block) {
+            blocklist::repo::insert_block(self.txn, self.user_id, *media_id).await?;
         }
         Ok(())
     }

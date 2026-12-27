@@ -39,8 +39,10 @@ use crate::library::patch::check_run_order;
 use crate::library::{EntryPatch, RunDate, RunPatch};
 use crate::patch::Patch;
 
+mod blocking;
 mod held;
 
+pub use blocking::block;
 pub use held::{Held, HeldRun, Snapshot};
 
 /// A part of a library entry a row can fill in or change.
@@ -62,12 +64,15 @@ pub enum PlanField {
     /// The episodes, or the movie, watched in the current run.
     Episodes,
     Tags,
+    /// Whether a title of a list that goes on the blocklist goes there, though
+    /// it is in the library.
+    Blocklist,
 }
 
 impl PlanField {
     /// Every field but [`Trash`](Self::Trash), which is only ever switched by
     /// name.
-    pub const VALUES: [Self; 9] = [
+    pub const VALUES: [Self; 10] = [
         Self::Status,
         Self::Score,
         Self::Favourite,
@@ -77,6 +82,7 @@ impl PlanField {
         Self::Runs,
         Self::Episodes,
         Self::Tags,
+        Self::Blocklist,
     ];
 }
 
@@ -126,6 +132,8 @@ pub enum Effect {
     Unchanged,
     /// It is in the trash and stays there.
     LeftInTrash,
+    /// It goes on the blocklist, and the library stays as it is.
+    Blocklisted,
 }
 
 /// What adopting one row does.
@@ -159,6 +167,8 @@ pub(super) struct Writes {
     pub plays: Plays,
     pub watched_at: Option<DateTimeWithTimeZone>,
     pub tags: Vec<String>,
+    /// Put the title on the blocklist. Then nothing else is written.
+    pub block: bool,
 }
 
 /// The plays to log in the current run.
@@ -200,7 +210,12 @@ fn file_values(entry: &ImportEntry, kind: MediaKind) -> Values {
         || rewatches > 0
         || !matches!(status, None | Some(EntryStatus::Planning));
     let episodes = match kind {
-        MediaKind::Movie if progress > 0 || status == Some(EntryStatus::Completed) => Some(1),
+        MediaKind::Movie
+            if progress > 0
+                || (status == Some(EntryStatus::Completed) && !entry.none_watched()) =>
+        {
+            Some(1)
+        }
         _ => entry.progress,
     };
     Values {
@@ -454,6 +469,7 @@ pub fn plan(held: Option<&Held>, entry: &ImportEntry, kind: MediaKind, choices: 
         plays,
         watched_at,
         tags,
+        block: false,
     };
     let effect = if writes.create {
         Effect::Added

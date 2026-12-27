@@ -15,6 +15,10 @@ pub enum ImportSource {
     /// TMDB account lists: the rated, watchlist and favourite endpoints'
     /// responses, keyed by endpoint or on their own.
     TmdbJson,
+    /// A MyDramaList list copied off its page: the text, or a JSON object of
+    /// what the clipboard held, `{"text": "…", "html": "…"}`, whose HTML gives
+    /// the titles their MyDramaList ids.
+    MdlPaste,
 }
 
 impl From<ImportSource> for CoreSource {
@@ -23,6 +27,7 @@ impl From<ImportSource> for CoreSource {
             ImportSource::MalXml => Self::MalXml,
             ImportSource::MalJson => Self::MalJson,
             ImportSource::TmdbJson => Self::TmdbJson,
+            ImportSource::MdlPaste => Self::MdlPaste,
         }
     }
 }
@@ -33,6 +38,7 @@ impl From<CoreSource> for ImportSource {
             CoreSource::MalXml => Self::MalXml,
             CoreSource::MalJson => Self::MalJson,
             CoreSource::TmdbJson => Self::TmdbJson,
+            CoreSource::MdlPaste => Self::MdlPaste,
         }
     }
 }

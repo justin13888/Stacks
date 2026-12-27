@@ -9,18 +9,21 @@
 //! 2. **The user's own earlier match**: a row of one of this user's earlier
 //!    imports with the same MAL id, matched on its own or by hand, names the
 //!    title again with the confidence it had then, whatever became of that
-//!    import's plan. A match one user makes
-//!    is never applied to another user's rows.
+//!    import's plan. A MyDramaList row is the same by its id there, or, where
+//!    either copy had none, by its title, year, country and kind. A match one
+//!    user makes is never applied to another user's rows.
 //! 3. **A TMDB id**: `tmdb:<kind>:<id>` names the title outright (the kind
 //!    comes from the row, or from asking TMDB which it is).
 //! 4. **A MAL id**: AniList's own link (`idMal`), through
 //!    [`MetadataProvider::anilist_by_mal_id`].
 //! 5. **The title**: a search of the row's provider (AniList for MAL rows,
-//!    TMDB for TMDB rows), each result scored for [`confidence`]. The best
-//!    one is matched when it reaches [`AUTO_MATCH`] and no other comes
-//!    within [`MARGIN`] of it; otherwise the row is unmatched and keeps the
-//!    best [`CANDIDATES`] results for matching it by hand. A match below
-//!    [`REVIEW_BELOW`] keeps them too, so another can be picked instead.
+//!    TMDB for TMDB and MyDramaList rows), each result scored for
+//!    [`confidence`]. The best one is matched when it reaches [`AUTO_MATCH`]
+//!    and no other comes within [`MARGIN`] of it; otherwise the row is
+//!    unmatched and keeps the best [`CANDIDATES`] results for matching it by
+//!    hand. A match below [`REVIEW_BELOW`] keeps them too, so another can be
+//!    picked instead. A MyDramaList row is never matched to a title it contradicts, nor to the
+//!    show it is a later season of ([`is_later_season`]): that is asked.
 //!
 //! Matching writes to the shared catalog and the import's own rows, never to
 //! the library. Each match says how it was found ([`MatchMethod`]).
@@ -40,7 +43,8 @@ use std::time::Duration;
 
 use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, ExprTrait, Order, QueryFilter, QueryOrder,
+    ColumnTrait, Condition, DatabaseConnection, EntityTrait, ExprTrait, Order, QueryFilter,
+    QueryOrder,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,8 +59,11 @@ use crate::media::{
 use uuid::Uuid;
 
 mod score;
+mod season;
 
-pub use score::confidence;
+use score::contradicts;
+pub use score::{Detail, confidence};
+pub use season::{Known, is_later_season};
 
 /// The confidence at or above which a title search matches on its own: an
 /// exact title needs at least one fact (kind, year, episode count) to agree
@@ -189,10 +196,10 @@ impl Matcher {
             }
         }
 
-        // 2. The user's own earlier match of this MAL id.
-        if let Some(mal) = ids.mal_id.as_deref()
+        // 2. The user's own earlier match of this title.
+        if let Some(same) = same_title(entry)
             && let Some((found, confidence, candidates)) =
-                self.earlier_match(mal).await.map_err(|e| e.to_string())?
+                self.earlier_match(same).await.map_err(|e| e.to_string())?
         {
             return Ok(Resolution::Matched {
                 media: Box::new(found),
@@ -241,20 +248,34 @@ impl Matcher {
         let Some(title) = entry.title.as_deref().filter(|t| !t.trim().is_empty()) else {
             return Ok(Resolution::Unmatched(Vec::new()));
         };
-        let provider = if entry.source == "tmdb" {
+        let provider = if matches!(entry.source.as_str(), "tmdb" | "mdl") {
             Provider::Tmdb
         } else {
             Provider::AniList
         };
-        let page = match self.metadata.search(provider, title, 1).await {
-            Ok(p) => p,
+        let mut found = match self.metadata.search(provider, title, 1).await {
+            Ok(p) => p.items,
             Err(e) if transient(&e) => return Ok(retry(&e)),
             Err(e) => return Err(e.to_string()),
         };
-        let mut scored: Vec<(f32, MediaWithUserState)> = page
-            .items
+        if let Some(show) = season::show_to_find(entry, &found) {
+            match self.metadata.search(provider, &show, 1).await {
+                Ok(p) => {
+                    let new = |item: &MediaWithUserState| {
+                        !found
+                            .iter()
+                            .any(|f| f.cameo_media_id == item.cameo_media_id)
+                    };
+                    let more: Vec<_> = p.items.into_iter().filter(new).collect();
+                    found.extend(more);
+                }
+                Err(e) if transient(&e) => return Ok(retry(&e)),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let mut scored: Vec<(f32, MediaWithUserState)> = found
             .into_iter()
-            .map(|item| (confidence(entry, &item, None), item))
+            .map(|item| (confidence(entry, &item, &Detail::default()), item))
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
         let candidates = |scored: &[(f32, MediaWithUserState)]| -> Vec<Candidate> {
@@ -277,7 +298,11 @@ impl Matcher {
         let runner_up = scored.get(1).map_or(0.0, |s| s.0);
         // The episode count is only in the title's detail, so only a result
         // that could match is fetched to check it.
-        if *best + 0.05 < AUTO_MATCH || *best - runner_up < MARGIN {
+        if *best + 0.05 < AUTO_MATCH
+            || *best - runner_up < MARGIN
+            || contradicts(entry, item, &Detail::default())
+            || is_later_season(entry, &Known::found(item))
+        {
             return Ok(Resolution::Unmatched(candidates(&scored)));
         }
         let id = MediaId::parse(&item.cameo_media_id).map_err(|e| e.to_string())?;
@@ -287,9 +312,15 @@ impl Matcher {
             Err(MediaError::NotFound(_)) => return Ok(Resolution::Unmatched(candidates(&scored))),
             Err(e) => return Err(e.to_string()),
         };
-        let fin = confidence(entry, item, row.episode_count);
+        let detail = Detail {
+            episodes: row.episode_count,
+            countries: row.origin_countries.clone(),
+        };
+        let fin = confidence(entry, item, &detail);
+        let unsure =
+            contradicts(entry, item, &detail) || is_later_season(entry, &Known::catalog(&row));
         scored[0].0 = fin;
-        if fin < AUTO_MATCH || fin - runner_up < MARGIN {
+        if unsure || fin < AUTO_MATCH || fin - runner_up < MARGIN {
             scored.sort_by(|a, b| b.0.total_cmp(&a.0));
             return Ok(Resolution::Unmatched(candidates(&scored)));
         }
@@ -305,13 +336,13 @@ impl Matcher {
         })
     }
 
-    /// The title one of this user's earlier import rows with the same MAL id
+    /// The title one of this user's earlier import rows that is the `same`
     /// was matched or resolved to, most recent first, and the confidence it
     /// was matched with, and — below [`REVIEW_BELOW`] — the candidates that
     /// row kept.
     async fn earlier_match(
         &self,
-        mal: &str,
+        same: Condition,
     ) -> Result<Option<(media::Model, f32, Vec<Candidate>)>, sea_orm::DbErr> {
         let earlier = import_item::Entity::find()
             .filter(
@@ -323,7 +354,7 @@ impl Matcher {
                         .to_owned(),
                 ),
             )
-            .filter(Expr::cust("raw -> 'external_ids' ->> 'mal_id'").eq(mal))
+            .filter(same)
             .filter(import_item::Column::Outcome.is_in([
                 ImportOutcome::Matched,
                 ImportOutcome::Applied,
@@ -391,6 +422,39 @@ impl Matcher {
         }
         Ok(None)
     }
+}
+
+/// Which import rows are of the title `entry` is of, as their source tells
+/// titles apart; `None` for one that does not say.
+fn same_title(entry: &ImportEntry) -> Option<Condition> {
+    let stored = |path: &'static str| Expr::cust(path);
+    if entry.source != "mdl" {
+        let mal = entry.external_ids.mal_id.as_deref()?;
+        return Some(Condition::all().add(stored("raw -> 'external_ids' ->> 'mal_id'").eq(mal)));
+    }
+    let id = || stored("raw -> 'external_ids' ->> 'mdl_id'");
+    // A year, a country or a kind that is not given is the same as none.
+    let text = |value: Option<String>| value.unwrap_or_default();
+    let by_name = Condition::all()
+        .add(stored("raw ->> 'title'").eq(entry.title.as_deref()?))
+        .add(stored("coalesce(raw ->> 'year', '')").eq(text(entry.year.map(|y| y.to_string()))))
+        .add(stored("coalesce(raw ->> 'country', '')").eq(text(entry.country.clone())))
+        .add(
+            stored("coalesce(raw ->> 'kind', '')")
+                .eq(text(entry.kind.map(|k| k.as_str().to_owned()))),
+        );
+    let same = match entry.external_ids.mdl_id.as_deref() {
+        // The names only count where the other copy had no id.
+        Some(mdl) => Condition::any()
+            .add(id().eq(mdl))
+            .add(by_name.add(id().is_null())),
+        None => by_name,
+    };
+    Some(
+        Condition::all()
+            .add(stored("raw ->> 'source'").eq("mdl"))
+            .add(same),
+    )
 }
 
 /// The candidates an import row stored; none for a row that stored none, or

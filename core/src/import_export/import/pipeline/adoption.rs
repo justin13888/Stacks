@@ -1,6 +1,6 @@
 //! Adopting an import's plan: whether it can be, and writing it whole.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -9,14 +9,16 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use super::lists::{self, Intent, ListChoices, list_choices};
 use super::outcome::{move_on, tally};
-use super::stored::{self, row_of};
+use super::stored;
 use crate::entity::enums::{ImportOutcome, ImportStatus, MediaKind};
 use crate::entity::{import, import_item, media};
 use crate::import_export::error::ImportExportError;
 use crate::import_export::import::apply::Adoption;
 use crate::import_export::import::library::{self, Tracked};
 use crate::import_export::import::plan::{self, Choices, Plan, Snapshot};
+use crate::import_export::models::UnmappedList;
 
 /// What is left to decide before an import can be adopted.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -26,6 +28,9 @@ pub struct Readiness {
     /// Rows matched to the same title, together: all but one of each has to
     /// be set aside or matched to another.
     pub same_title: Vec<Vec<i32>>,
+    /// Lists that are no status of Stacks', with rows waiting to be told what
+    /// their titles become.
+    pub unplaced: Vec<UnmappedList>,
     /// Unexpected parts of the file nobody has acknowledged.
     pub unacknowledged: i32,
 }
@@ -34,6 +39,14 @@ impl Readiness {
     pub fn of(import: &import::Model, items: &[import_item::Model]) -> Self {
         let mut undecided = Vec::new();
         let mut titles: BTreeMap<Uuid, Vec<i32>> = BTreeMap::new();
+        // Choices that no longer read are none: they are asked for again.
+        let choices = list_choices(import).unwrap_or_default();
+        let unplaced: BTreeSet<UnmappedList> = items
+            .iter()
+            .filter(|i| !matches!(i.outcome, ImportOutcome::SetAside | ImportOutcome::Applied))
+            .filter_map(lists::list_of)
+            .filter(|list| !choices.contains_key(list))
+            .collect();
         for item in items {
             match (item.outcome, item.matched_media_id) {
                 (ImportOutcome::SetAside | ImportOutcome::Applied, _) => {}
@@ -50,6 +63,7 @@ impl Readiness {
         Self {
             undecided,
             same_title,
+            unplaced: unplaced.into_iter().collect(),
             unacknowledged: (import.unexpected_count.unwrap_or(0) - seen).max(0),
         }
     }
@@ -71,6 +85,12 @@ impl Readiness {
             left.push(format!(
                 "{} titles have more than one row",
                 self.same_title.len()
+            ));
+        }
+        if !self.unplaced.is_empty() {
+            left.push(format!(
+                "{} lists that Stacks has no status for need a choice",
+                self.unplaced.len()
             ));
         }
         if self.unacknowledged > 0 {
@@ -107,8 +127,12 @@ impl From<sea_orm::DbErr> for AdoptError {
 }
 
 /// What adopting `item`, matched to a title of `kind`, does, or did; `None`
-/// for a row with no plan.
-pub fn plan_of(item: &import_item::Model, kind: MediaKind) -> Option<(Snapshot, Plan)> {
+/// for a row with no plan, as one on a list `lists` says nothing about.
+pub fn plan_of(
+    item: &import_item::Model,
+    kind: MediaKind,
+    lists: &ListChoices,
+) -> Option<(Snapshot, Plan)> {
     if !matches!(
         item.outcome,
         ImportOutcome::Matched | ImportOutcome::Applied
@@ -117,7 +141,11 @@ pub fn plan_of(item: &import_item::Model, kind: MediaKind) -> Option<(Snapshot, 
     }
     let snapshot: Snapshot = serde_json::from_value(item.snapshot.clone()?).ok()?;
     let choices: Choices = serde_json::from_value(item.choices.clone()).ok()?;
-    let plan = plan::plan(snapshot.held.as_ref(), &row_of(item).ok()?, kind, &choices);
+    let held = snapshot.held.as_ref();
+    let plan = match lists::intent(item, lists)? {
+        Intent::Track(entry) => plan::plan(held, &entry, kind, &choices),
+        Intent::Block(entry) => plan::block(held, snapshot.blocked, &entry, kind, &choices),
+    };
     Some((snapshot, plan))
 }
 
@@ -162,6 +190,8 @@ async fn try_adopt(db: &DatabaseConnection, import_id: Uuid) -> Result<(), Adopt
     let matched = matched(&items);
     let titles: Vec<Uuid> = matched.iter().map(|(title, _)| *title).collect();
     let library = library::read(&txn, import.user_id, &titles, true).await?;
+    let blocked = library::blocked(&txn, import.user_id, &titles).await?;
+    let lists = list_choices(&import)?;
     let kinds = kinds(&txn, &titles).await?;
     let mut plans = Vec::with_capacity(matched.len());
     let mut outdated = Vec::new();
@@ -170,9 +200,12 @@ async fn try_adopt(db: &DatabaseConnection, import_id: Uuid) -> Result<(), Adopt
             .get(&title)
             .copied()
             .ok_or_else(|| ImportExportError::Internal(format!("title {title} vanished")))?;
-        match plan_of(item, kind) {
+        match plan_of(item, kind, &lists) {
+            // The blocklist only matters to a row that is to go on it.
             Some((snapshot, plan))
-                if snapshot.held.as_ref() == library.get(&title).map(|t| &t.held) =>
+                if snapshot.held.as_ref() == library.get(&title).map(|t| &t.held)
+                    && (!lists::blocks(item, &lists)
+                        || snapshot.blocked == blocked.contains(&title)) =>
             {
                 plans.push((title, plan));
             }
@@ -180,7 +213,7 @@ async fn try_adopt(db: &DatabaseConnection, import_id: Uuid) -> Result<(), Adopt
         }
     }
     if !outdated.is_empty() {
-        write_snapshots(&txn, &outdated, &library, true).await?;
+        write_snapshots(&txn, &outdated, &library, &blocked, true).await?;
         txn.commit().await?;
         let rows = outdated.iter().map(|(_, item)| item.row_number).collect();
         return Err(AdoptError::Outdated(rows));
@@ -249,13 +282,15 @@ pub(super) async fn snapshot_rows(
     let matched = matched(items);
     let titles: Vec<Uuid> = matched.iter().map(|(title, _)| *title).collect();
     let library = library::read(txn, user_id, &titles, false).await?;
-    write_snapshots(txn, &matched, &library, false).await
+    let blocked = library::blocked(txn, user_id, &titles).await?;
+    write_snapshots(txn, &matched, &library, &blocked, false).await
 }
 
 async fn write_snapshots(
     txn: &DatabaseTransaction,
     rows: &[(Uuid, &import_item::Model)],
     library: &HashMap<Uuid, Tracked>,
+    blocked: &HashSet<Uuid>,
     refreshed: bool,
 ) -> Result<(), ImportExportError> {
     let taken_at = chrono::Utc::now();
@@ -266,6 +301,7 @@ async fn write_snapshots(
             taken_at,
             refreshed,
             held: library.get(title).map(|t| t.held.clone()),
+            blocked: blocked.contains(title),
         };
         ids.push(item.id);
         snapshots.push(

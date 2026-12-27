@@ -35,6 +35,9 @@ pub struct Model {
     /// The places in `findings`, from 0, of the unexpected parts the owner
     /// has seen; adopting the plan needs all of them.
     pub acknowledged: Vec<i32>,
+    /// What the owner chose for the lists that are no status of Stacks'
+    /// ([`crate::import_export::import::pipeline::ListChoices`]).
+    pub list_choices: Json,
     pub error: Option<String>,
     pub started_at: Option<DateTimeWithTimeZone>,
     pub completed_at: Option<DateTimeWithTimeZone>,

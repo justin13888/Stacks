@@ -10,6 +10,7 @@ import type {
   ImportSource,
   RestoreReport,
 } from "@/api/schemas";
+import { READY } from "@/test/plan-server";
 import { expectNoSeriousA11yViolations } from "@/test/axe";
 import {
   json,
@@ -73,12 +74,8 @@ function importOf(
     },
     created_at: "2026-10-20T12:00:00Z",
     started_at: "2026-10-20T12:00:01Z",
-    readiness: {
-      ready: true,
-      undecided: [],
-      same_title: [],
-      unacknowledged: 0,
-    },
+    readiness: READY,
+    lists: [],
     items: [],
   };
 }

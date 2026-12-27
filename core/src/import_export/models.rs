@@ -11,6 +11,29 @@ pub struct ExternalIds {
     pub imdb_id: Option<String>,
     pub anilist_id: Option<String>,
     pub tvdb_id: Option<String>,
+    #[serde(default)]
+    pub mdl_id: Option<String>,
+}
+
+/// A list of the source's that is no status of Stacks'. What its titles
+/// become is asked once for the whole list ([`ListChoice`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnmappedList {
+    Undecided,
+    NotInterested,
+}
+
+/// What the titles of an [`UnmappedList`] become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListChoice {
+    /// They join the library as planned.
+    Planning,
+    /// They go on the blocklist, and the library stays as it is.
+    Blocklist,
+    /// They are left out.
+    SetAside,
 }
 
 /// A date a source gave, and how much of it it gave.
@@ -51,7 +74,7 @@ pub const MAX_REWATCHES: i32 = 1_000;
 /// it in `import_items.original`, and the file itself on the `imports` row.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ImportEntry {
-    /// Which importer read the row: `mal` or `tmdb`.
+    /// Which importer read the row: `mal`, `tmdb` or `mdl`.
     pub source: String,
     pub external_ids: ExternalIds,
     /// The title as the source names it, for matching by title.
@@ -63,11 +86,21 @@ pub struct ImportEntry {
     /// The title's release year, when the source gives it.
     #[serde(default)]
     pub year: Option<i32>,
+    /// The ISO 3166-1 code of the country it is from, when the source says.
+    #[serde(default)]
+    pub country: Option<String>,
     /// The title's episode count, when the source gives it.
     #[serde(default)]
     pub total_episodes: Option<i32>,
     /// A Stacks status token (see [`read_status`]), or `None`.
     pub status: Option<String>,
+    /// The list it is on, when that is no status of Stacks'.
+    #[serde(default)]
+    pub list: Option<UnmappedList>,
+    /// The numbers a source that numbers its rows gives this one: several when
+    /// it lists the same row more than once.
+    #[serde(default)]
+    pub numbers: Vec<i32>,
     /// 0–100; `None` when the source has no score (MAL writes 0 for that).
     pub score: Option<i32>,
     /// Episodes watched (MAL), or 1 for a watched movie.
@@ -98,6 +131,15 @@ pub struct ImportEntry {
 }
 
 impl ImportEntry {
+    /// Whether a MyDramaList row says a title is completed with none of it
+    /// watched, as one put straight on that list does. Nothing is logged for
+    /// it unless its owner says it was watched.
+    pub fn none_watched(&self) -> bool {
+        self.source == "mdl"
+            && self.status.as_deref() == Some(EntryStatus::Completed.as_str())
+            && self.progress == Some(0)
+    }
+
     /// Why this row is not to be applied. A row stored by an earlier release
     /// may hold a status no parser gives now, or a count past what a row may
     /// log: neither is defaulted or cut short.

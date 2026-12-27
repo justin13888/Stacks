@@ -53,6 +53,8 @@ What it covers, in order:
    TMDB list; take the file's side of a status conflict, give the row TMDB
    doesn't know a title, acknowledge an unknown field, and reload: the choices
    are kept and the library is unchanged. Then adopt, and compare the library.
+   A second test pastes a MyDramaList list, chooses what its "Not Interested"
+   titles become, marks a completed title watched, and adopts it.
 4. **Outage drills** (`tests/drills.spec.ts`):
    - *TMDB down* (every TMDB call answers 500): the library lists every title,
      the title page renders from its snapshot with the stale banner and the
@@ -152,6 +154,9 @@ curl -s http://127.0.0.1:8095/readyz      # {"status":"ready",...}
       adopt: the library matches the plan.
 - [ ] Upload it again, change one of its titles in another tab, and adopt:
       nothing is applied, and that row is marked "Compared again".
+- [ ] In Firefox and in Chrome, copy your whole MyDramaList page and paste it:
+      every title is matched, asked about or reported, and a second paste of
+      it adopts with nothing left to add.
 - [ ] A TMDB JSON export imports; discarding one changes nothing.
 - [ ] Settings → Backup & export: download the Stacks backup and the CSV.
 - [ ] Sign in as `friend@stacks.local`, preview and restore the backup: the

@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { getListBlockedQueryKey } from "@/api/blocklist/blocklist";
 import {
   getGetImportQueryKey,
   getListImportFindingsQueryKey,
@@ -54,6 +55,9 @@ export function usePlan(importId: string) {
       onSuccess: (detail) => {
         show(detail);
         void invalidateTracking(queryClient);
+        void queryClient.invalidateQueries({
+          queryKey: getListBlockedQueryKey(),
+        });
         toast({ tone: "success", title: "Import adopted" });
       },
       onError: (error) => {

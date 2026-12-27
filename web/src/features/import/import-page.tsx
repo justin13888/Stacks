@@ -59,7 +59,7 @@ export function ImportPage({
     <>
       <PageHeader
         title="Import"
-        description="Bring your history from MyAnimeList or TMDB, or restore a Stacks backup."
+        description="Bring your history from MyAnimeList, MyDramaList or TMDB, or restore a Stacks backup."
       />
       <SettingsNav />
       <div className="flex flex-col gap-6">

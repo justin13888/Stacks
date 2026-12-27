@@ -162,7 +162,7 @@ current run), `episodes`, `plays`, `rewatches`, `started_on` and
 lossy by design and cannot be imported. Use the backup to move data
 between servers.
 
-## Importing from MyAnimeList and TMDB
+## Importing from MyAnimeList, MyDramaList and TMDB
 
 `POST /api/v1/imports` (`createImport`) accepts other trackers' exports. It
 checks the file, keeps the original, and queues a background job that matches
@@ -177,6 +177,7 @@ says it has pages the file lacks. Several pages supplied together are fine.
 | `mal_xml` | MyAnimeList's own export (`animelist_*.xml`), after `gunzip`. |
 | `mal_json` | MyAnimeList API v2's anime list (`GET /v2/users/{user}/animelist?fields=list_status,num_episodes,media_type,start_date`): one page, an array of pages, or the bare `data` array. |
 | `tmdb_json` | TMDB account lists: an object keyed by `rated/movies`, `rated/tv`, `watchlist/movies`, `watchlist/tv`, `favorite/movies` and `favorite/tv`, each holding that endpoint's v3 or v4 response page (or an array of pages). A response page on its own also works, as does the plain `[{"tmdb_id", "title", "media_type", "status", "rating"}]` array. |
+| `mdl_paste` | A MyDramaList list copied off its page, `https://mydramalist.com/dramalist/<username>`: see [below](#a-pasted-mydramalist-list). |
 
 From MAL, the importer reads the status, the score (MAL's 0 means no
 score), the episodes watched, and the start and finish dates. A date keeps
@@ -205,17 +206,59 @@ cannot be read, or a TMDB row whose media type cannot, is `failed` rather than
 planned with a guess, and cannot be matched by hand either; add that title to
 the library yourself.
 
+### A pasted MyDramaList list
+
+MyDramaList has no export, so `mdl_paste` reads what selecting the whole of a
+list's page and copying it gives. The file is that text (UTF-8), or a JSON
+object of what the clipboard held, `{"text": "…", "html": "…"}`. The text is
+what is read. The HTML is optional and only gives the titles their
+MyDramaList ids, which its links have. A title whose link cannot be told from
+another's has no id: links are not paired with rows by their order.
+
+The list is what lies between the line `# Title Status Country Year Type Score
+Progress Notes` and the page's footer (`© Copyright … All rights reserved.`);
+the page around it is ignored. Inside, every cell is used or listed as
+`unexpected`. Line endings, spacing, blank lines and whether a row's cells
+share a line make no difference. A copy without that header or footer, or with a row
+number missing, is refused (422 `unreadable-import`).
+
+- A row listed twice under different numbers is one row; `source.numbers` has
+  both. Rows that differ in anything stay apart.
+- A score of `0.0` is no score, and a total of `?` or a year of `0000` is not
+  known.
+- Watching, Completed, On Hold, Dropped and Plan to Watch are Stacks'
+  statuses. **Undecided** and **Not Interested** are not: `lists` names them,
+  and `place_list` says once for each whether its titles join the library as
+  planned, go on the blocklist, or are set aside. A title of a list that goes
+  on the blocklist changes nothing in the library, and one that is in the
+  library is only blocked when its `blocklist` field is set to `file`.
+- A title **completed with none of its episodes watched** (`0/16`) keeps its
+  status and score, and no episode is logged. Its `episode_note` is
+  `none_watched`; `mark_watched` logs all of them, for every such row or the
+  ones named.
+- A **later season** that MyDramaList lists as its own title and TMDB files
+  under the show is never matched on its own. Once it is matched by hand, its
+  `episode_note` is `later_season`: its status, score and notes are used, and
+  its episodes are not logged, since they are not season 1's. That is told
+  from a number at the end of its name or a later year, so it can be wrong:
+  `first_season` says so for the rows named, and logs their episodes.
+
+### Matching
+
 Each row is matched to a title in this order:
 
 1. an external id the catalog already links (MAL, IMDb, TVDB). Only a
    provider writes these links, so they hold for every account;
 2. the user's own earlier match of the same MAL id, from one of their
-   earlier imports;
+   earlier imports. A MyDramaList title is the same by its MyDramaList id, or,
+   when either copy had none, by its name, year, country and type;
 3. a TMDB id, which names the title outright;
 4. AniList's own link to the MAL id;
 5. a title search, scored by title similarity and by agreement on the
    year, the kind and the episode count. A result matches when it scores at
-   least 0.88 and no other result comes within 0.03 of it.
+   least 0.88 and no other result comes within 0.03 of it. A MyDramaList row
+   is searched for on TMDB, its country counts too, and it is never matched
+   to a title of another country or type, or more than a year apart.
 
 Each row says how its title was found (`match_method`) and how certain that
 is. One without a title is kept as `unmatched`, together with its best
@@ -243,13 +286,14 @@ These change the plan, and nothing else. Every choice is stored:
 | Request | Effect |
 | --- | --- |
 | `PATCH /api/v1/imports/{id}/items/{row}` | Matches the row to `title`, whatever it was before. |
-| `PATCH /api/v1/imports/{id}/items` | Decides about `rows`, or every row that applies: `set_aside`, `include`, `use` a `side` for some `fields`, or `reset`. |
+| `PATCH /api/v1/imports/{id}/items` | Decides about `rows`, or every row that applies: `set_aside`, `include`, `use` a `side` for some `fields`, `reset`, `place_list` or `mark_watched`. |
 | `PATCH /api/v1/imports/{id}/findings` | Acknowledges unexpected parts: `numbers`, or all. |
 | `DELETE /api/v1/imports/{id}` | Discards the import. It stays listed. |
 
 `POST /api/v1/imports/{id}/adoptions` (`adoptImport`) applies the plan in one
 transaction. `readiness` says what it still waits for: every row needs a title
-or to be set aside, rows of one title have to be reduced to one, and every
+or to be set aside, rows of one title have to be reduced to one, every list
+that is no Stacks status needs a choice, and every
 unexpected part has to be acknowledged. The plan was worked out from the
 library as it was at `planned_at`. If a title in it changed since, nothing is
 applied (409 `import-plan-outdated`), those rows are planned again, and

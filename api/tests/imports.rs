@@ -8,6 +8,8 @@ mod support;
 
 #[path = "imports/findings.rs"]
 mod findings;
+#[path = "imports/mdl.rs"]
+mod mdl;
 #[path = "imports/outage.rs"]
 mod outage;
 #[path = "imports/plans.rs"]

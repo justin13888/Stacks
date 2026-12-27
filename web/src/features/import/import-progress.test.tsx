@@ -5,6 +5,7 @@ import { screen } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type { ImportDetail } from "@/api/schemas";
 import { formatTime } from "@/lib/format";
+import { READY } from "@/test/plan-server";
 import { json, makeSession, mockApi, renderApp } from "@/test/utils";
 
 const ID = "0190a8e0-0000-7000-8000-0000000000i1";
@@ -26,12 +27,8 @@ function show(patch: Partial<ImportDetail>) {
       pending_retry: 800,
     },
     created_at: "2026-10-20T20:00:00Z",
-    readiness: {
-      ready: true,
-      undecided: [],
-      same_title: [],
-      unacknowledged: 0,
-    },
+    readiness: READY,
+    lists: [],
     items: [],
     ...patch,
   };

@@ -1,5 +1,6 @@
 //! Scoring a title search's results against an import row.
 
+use crate::entity::enums::Category;
 use crate::import_export::models::ImportEntry;
 use crate::media::models::MediaWithUserState;
 
@@ -9,8 +10,9 @@ use crate::media::models::MediaWithUserState;
 /// result's title and original title); agreement on the year, the kind and
 /// the episode count for 10% each. What either side does not know counts
 /// half, so a perfect title with nothing else known is 0.85 and is not
-/// matched on its own.
-pub fn confidence(entry: &ImportEntry, item: &MediaWithUserState, episodes: Option<i32>) -> f32 {
+/// matched on its own. A row that says which country its title is from has
+/// that as a fourth fact, and each of them counts for 7.5%.
+pub fn confidence(entry: &ImportEntry, item: &MediaWithUserState, detail: &Detail) -> f32 {
     let wanted = entry.title.as_deref().map(normalise).unwrap_or_default();
     let title = [Some(item.title.as_str()), item.original_title.as_deref()]
         .into_iter()
@@ -32,14 +34,60 @@ pub fn confidence(entry: &ImportEntry, item: &MediaWithUserState, episodes: Opti
     let eps = agree(
         entry
             .total_episodes
-            .zip(episodes.filter(|n| *n > 0))
+            .zip(detail.episodes.filter(|n| *n > 0))
             .map(|(a, b)| a == b),
     );
-    0.7 * title + 0.1 * year + 0.1 * kind + 0.1 * eps
+    match &entry.country {
+        None => 0.7 * title + 0.1 * (year + kind + eps),
+        Some(country) => {
+            0.7 * title + 0.075 * (year + kind + eps + agree(from(country, item, detail)))
+        }
+    }
+}
+
+/// What a search result does not say about a title, and its detail does.
+#[derive(Debug, Clone, Default)]
+pub struct Detail {
+    pub episodes: Option<i32>,
+    /// ISO 3166-1 codes.
+    pub countries: Vec<String>,
+}
+
+/// Whether the title is from `country`, when that is known. A search result
+/// says it only by being that country's kind of drama.
+fn from(country: &str, item: &MediaWithUserState, detail: &Detail) -> Option<bool> {
+    if !detail.countries.is_empty() {
+        return Some(detail.countries.iter().any(|c| c == country));
+    }
+    let countries: &[&str] = match item.category {
+        Category::KDrama => &["KR"],
+        Category::JDrama => &["JP"],
+        Category::CDrama => &["CN", "HK"],
+        Category::TwDrama => &["TW"],
+        Category::ThDrama => &["TH"],
+        _ => return None,
+    };
+    Some(countries.contains(&country))
+}
+
+/// Whether what a MyDramaList row says about its title contradicts one, so
+/// that the match is asked about however alike the names are. Its rows have
+/// no id to match by, and dramas share names across years and countries.
+pub fn contradicts(entry: &ImportEntry, item: &MediaWithUserState, detail: &Detail) -> bool {
+    if entry.source != "mdl" {
+        return false;
+    }
+    let year = entry.year.zip(item.year);
+    year.is_some_and(|(a, b)| (a - b).abs() > 1)
+        || entry.kind.is_some_and(|k| k != item.kind)
+        || entry
+            .country
+            .as_deref()
+            .is_some_and(|c| from(c, item, detail) == Some(false))
 }
 
 /// Lower-case, every run of non-alphanumerics one space, trimmed.
-fn normalise(s: &str) -> String {
+pub(super) fn normalise(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut gap = false;
     for c in s.chars().flat_map(char::to_lowercase) {
@@ -80,7 +128,6 @@ fn similarity(a: &str, b: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::enums::Category;
     use crate::import_export::import::matching::AUTO_MATCH;
     use crate::media::MediaKind;
 
@@ -122,6 +169,13 @@ mod tests {
         }
     }
 
+    fn episodes(n: i32) -> Detail {
+        Detail {
+            episodes: Some(n),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn titles_compare_after_normalising() {
         assert_eq!(
@@ -139,12 +193,18 @@ mod tests {
         let c = confidence(
             &r,
             &item("Cowboy Bebop", Some(1998), MediaKind::Show),
-            Some(26),
+            &episodes(26),
         );
         assert!(c >= AUTO_MATCH, "{c}");
         // Unknown year and episodes: still enough with the kind agreeing.
         let r = row("Cowboy Bebop", None, Some(MediaKind::Show), None);
-        assert!(confidence(&r, &item("Cowboy Bebop", None, MediaKind::Show), None) >= AUTO_MATCH);
+        assert!(
+            confidence(
+                &r,
+                &item("Cowboy Bebop", None, MediaKind::Show),
+                &Detail::default()
+            ) >= AUTO_MATCH
+        );
     }
 
     #[test]
@@ -154,15 +214,19 @@ mod tests {
         let c = confidence(
             &r,
             &item("Cowboy Bebop", Some(2001), MediaKind::Movie),
-            Some(1),
+            &episodes(1),
         );
         assert!(c < AUTO_MATCH, "{c}");
         // A different title.
-        let c = confidence(&r, &item("Trigun", None, MediaKind::Show), Some(26));
+        let c = confidence(&r, &item("Trigun", None, MediaKind::Show), &episodes(26));
         assert!(c < 0.6, "{c}");
         // Nothing but the title known.
         let bare = row("Cowboy Bebop", None, None, None);
-        let c = confidence(&bare, &item("Cowboy Bebop", None, MediaKind::Show), None);
+        let c = confidence(
+            &bare,
+            &item("Cowboy Bebop", None, MediaKind::Show),
+            &Detail::default(),
+        );
         assert!(c < AUTO_MATCH, "{c}");
     }
 
@@ -171,6 +235,34 @@ mod tests {
         let r = row("Shingeki no Kyojin", None, Some(MediaKind::Show), None);
         let mut i = item("Attack on Titan", None, MediaKind::Show);
         i.original_title = Some("Shingeki no Kyojin".into());
-        assert!(confidence(&r, &i, None) >= AUTO_MATCH);
+        assert!(confidence(&r, &i, &Detail::default()) >= AUTO_MATCH);
+    }
+
+    #[test]
+    fn a_country_is_a_fact_and_what_contradicts_a_row_is_asked_about() {
+        let mut r = row("Signal", Some(2016), Some(MediaKind::Show), Some(16));
+        r.source = "mdl".into();
+        r.country = Some("KR".into());
+        let mut korean = item("Signal", Some(2016), MediaKind::Show);
+        korean.category = Category::KDrama;
+        assert!(confidence(&r, &korean, &episodes(16)) > 0.99);
+        assert!(!contradicts(&r, &korean, &Detail::default()));
+        // Not known from the search, so half of it.
+        let vague = item("Signal", Some(2016), MediaKind::Show);
+        assert!(confidence(&r, &vague, &episodes(16)) < 0.97);
+        assert!(!contradicts(&r, &vague, &Detail::default()));
+
+        let from_japan = Detail {
+            countries: vec!["JP".into()],
+            ..Default::default()
+        };
+        assert!(contradicts(&r, &vague, &from_japan));
+        let remake = item("Signal", Some(2018), MediaKind::Show);
+        assert!(contradicts(&r, &remake, &Detail::default()));
+        let film = item("Signal", Some(2016), MediaKind::Movie);
+        assert!(contradicts(&r, &film, &Detail::default()));
+        // Other sources' rows are matched as they were.
+        r.source = "tmdb".into();
+        assert!(!contradicts(&r, &remake, &from_japan));
     }
 }

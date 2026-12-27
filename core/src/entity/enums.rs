@@ -153,7 +153,12 @@ text_enum! {
 
 text_enum! {
     /// A supported import file format.
-    ImportSource { MalXml = "mal_xml", MalJson = "mal_json", TmdbJson = "tmdb_json" }
+    ImportSource {
+        MalXml = "mal_xml",
+        MalJson = "mal_json",
+        TmdbJson = "tmdb_json",
+        MdlPaste = "mdl_paste",
+    }
 }
 
 text_enum! {

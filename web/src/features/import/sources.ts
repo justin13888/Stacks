@@ -42,6 +42,12 @@ export const SOURCES: Record<WizardSource, SourceInfo> = {
       "Your TMDB ratings, watchlist and favourites, as the TMDB account API returns them.",
     accept: ".json,application/json",
   },
+  mdl_paste: {
+    label: "MyDramaList",
+    description:
+      "MyDramaList has no export, so copy your list's page and paste it here.",
+    accept: ".txt,text/plain",
+  },
 };
 
 export const WIZARD_SOURCES = Object.keys(SOURCES) as WizardSource[];
@@ -50,6 +56,7 @@ export const SOURCE_LABELS: Record<ImportSource, string> = {
   mal_xml: SOURCES.mal_xml.label,
   mal_json: SOURCES.mal_json.label,
   tmdb_json: SOURCES.tmdb_json.label,
+  mdl_paste: SOURCES.mdl_paste.label,
 };
 
 export const MODE_OPTIONS: readonly { value: RestoreMode; label: string }[] = [
@@ -88,6 +95,16 @@ export function isActive(status: ImportStatus): boolean {
 /** What the file calls a row. */
 export function rowLabel(item: ImportItem): string {
   return item.source?.title ?? `Row ${item.row}`;
+}
+
+/**
+ * Where a row is in the file, by the numbers the file itself gives its rows
+ * when it does: "Row 3", or "Rows 16 and 17" for one it lists twice.
+ */
+export function rowPlace(item: ImportItem): string {
+  const numbers = item.source?.numbers ?? [];
+  if (numbers.length < 2) return `Row ${numbers[0] ?? item.row}`;
+  return `Rows ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
 }
 
 /** Rows with no title: to be given one, or set aside. */

@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::ImportPipeline;
 use super::adoption::snapshot_rows;
+use super::lists;
 use super::outcome::{Outcome, move_on, tally, write_outcome};
 use super::stored::{self, find_item, row_of};
 use crate::entity::enums::{ImportOutcome, ImportStatus, MatchMethod};
@@ -21,6 +22,7 @@ use crate::entity::{import, import_item};
 use crate::import_export::error::ImportExportError;
 use crate::import_export::import::plan::{Choices, PlanField, Side};
 use crate::import_export::import::report::FindingGroup;
+use crate::import_export::models::{ListChoice, UnmappedList};
 use crate::media::{MediaError, MediaId, MediaService};
 
 /// Why a decision was not taken. Nothing changed.
@@ -47,6 +49,9 @@ pub enum DecideError {
     /// adopted for no title ([`crate::import_export::ImportEntry::refusal`]).
     #[error("the row cannot be imported: {0}")]
     Unusable(String),
+    /// What the lists' titles become is decided once every row is read.
+    #[error("the import is {0}; its lists can be decided about once it is planned")]
+    NotPlanned(ImportStatus),
     /// The title named does not exist.
     #[error("{0}")]
     TitleNotFound(String),
@@ -72,6 +77,18 @@ pub enum Decision {
     Use { side: Side, fields: Vec<PlanField> },
     /// Go back to the rule for these fields; none named are all of them.
     Reset { fields: Vec<PlanField> },
+    /// What the titles of a list that is no status of Stacks' become. It is
+    /// about the whole list, whatever rows are named.
+    PlaceList {
+        list: UnmappedList,
+        choice: ListChoice,
+    },
+    /// Take rows the file calls completed with no episode watched as watched
+    /// whole, or take that back.
+    MarkWatched { watched: bool },
+    /// Take rows that look to be about a later season of their title as about
+    /// its first one, or take that back.
+    FirstSeason { first: bool },
 }
 
 impl Decision {
@@ -90,7 +107,26 @@ impl Decision {
             Self::Use { .. } | Self::Reset { .. } => {
                 (&[Matched], "only a row with a title has values to choose")
             }
+            Self::PlaceList { .. } => (&[], "a list is decided about whole"),
+            Self::MarkWatched { .. } => (
+                &[Matched],
+                "only a completed row that counts no episode watched can be marked",
+            ),
+            Self::FirstSeason { .. } => (
+                &[Matched],
+                "only a row that looks like a later season can be taken as the first",
+            ),
         }
+    }
+
+    /// Whether `item` is a row it can be taken about.
+    fn fits(&self, item: &import_item::Model) -> bool {
+        self.takes().0.contains(&item.outcome)
+            && match self {
+                Self::MarkWatched { .. } => lists::can_mark(item),
+                Self::FirstSeason { .. } => lists::can_place_season(item),
+                _ => true,
+            }
     }
 }
 
@@ -117,7 +153,13 @@ pub async fn decide(
     let txn = db.begin().await?;
     let import = lock_open(&txn, import_id).await?;
     let items = stored::items(&txn, import_id).await?;
-    let (takes, allowed) = decision.takes();
+    if let Decision::PlaceList { list, choice } = decision {
+        lists::place(&txn, &import, &items, *list, *choice).await?;
+        tally(&txn, import_id).await?;
+        txn.commit().await?;
+        return Ok(());
+    }
+    let (_, allowed) = decision.takes();
     let about: Vec<&import_item::Model> = match rows {
         Some(rows) => rows
             .iter()
@@ -126,7 +168,7 @@ pub async fn decide(
                     .iter()
                     .find(|i| i.row_number == row)
                     .ok_or(DecideError::NoSuchRow(row))?;
-                if takes.contains(&item.outcome) {
+                if decision.fits(item) {
                     Ok(item)
                 } else {
                     Err(DecideError::NotAllowed {
@@ -143,7 +185,7 @@ pub async fn decide(
                 Decision::SetAside => {
                     matches!(i.outcome, ImportOutcome::Unmatched | ImportOutcome::Failed)
                 }
-                _ => takes.contains(&i.outcome),
+                _ => decision.fits(i),
             })
             .collect(),
     };
@@ -152,31 +194,8 @@ pub async fn decide(
             move_rows(&txn, about.iter().copied(), ImportOutcome::SetAside).await?;
         }
         Decision::Include => {
-            // A row goes back to what it was: its title, or why it had none,
-            // stayed with it.
-            let was = |i: &import_item::Model| match (i.matched_media_id, &i.error) {
-                (Some(_), _) => ImportOutcome::Matched,
-                (None, Some(_)) => ImportOutcome::Failed,
-                (None, None) => ImportOutcome::Unmatched,
-            };
-            for outcome in [
-                ImportOutcome::Matched,
-                ImportOutcome::Failed,
-                ImportOutcome::Unmatched,
-            ] {
-                let rows = about.iter().copied().filter(|i| was(i) == outcome);
-                move_rows(&txn, rows, outcome).await?;
-            }
-            // Planned against the library as it is now: it may have changed
-            // since, or the row may never have been planned.
-            let back: BTreeSet<Uuid> = about
-                .iter()
-                .filter(|i| i.outcome == ImportOutcome::SetAside)
-                .map(|i| i.id)
-                .collect();
-            let mut items = stored::items(&txn, import_id).await?;
-            items.retain(|i| back.contains(&i.id));
-            snapshot_rows(&txn, import.user_id, &items).await?;
+            include(&txn, &import, &about).await?;
+            lists::reopen(&txn, &import, about.iter().copied()).await?;
         }
         Decision::Use { side, fields } => {
             let fields: &[PlanField] = if fields.is_empty() {
@@ -197,13 +216,55 @@ pub async fn decide(
                 write_choices(&txn, item, &choices).await?;
             }
         }
+        Decision::MarkWatched { watched } => {
+            lists::mark(&txn, &about, *watched, rows.is_some()).await?;
+        }
+        Decision::FirstSeason { first } => {
+            lists::place_season(&txn, &about, *first).await?;
+        }
+        // Taken above.
+        Decision::PlaceList { .. } => {}
     }
     tally(&txn, import_id).await?;
     txn.commit().await?;
     Ok(())
 }
 
-async fn move_rows(
+/// Take rows that were set aside back in.
+pub(super) async fn include(
+    txn: &DatabaseTransaction,
+    import: &import::Model,
+    about: &[&import_item::Model],
+) -> Result<(), DecideError> {
+    // A row goes back to what it was: its title, or why it had none, stayed
+    // with it.
+    let was = |i: &import_item::Model| match (i.matched_media_id, &i.error) {
+        (Some(_), _) => ImportOutcome::Matched,
+        (None, Some(_)) => ImportOutcome::Failed,
+        (None, None) => ImportOutcome::Unmatched,
+    };
+    for outcome in [
+        ImportOutcome::Matched,
+        ImportOutcome::Failed,
+        ImportOutcome::Unmatched,
+    ] {
+        let rows = about.iter().copied().filter(|i| was(i) == outcome);
+        move_rows(txn, rows, outcome).await?;
+    }
+    // Planned against the library as it is now: it may have changed since, or
+    // the row may never have been planned.
+    let back: BTreeSet<Uuid> = about
+        .iter()
+        .filter(|i| i.outcome == ImportOutcome::SetAside)
+        .map(|i| i.id)
+        .collect();
+    let mut items = stored::items(txn, import.id).await?;
+    items.retain(|i| back.contains(&i.id));
+    snapshot_rows(txn, import.user_id, &items).await?;
+    Ok(())
+}
+
+pub(super) async fn move_rows(
     txn: &DatabaseTransaction,
     rows: impl Iterator<Item = &import_item::Model>,
     outcome: ImportOutcome,
@@ -296,7 +357,7 @@ pub async fn discard(db: &DatabaseConnection, import_id: Uuid) -> Result<(), Dec
 
 impl ImportPipeline {
     /// Match one row to `title` by hand. The match stays with this user's
-    /// import rows, so their next import of the same MAL id matches on its
+    /// import rows, so their next import of the same title matches on its
     /// own; it is never written to the shared `media_refs`, where it would
     /// match every other account's rows too.
     ///
@@ -341,11 +402,14 @@ impl ImportPipeline {
         let matched = Outcome {
             // The row keeps the candidates it was shown.
             candidates: item.candidates.clone(),
-            ..Outcome::matched(media.id, 1.0, MatchMethod::Hand)
+            ..Outcome::matched(&entry, &media, 1.0, MatchMethod::Hand)
         };
+        lists::reopen(&txn, &import, std::iter::once(&item)).await?;
         let item = write_outcome(&txn, &item, matched).await?;
         if !same {
             write_choices(&txn, &item, &Choices::new()).await?;
+            lists::mark(&txn, &[&item], false, false).await?;
+            lists::place_season(&txn, &[&item], false).await?;
         }
         snapshot_rows(&txn, import.user_id, &[item]).await?;
         tally(&txn, import_id).await?;

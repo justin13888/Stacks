@@ -10,9 +10,10 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::enums::{ImportOutcome, ImportStatus, MatchMethod};
-use crate::entity::{import, import_item};
+use crate::entity::{import, import_item, media};
 use crate::import_export::error::ImportExportError;
-use crate::import_export::models::ImportReport;
+use crate::import_export::import::matching::{Known, is_later_season};
+use crate::import_export::models::{ImportEntry, ImportReport};
 
 /// Count the rows' outcomes onto the import.
 pub(super) async fn tally<C: ConnectionTrait>(
@@ -97,6 +98,7 @@ pub(super) async fn write_outcome(
         matched_by: Set(o.by),
         error: Set(o.error),
         candidates: Set(o.candidates),
+        later_season: Set(o.later_season),
         ..Default::default()
     }
     .update(txn)
@@ -112,6 +114,8 @@ pub(super) struct Outcome {
     pub by: Option<MatchMethod>,
     pub candidates: Option<serde_json::Value>,
     pub error: Option<String>,
+    /// See [`import_item::Model::later_season`].
+    pub later_season: bool,
 }
 
 impl Outcome {
@@ -123,6 +127,7 @@ impl Outcome {
             by: None,
             candidates: None,
             error: None,
+            later_season: false,
         }
     }
 
@@ -140,9 +145,15 @@ impl Outcome {
         }
     }
 
-    pub fn matched(media_id: Uuid, confidence: f32, by: MatchMethod) -> Self {
+    pub fn matched(
+        entry: &ImportEntry,
+        media: &media::Model,
+        confidence: f32,
+        by: MatchMethod,
+    ) -> Self {
         Self {
-            media_id: Some(media_id),
+            media_id: Some(media.id),
+            later_season: is_later_season(entry, &Known::catalog(media)),
             confidence: Some(confidence),
             by: Some(by),
             ..Self::new(ImportOutcome::Matched)

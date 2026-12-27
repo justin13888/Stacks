@@ -10,6 +10,7 @@ use stacks_core::import_export::import::pipeline::{self, AdoptError, DecideError
 use stacks_core::media::MetadataProvider;
 
 use super::findings::ImportFindingsPath;
+use super::lists::{ImportList, ImportListChoice};
 use super::plan::{ImportField, ImportSide};
 use super::{ImportDetail, ImportError, ImportItemPath, ImportNotFound, ImportPath, own_import};
 use crate::ids::TitleRef;
@@ -162,7 +163,9 @@ impl From<DecideError> for MatchImportItemError {
                 ImportItemNotResolvable(e.to_string()).into()
             }
             DecideError::TitleNotFound(why) => TitleNotFound(why).into(),
-            DecideError::NoSuchFinding(_) | DecideError::Other(_) => Internal::log(e).into(),
+            DecideError::NoSuchFinding(_) | DecideError::NotPlanned(_) | DecideError::Other(_) => {
+                Internal::log(e).into()
+            }
         }
     }
 }
@@ -172,7 +175,9 @@ impl From<DecideError> for DecideImportItemsError {
         match e {
             DecideError::Settled(_) => ImportClosed(e.to_string()).into(),
             DecideError::NoSuchRow(_) => ImportItemNotFound(e.to_string()).into(),
-            DecideError::NotAllowed { .. } => ImportItemNotResolvable(e.to_string()).into(),
+            DecideError::NotAllowed { .. } | DecideError::NotPlanned(_) => {
+                ImportItemNotResolvable(e.to_string()).into()
+            }
             _ => Internal::log(e).into(),
         }
     }
@@ -218,6 +223,25 @@ pub enum ImportDecision {
         #[serde(default)]
         fields: Option<Vec<ImportField>>,
     },
+    /// Say what the titles of a list that is no status here become, once for
+    /// the whole list. Setting it aside sets its rows aside; taking one back
+    /// asks about the list again.
+    PlaceList {
+        list: ImportList,
+        choice: ImportListChoice,
+    },
+    /// Log every episode of rows the file calls completed with none watched
+    /// (`episode_note`), or with `watched` false, none again. Without `rows`,
+    /// every one of which the number of episodes is known.
+    MarkWatched {
+        #[serde(default)]
+        rows: Option<Vec<i32>>,
+        watched: bool,
+    },
+    /// Say that rows which look to be about a later season of their title
+    /// (`episode_note`) are about its first one, so their episodes are
+    /// logged, or with `first` false, take that back.
+    FirstSeason { rows: Vec<i32>, first: bool },
 }
 
 impl ImportDecision {
@@ -243,6 +267,15 @@ impl ImportDecision {
                     fields: named(fields),
                 },
             ),
+            Self::PlaceList { list, choice } => (
+                None,
+                Decision::PlaceList {
+                    list: list.into(),
+                    choice: choice.into(),
+                },
+            ),
+            Self::MarkWatched { rows, watched } => (rows, Decision::MarkWatched { watched }),
+            Self::FirstSeason { rows, first } => (Some(rows), Decision::FirstSeason { first }),
         }
     }
 }
@@ -262,7 +295,8 @@ pub struct ImportAcknowledgement {
 /// Any row the import has read can be matched, one that has another title or
 /// was set aside included; what was chosen for the other title is dropped.
 /// The title is remembered for the caller's next import of the same
-/// MyAnimeList id. The library does not change until the import is adopted.
+/// MyAnimeList or MyDramaList title. The library does not change until the
+/// import is adopted.
 #[kynos::patch("/imports/{id}/items/{row}", operation_id = "matchImportItem")]
 pub(super) async fn match_import_item(
     Auth(caller): Writer,
@@ -284,8 +318,9 @@ pub(super) async fn match_import_item(
 /// Decide about many rows of an import at once.
 ///
 /// Rows can be set aside or included again, and each field the file and the
-/// library differ on given either one's value. The choices are kept with the
-/// import. The library does not change until the import is adopted.
+/// library differ on given either one's value. A MyDramaList list also asks
+/// what its undecided and not interested titles become. The choices are kept
+/// with the import. The library does not change until the import is adopted.
 #[kynos::patch("/imports/{id}/items", operation_id = "decideImportItems")]
 pub(super) async fn decide_import_items(
     Auth(caller): Writer,

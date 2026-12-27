@@ -9,55 +9,55 @@ use stacks_core::patch::Patch;
 use super::{env, *};
 
 /// The caller's requests about one import.
-struct About<'a> {
+pub struct About<'a> {
     client: &'a TestClient<App>,
     user: &'a TestUser,
     uri: String,
 }
 
 impl<'a> About<'a> {
-    fn new(client: &'a TestClient<App>, user: &'a TestUser, id: Uuid) -> Self {
+    pub fn new(client: &'a TestClient<App>, user: &'a TestUser, id: Uuid) -> Self {
         let uri = format!("/api/v1/imports/{id}");
         Self { client, user, uri }
     }
 
-    fn match_row(&self, row: i32, title: &str) -> TestRequest<'a, App> {
+    pub fn match_row(&self, row: i32, title: &str) -> TestRequest<'a, App> {
         self.client
             .patch(&format!("{}/items/{row}", self.uri))
             .session(self.user)
             .json(&json!({ "title": title }))
     }
 
-    fn decide(&self, decision: Value) -> TestRequest<'a, App> {
+    pub fn decide(&self, decision: Value) -> TestRequest<'a, App> {
         self.client
             .patch(&format!("{}/items", self.uri))
             .session(self.user)
             .json(&decision)
     }
 
-    fn acknowledge(&self) -> TestRequest<'a, App> {
+    pub fn acknowledge(&self) -> TestRequest<'a, App> {
         self.client
             .patch(&format!("{}/findings", self.uri))
             .session(self.user)
             .json(&json!({}))
     }
 
-    fn adopt(&self) -> TestRequest<'a, App> {
+    pub fn adopt(&self) -> TestRequest<'a, App> {
         self.client
             .post(&format!("{}/adoptions", self.uri))
             .session(self.user)
     }
 
-    fn discard(&self) -> TestRequest<'a, App> {
+    pub fn discard(&self) -> TestRequest<'a, App> {
         self.client.delete(&self.uri).session(self.user)
     }
 }
 
-async fn accepted(request: TestRequest<'_, App>) -> ImportDetail {
+pub async fn accepted(request: TestRequest<'_, App>) -> ImportDetail {
     request.send().await.assert_status(StatusCode::OK).json()
 }
 
-async fn refused(request: TestRequest<'_, App>, status: StatusCode, problem: &str) {
+pub async fn refused(request: TestRequest<'_, App>, status: StatusCode, problem: &str) {
     request
         .send()
         .await

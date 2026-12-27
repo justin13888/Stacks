@@ -124,8 +124,8 @@ core/                 stacks-core domain library (no HTTP)
     stats/            counts, activity, genre breakdown
     import_export/    backup/ (the lossless stacks-backup format: export,
                       versioned upgrade, restore), import/ (MAL XML, MAL
-                      JSON, TMDB JSON parsers, matching, apply, the import
-                      pipeline), export/ (the flat CSV)
+                      JSON, TMDB JSON and MyDramaList paste parsers, matching,
+                      apply, the import pipeline), export/ (the flat CSV)
     jobs/             JobRunner, repo, handlers/{import,metadata_refresh}
   migration/          The baseline migration (append-only after v0.1.0)
 tests/e2e/            spargen client of web/openapi.json + black-box journeys

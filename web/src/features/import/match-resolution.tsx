@@ -4,7 +4,13 @@ import type { ImportDetail, ImportItem, TitleRef } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
 import { Poster } from "@/components/ui/poster";
 import { RowFindings } from "./import-findings";
-import { percent, rowLabel, setAsideRows, undecidedRows } from "./sources";
+import {
+  percent,
+  rowLabel,
+  rowPlace,
+  setAsideRows,
+  undecidedRows,
+} from "./sources";
 import { TitleSearch } from "./title-search";
 import type { PlanActions } from "./use-plan";
 
@@ -96,7 +102,7 @@ function SetAsideRows({
       {rows.map((item) => (
         <li key={item.row} className="flex flex-wrap items-center gap-3 py-2">
           <span className="min-w-0 flex-1 text-fg">
-            Row {item.row}: {rowLabel(item)}
+            {rowPlace(item)}: {rowLabel(item)}
           </span>
           {actions && (
             <Button
@@ -120,10 +126,12 @@ function SetAsideRows({
 function RawValues({ item }: { item: ImportItem }) {
   const source = item.source;
   const values: [string, string | number | null | undefined][] = [
+    ["In the file", source?.numbers.length ? rowPlace(item) : null],
     ["Title", source?.title],
     ["Id", source?.source_id],
     ["Kind", source?.kind],
     ["Year", source?.year],
+    ["Country", source?.country],
     ["Episodes", source?.episodes],
   ];
   return (

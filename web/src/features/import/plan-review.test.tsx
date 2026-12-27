@@ -119,7 +119,11 @@ describe("an import's plan", () => {
   });
 
   test("rows without a title are set aside at once, and one of a title used", async () => {
-    const twin = { ...BEBOP, row: 5, source: { title: "Bebop again" } };
+    const twin = {
+      ...BEBOP,
+      row: 5,
+      source: { title: "Bebop again", numbers: [] },
+    };
     const same = detailOf([BEBOP, EVA, BROKEN, twin]);
     same.readiness.same_title = [[1, 5]];
     const { sent } = openPlan(same);
@@ -246,7 +250,7 @@ describe("an import's plan", () => {
     const many = Array.from({ length: 60 }, (_, n) => ({
       ...BEBOP,
       row: n + 1,
-      source: { title: `Show ${n + 1}` },
+      source: { title: `Show ${n + 1}`, numbers: [] },
     }));
     openPlan(detailOf(many));
     await row("Show 50");

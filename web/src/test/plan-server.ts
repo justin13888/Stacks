@@ -42,7 +42,7 @@ export const plan = (patch: Partial<ImportPlan>): ImportPlan => ({
 export const BEBOP: ImportItem = {
   row: 1,
   outcome: "matched",
-  source: { title: "Cowboy Bebop", source_id: "mal:1" },
+  source: { title: "Cowboy Bebop", source_id: "mal:1", numbers: [] },
   title: title("anilist:show:1", "Cowboy Bebop"),
   confidence: 0.91,
   match_method: "title",
@@ -76,7 +76,12 @@ export const BEBOP: ImportItem = {
 export const EVA: ImportItem = {
   row: 2,
   outcome: "unmatched",
-  source: { title: "Evangelion", source_id: "mal:30", kind: "show" },
+  source: {
+    title: "Evangelion",
+    source_id: "mal:30",
+    kind: "show",
+    numbers: [],
+  },
   candidates: [
     {
       title: "anilist:show:30",
@@ -91,7 +96,7 @@ export const EVA: ImportItem = {
 export const BROKEN: ImportItem = {
   row: 3,
   outcome: "failed",
-  source: { title: "Some obscure OVA" },
+  source: { title: "Some obscure OVA", numbers: [] },
   error: "the file's status is not one Stacks knows",
   candidates: [],
 };
@@ -99,7 +104,7 @@ export const BROKEN: ImportItem = {
 export const TRASHED: ImportItem = {
   row: 4,
   outcome: "matched",
-  source: { title: "Hellsing" },
+  source: { title: "Hellsing", numbers: [] },
   title: title("anilist:show:270", "Hellsing"),
   confidence: 1,
   match_method: "mal_link",
@@ -109,6 +114,15 @@ export const TRASHED: ImportItem = {
     fields: [{ field: "trash", using: "library", conflict: true }],
   }),
   candidates: [],
+};
+
+/** An import with nothing left to do before it is adopted. */
+export const READY: ImportDetail["readiness"] = {
+  ready: true,
+  undecided: [],
+  same_title: [],
+  unplaced: [],
+  unacknowledged: 0,
 };
 
 export function detailOf(
@@ -134,11 +148,11 @@ export function detailOf(
     },
     created_at: "2026-10-20T12:00:00Z",
     readiness: {
+      ...READY,
       ready: undecided.length === 0,
       undecided,
-      same_title: [],
-      unacknowledged: 0,
     },
+    lists: [],
     items,
     ...patch,
   };

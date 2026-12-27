@@ -1,8 +1,8 @@
 //! Bringing data into the caller's account.
 //!
-//! An upload (MyAnimeList XML or JSON, a TMDB JSON export) is checked
-//! against its source's parser, kept, and queued: a background job matches
-//! each row to a title. The result is a plan of what the import would change,
+//! An upload (MyAnimeList XML or JSON, a TMDB JSON export, a pasted
+//! MyDramaList list) is checked against its source's parser, kept, and
+//! queued: a background job matches each row to a title. The result is a plan of what the import would change,
 //! which the caller goes over (`decisions`) and then adopts or discards.
 //! Until it is adopted the library does not change.
 //!
@@ -38,6 +38,7 @@ use crate::security::{Caller, Reader, Writer};
 
 mod decisions;
 mod findings;
+mod lists;
 mod plan;
 mod progress;
 mod restore;
@@ -49,6 +50,7 @@ pub use decisions::{
     ImportItemNotResolvable, MatchImportItemError,
 };
 pub use findings::{FindingCounts, FindingGroup, ImportFinding};
+pub use lists::{ImportEpisodeNote, ImportList, ImportListChoice, ImportListRows};
 pub use plan::{
     ImportEffect, ImportField, ImportFieldPlan, ImportPlan, ImportReadiness, ImportSide,
     ImportValues, MatchMethod,
@@ -64,7 +66,7 @@ pub use source::ImportSource;
 #[derive(Tag)]
 #[tag(
     name = "imports",
-    description = "Uploading a MyAnimeList or TMDB export, and following its import row by row."
+    description = "Uploading a MyAnimeList or TMDB export or a pasted MyDramaList list, and following its import row by row."
 )]
 pub struct Imports;
 
@@ -249,11 +251,20 @@ impl From<CoreOutcome> for ImportOutcome {
 pub struct ImportRow {
     /// The title as the file names it.
     pub title: Option<String>,
-    /// The file's own id for it: `mal:30`, `tmdb:550`.
+    /// The file's own id for it: `mal:30`, `tmdb:550`, `mdl:123`.
     pub source_id: Option<String>,
+    /// The numbers the file itself gives the row, when it numbers its rows:
+    /// several for a row it lists more than once.
+    pub numbers: Vec<i32>,
     pub kind: Option<Kind>,
     pub year: Option<i32>,
+    /// The ISO 3166-1 code of the country the title is from.
+    pub country: Option<String>,
     pub episodes: Option<i32>,
+    /// Episodes the file counts as watched.
+    pub watched: Option<i32>,
+    /// The list the row is on, when that is no status here.
+    pub list: Option<ImportList>,
 }
 
 impl ImportRow {
@@ -265,15 +276,20 @@ impl ImportRow {
             ("anilist", &ids.anilist_id),
             ("imdb", &ids.imdb_id),
             ("tvdb", &ids.tvdb_id),
+            ("mdl", &ids.mdl_id),
         ]
         .into_iter()
         .find_map(|(p, id)| id.as_ref().map(|id| format!("{p}:{id}")));
         Self {
             title: e.title.clone(),
             source_id,
+            numbers: e.numbers.clone(),
             kind: e.kind.map(Kind::from),
             year: e.year,
+            country: e.country.clone(),
             episodes: e.total_episodes,
+            watched: e.progress,
+            list: e.list.map(ImportList::from),
         }
     }
 }
@@ -314,6 +330,8 @@ pub struct ImportItem {
     /// What adopting the row does to the library, or did; `null` for a row
     /// with nothing to adopt, or while the import is still being read.
     pub plan: Option<ImportPlan>,
+    /// Why the plan logs other episodes than the file counts, if it does.
+    pub episode_note: Option<ImportEpisodeNote>,
     /// The titles the row might be, best first: for an unmatched row, and
     /// for a row the title search matched with a confidence below 0.95,
     /// which may be the wrong one. `matchImportItem` picks another.
@@ -330,12 +348,16 @@ impl ImportItem {
         plan: Option<ImportPlan>,
     ) -> Self {
         let candidates = matching::stored_candidates(item.candidates.clone());
+        let row = pipeline::row_of(&item).ok();
         Self {
             row: item.row_number,
             outcome: item.outcome.into(),
-            source: pipeline::row_of(&item)
-                .ok()
-                .map(|e| ImportRow::from_entry(&e)),
+            episode_note: row
+                .as_ref()
+                .filter(|_| title.is_some())
+                .and_then(|e| pipeline::episode_note(&item, e))
+                .map(ImportEpisodeNote::from),
+            source: row.as_ref().map(ImportRow::from_entry),
             findings,
             title,
             confidence: item.confidence,
@@ -368,6 +390,9 @@ pub struct ImportDetail {
     pub progress: Option<ImportProgress>,
     /// What is left to decide before it can be adopted.
     pub readiness: ImportReadiness,
+    /// The file's lists that are no status here, whose titles become what
+    /// `decideImportItems` says.
+    pub lists: Vec<ImportListRows>,
     /// Empty until the worker has read the file.
     pub items: Vec<ImportItem>,
 }
@@ -538,13 +563,15 @@ impl ImportDetail {
         let (items, titles): (Vec<import_item::Model>, Vec<_>) = rows.into_iter().unzip();
         let progress = ImportProgress::of(&found, items.iter(), metadata, chrono::Utc::now());
         let readiness = Readiness::of(&found, &items).into();
+        let choices = pipeline::list_choices(&found).map_err(Internal::log)?;
+        let lists = ImportListRows::of(&items, &choices);
         let findings = FindingCounts::by_row(db, found.id).await?;
         let items = items
             .into_iter()
             .zip(titles)
             .map(|(item, media)| {
                 let title = media.as_ref().and_then(|m| summaries.get(&m.id).cloned());
-                let plan = media.and_then(|m| ImportPlan::of(&item, m.kind));
+                let plan = media.and_then(|m| ImportPlan::of(&item, m.kind, &choices));
                 let findings = findings
                     .as_ref()
                     .map(|rows| rows.get(&item.row_number).copied().unwrap_or_default());
@@ -555,6 +582,7 @@ impl ImportDetail {
             import: Import::from(&found),
             progress,
             readiness,
+            lists,
             items,
         })
     }
