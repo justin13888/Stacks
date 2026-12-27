@@ -5,6 +5,8 @@
 //! and what an already-matched row becomes are in `import_rows.rs`.
 
 mod common;
+#[path = "imports/limits.rs"]
+mod limits;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -15,7 +17,7 @@ use stacks_core::entity::enums::{
     ConflictStrategy, DatePrecision, EntryEventKind, EntryStatus, ImportOutcome, ImportSource,
     ImportStatus, JobStatus, PlaySource, RefProvider,
 };
-use stacks_core::entity::{entry_event, import, import_item, job};
+use stacks_core::entity::{entry_event, import, import_item, job, media};
 use stacks_core::import_export::ImportExportError;
 use stacks_core::import_export::import::ImportPipeline;
 use stacks_core::import_export::import::apply::Unapplied;
@@ -56,10 +58,10 @@ struct Script {
     searches: HashMap<String, Vec<MediaId>>,
     /// Queries whose search the provider rejects outright.
     broken: HashSet<String>,
-    /// Every call fails with this, while set.
+    /// Every call fails with this, while set, once `budget` has run out.
     down: Option<MetadataErrorKind>,
-    /// When set, this many more calls answer; every one after is
-    /// rate-limited.
+    /// When set, this many more calls answer; every one after fails with
+    /// `down`, or else is rate-limited.
     budget: Option<usize>,
     /// Every call the provider was asked to make.
     calls: usize,
@@ -133,15 +135,14 @@ impl Mock {
     fn check(&self, provider: Provider, op: Operation) -> Result<(), MetadataError> {
         let mut s = self.script();
         s.calls += 1;
-        if let Some(left) = s.budget.as_mut() {
-            if *left == 0 {
-                return Err(MetadataError::new(
-                    provider,
-                    op,
-                    MetadataErrorKind::RateLimited { retry_after: None },
-                ));
+        if let Some(left) = s.budget {
+            if left == 0 {
+                let limited = MetadataErrorKind::RateLimited { retry_after: None };
+                let kind = s.down.clone().unwrap_or(limited);
+                return Err(MetadataError::new(provider, op, kind));
             }
-            *left -= 1;
+            s.budget = Some(left - 1);
+            return Ok(());
         }
         match &s.down {
             Some(kind) => Err(MetadataError::new(provider, op, kind.clone())),
@@ -1466,101 +1467,6 @@ async fn import_job(db: &sea_orm::DatabaseConnection) -> job::Model {
         .await
         .unwrap()
         .unwrap()
-}
-
-/// Under a rate limit the job stops asking at the first refusal, every row
-/// after it waits, and no run spends an attempt, whether it settled rows or
-/// not. Only an outage does. When the attempts run out the import says it
-/// failed, and retrying the job resumes it.
-#[tokio::test]
-async fn waiting_for_a_rate_limit_spends_no_attempt_and_an_outage_does() {
-    let t = test_db!();
-    let ada = common::user(&t.db).await;
-    let mock = Mock::scripted();
-    let import_id = submit(
-        &t.db,
-        ada.id,
-        ImportSource::MalXml,
-        &fixture("mal-animelist.xml"),
-        ConflictStrategy::Skip,
-    )
-    .await;
-    let runner = JobRunner::new(JobContext {
-        db: t.db.clone(),
-        metadata: Arc::new(mock.clone()),
-    });
-
-    // Enough for the first row (its MAL lookup and its details), then 429s.
-    mock.script().budget = Some(2);
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    let items = rows(&t.db, import_id).await;
-    use ImportOutcome::*;
-    assert_eq!(
-        outcomes(&items),
-        [
-            Applied,
-            PendingRetry,
-            PendingRetry,
-            PendingRetry,
-            PendingRetry,
-            PendingRetry
-        ]
-    );
-    assert_eq!(
-        mock.script().calls,
-        3,
-        "nothing is asked after the first refusal"
-    );
-    assert_accounted(&t.db, ada.id, import_id).await;
-    let queued = import_job(&t.db).await;
-    assert_eq!(queued.status, JobStatus::Pending);
-    assert_eq!(queued.attempts, 0);
-    assert!(queued.run_at.to_utc() > chrono::Utc::now());
-
-    // Still refused, for as long as the provider says: still no attempt.
-    mock.script().down = Some(MetadataErrorKind::RateLimited {
-        retry_after: Some(std::time::Duration::from_secs(600)),
-    });
-    mock.script().budget = None;
-    make_due(&t.db).await;
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    let queued = import_job(&t.db).await;
-    assert_eq!((queued.attempts, queued.status), (0, JobStatus::Pending));
-    let wait = queued.run_at.to_utc() - chrono::Utc::now();
-    assert!((590..=601).contains(&wait.num_seconds()), "{wait}");
-
-    // An outage in which nothing settles is one.
-    mock.set_down(Some(unavailable()));
-    make_due(&t.db).await;
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    assert_eq!(import_job(&t.db).await.attempts, 1);
-
-    // The last attempt is spent without progress: the job fails, and so does
-    // the import, rather than sit pending saying it will retry.
-    t.db.execute_unprepared("UPDATE jobs SET run_at = now(), attempts = max_attempts - 1")
-        .await
-        .unwrap();
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    let failed = import_job(&t.db).await;
-    assert_eq!(failed.status, JobStatus::Failed);
-    let imp = find(&t.db, ada.id, import_id).await;
-    assert_eq!(imp.status, ImportStatus::Failed);
-    assert!(imp.error.as_deref().unwrap().contains("gave up"));
-    assert_accounted(&t.db, ada.id, import_id).await;
-
-    // Retrying the job resumes the waiting rows.
-    mock.set_down(None);
-    stacks_core::jobs::repo::retry_job(&t.db, failed.id)
-        .await
-        .unwrap();
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    assert_eq!(
-        outcomes(&rows(&t.db, import_id).await),
-        [Applied, Applied, Applied, Unmatched, Applied, Failed]
-    );
-    let imp = find(&t.db, ada.id, import_id).await;
-    assert_eq!((imp.status, imp.error), (ImportStatus::Completed, None));
-    assert_eq!(import_job(&t.db).await.status, JobStatus::Completed);
 }
 
 /// A stored file that no longer parses fails the import for good: the job
