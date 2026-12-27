@@ -55,7 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install the toolchain
-        run: rustup toolchain install
+        run: |
+          rustup update stable
+          rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: jdx/mise-action@v5
         with:

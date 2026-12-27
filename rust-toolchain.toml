@@ -1,6 +1,8 @@
 [toolchain]
-# Floats on the latest stable release: a new Rust release is picked up with no
-# bump anywhere, and anything it breaks (a new lint, a changed diagnostic) is
-# fixed in-repo when it lands. `rust-version` in each crate is only a floor.
+# Floats on the latest stable release, with no version to bump here: CI runs
+# `rustup update stable` on every run. A local `stable` stays at the release it
+# was installed at until you run the same command. Anything a new release breaks
+# (a new lint, a changed diagnostic) is fixed in-repo when it lands.
+# `rust-version` in each crate is only a floor.
 channel = "stable"
 components = ["rustfmt", "clippy", "rust-analyzer", "llvm-tools-preview"]

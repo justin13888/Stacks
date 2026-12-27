@@ -132,9 +132,13 @@ jobs:
       DATABASE_URL: postgres://stacks:stacks@localhost:5432/stacks_test
     steps:
       - uses: actions/checkout@v7
-      # rust-toolchain.toml names the channel (latest stable) and its components.
+      # The runner image ships a `stable` that may be a release behind, and
+      # `rustup toolchain install` can keep it as is, so every Rust job updates
+      # it first, then adds the components rust-toolchain.toml lists.
       - name: Install the toolchain
-        run: rustup toolchain install
+        run: |
+          rustup update stable
+          rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: jdx/mise-action@v5
         with:
@@ -209,7 +213,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install the toolchain
-        run: rustup toolchain install
+        run: |
+          rustup update stable
+          rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: jdx/mise-action@v5
         with:
@@ -244,7 +250,9 @@ jobs:
       - uses: actions/checkout@v7
       # rust-toolchain.toml lists llvm-tools-preview among its components.
       - name: Install the toolchain
-        run: rustup toolchain install
+        run: |
+          rustup update stable
+          rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: jdx/mise-action@v5
         with:
@@ -276,7 +284,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install the toolchain
-        run: rustup toolchain install
+        run: |
+          rustup update stable
+          rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: jdx/mise-action@v5
         with:
