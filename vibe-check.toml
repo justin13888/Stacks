@@ -1,0 +1,89 @@
+# vibe-check configuration, mirroring .github/workflows/ci.yml for the
+# side-by-side trial of vibe-check. Every key is documented by
+# `vibe-check schema`.
+version = 1
+
+# The contract harness (CI's Contract job) exports its spec with cargo and
+# generates its client with orval before tsc and Vitest can run; vibe-check
+# has no step for that, so the package is left to ci.yml.
+ignore-paths = ["web/contract"]
+
+# The DB-backed tests panic without DATABASE_URL under CI, and vibe-check
+# drops every variable not named here. The name counts as a credential; the
+# value is the trial job's throwaway PostgreSQL service.
+[env]
+pass-secrets = ["DATABASE_URL"]
+
+[rust]
+fmt = true
+clippy = true
+# CI runs `cargo test` per crate with default features.
+test = "cargo"
+features = "default"
+# CI does not run rustdoc with warnings denied.
+docs = false
+# CI runs `cargo deny check` (bans, licenses, sources, advisories).
+deny = true
+advisories = true
+# The pinned toolchain is the MSRV; CI has no separate MSRV build.
+msrv = false
+semver = false
+powerset = false
+unused-deps = false
+# CI's coverage job gates api and core at 80% line coverage.
+coverage = 80
+
+[js]
+package-manager = "bun"
+check = "biome"
+# web's tsc and Vitest need the gitignored orval client and route tree; the
+# trial workflow runs `mise run codegen` before vibe-check.
+typecheck = "tsc"
+
+# The test script is the Playwright suite, which needs the composed stack
+# (CI's E2E job).
+[[js.scope]]
+path = "e2e"
+test = "none"
+
+# The test script is Vitest (CI's `test:web`).
+[[js.scope]]
+path = "web"
+test = "script"
+
+[repo]
+# CI lints the PR title and the commits a push adds to master, never a PR's own
+# commits: the squash discards them. vibe-check lints exactly those, and has no
+# title check, so the rule is left to ci.yml.
+commits = "none"
+# CI runs no actionlint, zizmor, shellcheck, taplo, typos or dependable.
+actions = []
+shell = []
+toml = "none"
+typos = false
+deps = "none"
+
+# CI runs `biome format` and `biome lint`; vibe-check runs `biome ci`, which
+# also enforces the organizeImports assist web/biome.json turns on. Existing
+# unsorted imports are pre-existing; only new ones block.
+[baseline]
+"js.biome@web" = true
+
+# CI's `check:openapi`: web/openapi.json must match what the router emits.
+[[repo.freshness]]
+name = "openapi"
+command = ["mise", "run", "gen:openapi"]
+
+# CI's `check:*` gates. The file-length one runs without CI's BASE argument,
+# so only ci.yml checks that the allow-list shrinks.
+[[repo.command]]
+name = "file-length"
+command = ["mise", "run", "check:file-length"]
+
+[[repo.command]]
+name = "env-docs"
+command = ["mise", "run", "check:env-docs"]
+
+[[repo.command]]
+name = "compose"
+command = ["mise", "run", "check:compose"]
