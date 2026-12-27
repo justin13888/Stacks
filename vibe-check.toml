@@ -1,5 +1,5 @@
 # vibe-check configuration, mirroring .github/workflows/ci.yml for the
-# side-by-side trial of vibe-check v0.2.0-rc.1. Every key is documented by
+# side-by-side trial of vibe-check. Every key is documented by
 # `vibe-check schema`.
 version = 1
 
@@ -7,6 +7,12 @@ version = 1
 # generates its client with orval before tsc and Vitest can run; vibe-check
 # has no step for that, so the package is left to ci.yml.
 ignore-paths = ["web/contract"]
+
+# The DB-backed tests panic without DATABASE_URL under CI, and vibe-check
+# drops every variable not named here. The name counts as a credential; the
+# value is the trial job's throwaway PostgreSQL service.
+[env]
+pass-secrets = ["DATABASE_URL"]
 
 [rust]
 fmt = true
@@ -30,23 +36,26 @@ coverage = 80
 [js]
 package-manager = "bun"
 check = "biome"
-# web's tsc needs the gitignored orval client; the trial workflow runs
-# `bun run codegen` in web before vibe-check.
+# web's tsc and Vitest need the gitignored orval client and route tree; the
+# trial workflow runs `mise run codegen` before vibe-check.
 typecheck = "tsc"
-# One choice covers every scope: e2e's test script is the Playwright suite,
-# which needs the composed stack (CI's E2E job), so no scope runs tests.
-# web's Vitest suite is left to ci.yml.
-test = "none"
 
+# The test script is the Playwright suite, which needs the composed stack
+# (CI's E2E job).
 [[js.scope]]
 path = "e2e"
+test = "none"
 
+# The test script is Vitest (CI's `test:web`).
 [[js.scope]]
 path = "web"
+test = "script"
 
 [repo]
-# CI lints PR titles and every commit pushed to master with convco.
-commits = "conventional"
+# CI lints the PR title and the commits a push adds to master, never a PR's own
+# commits: the squash discards them. vibe-check lints exactly those, and has no
+# title check, so the rule is left to ci.yml.
+commits = "none"
 # CI runs no actionlint, zizmor, shellcheck, taplo, typos or dependable.
 actions = []
 shell = []
@@ -64,3 +73,17 @@ deps = "none"
 [[repo.freshness]]
 name = "openapi"
 command = ["mise", "run", "gen:openapi"]
+
+# CI's `check:*` gates. The file-length one runs without CI's BASE argument,
+# so only ci.yml checks that the allow-list shrinks.
+[[repo.command]]
+name = "file-length"
+command = ["mise", "run", "check:file-length"]
+
+[[repo.command]]
+name = "env-docs"
+command = ["mise", "run", "check:env-docs"]
+
+[[repo.command]]
+name = "compose"
+command = ["mise", "run", "check:compose"]
