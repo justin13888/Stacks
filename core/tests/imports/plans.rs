@@ -288,8 +288,47 @@ async fn an_adoption_that_fails_part_way_leaves_the_library_as_it_was() {
     pipeline::adopt(&t.db, import_id).await.unwrap();
 }
 
-/// Two adoptions at once, and a title added while one is under way: the plan
-/// is applied once.
+/// A title joins the library after adoption read it and before it wrote: the
+/// adoption's own insert waits for that one, loses to it, and starts over,
+/// finding the library changed.
+#[tokio::test]
+async fn a_title_added_while_adopting_stops_the_adoption() {
+    use sea_orm::TransactionTrait;
+    let t = test_db!();
+    let mock = Mock::scripted();
+    let (ada, import_id, _) = planned(&t.db, &mock).await;
+    let piece = catalog::find_by_ref(&t.db, &id("anilist:show:21"))
+        .await
+        .unwrap()
+        .unwrap();
+    let other = t.second_pool().await;
+    let winner = other.begin().await.unwrap();
+    winner
+        .execute_unprepared(&format!(
+            "INSERT INTO library_entries (id, user_id, media_id, status) \
+             VALUES ('{}', '{ada}', '{}', 'planning')",
+            Uuid::now_v7(),
+            piece.id
+        ))
+        .await
+        .unwrap();
+    let db = t.db.clone();
+    let adopting = tokio::spawn(async move { pipeline::adopt(&db, import_id).await });
+    common::until_blocked(&other).await;
+    winner.commit().await.unwrap();
+    let added = library_tables(&other).await;
+    let stopped = adopting.await.unwrap();
+    assert!(
+        matches!(&stopped, Err(AdoptError::Outdated(rows)) if rows == &[2]),
+        "{stopped:?}"
+    );
+    assert_eq!(library_tables(&t.db).await, added);
+
+    pipeline::adopt(&t.db, import_id).await.unwrap();
+    assert_eq!(watched(&t.db, ada, "anilist:show:21").await, Some(3));
+}
+
+/// Two adoptions at once: the plan is applied once.
 #[tokio::test]
 async fn adoptions_at_the_same_time_apply_the_plan_once() {
     let t = test_db!();
@@ -319,13 +358,30 @@ async fn imports_from_before_plans_are_carried_over() {
     let done = submit(&t.db, ada, ImportSource::MalXml, &file).await;
     pipeline_for(&t.db, &mock).run(done).await.unwrap();
     pipeline::adopt(&t.db, done).await.unwrap();
+    let failed = submit(&t.db, ada, ImportSource::MalXml, &file).await;
+    pipeline_for(&t.db, &mock).run(failed).await.unwrap();
 
+    // Down, the plan nobody adopted has failed, and its rows lose their titles.
     migration::Migrator::down(&t.db, Some(1)).await.unwrap();
+    let undone = format!(
+        "imports m WHERE id = '{failed}' AND status = 'failed' \
+         AND error = 'the plan was not adopted' AND unmatched_count = 2 \
+         AND 2 = (SELECT count(*) FROM import_items WHERE import_id = m.id \
+                  AND outcome = 'unmatched' AND matched_media_id IS NULL AND confidence IS NULL)"
+    );
+    assert_eq!(common::count(&t.db, &undone).await, 1);
+
+    // The failed one had skipped a title the library already had.
     t.db.execute_unprepared(&format!(
         "UPDATE imports SET status = 'running', completed_at = NULL WHERE id = '{running}'; \
+         UPDATE imports SET completed_at = now(), unmatched_count = 0, skipped_count = 1 \
+         WHERE id = '{failed}'; \
          UPDATE import_items SET outcome = 'pending', matched_media_id = NULL \
-         WHERE import_id = '{running}' AND row_number = 2; \
-         UPDATE import_items SET outcome = 'skipped' WHERE import_id = '{done}' AND row_number = 1"
+         WHERE import_id IN ('{running}', '{failed}') AND row_number = 2; \
+         UPDATE import_items SET outcome = 'skipped' WHERE import_id = '{done}' AND row_number = 1; \
+         UPDATE import_items SET outcome = 'skipped', matched_media_id = '{}' \
+         WHERE import_id = '{failed}' AND row_number = 1",
+        eva.id
     ))
     .await
     .unwrap();
@@ -337,11 +393,22 @@ async fn imports_from_before_plans_are_carried_over() {
     let imp = find(&t.db, ada, running).await;
     assert_eq!((imp.status, imp.matched_count), (ImportStatus::Running, 1));
     assert_eq!(outcomes(&rows(&t.db, running).await), [Matched, Pending]);
+    let imp = find(&t.db, ada, failed).await;
+    assert_eq!(
+        (imp.status, imp.matched_count, imp.set_aside_count),
+        (ImportStatus::Failed, 1, 0)
+    );
+    let carried = rows(&t.db, failed).await;
+    assert_eq!(outcomes(&carried), [Matched, Pending]);
+    assert_eq!(carried[0].matched_media_id, Some(eva.id));
 
     let before = library_tables(&t.db).await;
-    let run = pipeline_for(&t.db, &mock).run(running).await.unwrap();
-    assert_eq!(run.status, ImportStatus::Planned);
-    pipeline::adopt(&t.db, running).await.unwrap();
+    for import_id in [running, failed] {
+        let run = pipeline_for(&t.db, &mock).run(import_id).await.unwrap();
+        assert_eq!(run.status, ImportStatus::Planned);
+        assert_eq!(find(&t.db, ada, import_id).await.completed_at, None);
+        pipeline::adopt(&t.db, import_id).await.unwrap();
+    }
     assert_eq!(library_tables(&t.db).await, before, "it was all there");
     assert!(
         entry_for(&t.db, ada, "anilist:show:30")

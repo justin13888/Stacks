@@ -227,6 +227,23 @@ pub async fn count(db: &DatabaseConnection, table: &str) -> i64 {
     row.try_get::<i64>("", "n").expect("count column")
 }
 
+/// Wait (bounded) until some backend of `db` is blocked on a lock.
+pub async fn until_blocked(db: &DatabaseConnection) {
+    for _ in 0..400 {
+        if count(
+            db,
+            "pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .await
+            > 0
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("nothing ever blocked on a lock");
+}
+
 /// Make every `entry_events` insert fail, to prove a mutation and its event
 /// commit or roll back together.
 pub async fn break_event_log(db: &DatabaseConnection) {
