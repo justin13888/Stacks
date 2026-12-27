@@ -352,9 +352,10 @@ homeserver.
    ```
 
 The bot opens one direct room with each user, on the first notification, and
-keeps using it. The user accepts the invitation once. It opens another room
-only when it can no longer use the first, and it invites a user who left
-again when there is something new to say. The bot has to be allowed to create
+keeps using it. The user accepts the invitation once. The bot opens another
+room only when it can no longer use the first, for example because it was
+removed from it. It invites a user who left again when there is something new
+to say. The bot has to be allowed to create
 rooms and room aliases, which homeservers allow by default.
 
 **Messages are not end-to-end encrypted.** The homeservers taking part can
@@ -394,8 +395,15 @@ a message.
 
 A notification is stored in the database with the change that caused it, so
 a crash cannot lose one, and none is ever given up on: Stacks tries again
-after longer and longer waits, or after as long as the server asks for. When
-the server is back, what piled up for a user arrives as one message.
+after longer and longer waits, or after as long as the server asks for, up
+to 24 hours. A server that asks for longer is tried again after those 24
+hours.
+
+When the server is back, what piled up for a user arrives as one message. It
+lists the oldest ones first, up to 16 KiB of text, and ends with "and N more"
+when there were more; those count as delivered, and are not sent again. A
+notification already waiting when its user switches the event off is still
+sent: the switch decides what is stored from then on.
 
 A notification is sent once, with one exception. If Stacks dies after the
 mail server took an email and before Stacks noted it, the email goes out
