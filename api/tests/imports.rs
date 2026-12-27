@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "imports/left_out.rs"]
+mod left_out;
 mod support;
 
 #[path = "imports/findings.rs"]
@@ -82,10 +84,10 @@ fn upload<'c>(
 
 /// Run the background worker once, as the job runner would.
 async fn work(env: &Env) -> u64 {
-    JobRunner::new(JobContext {
-        db: env.db.db.clone(),
-        metadata: Arc::new(env.metadata.clone()),
-    })
+    JobRunner::new(JobContext::new(
+        env.db.db.clone(),
+        Arc::new(env.metadata.clone()),
+    ))
     .run_once()
     .await
     .unwrap()
@@ -694,5 +696,6 @@ async fn a_backup_downloaded_from_one_account_restores_into_another() {
     let again: RestoreReport = upload("").send().await.assert_status(StatusCode::OK).json();
     assert_eq!(again.entries.unchanged, 1);
     assert_eq!(again.changes[0].action, RestoreAction::Unchanged);
+    assert!(again.left_out_channels.is_empty());
     client.assert_conformance();
 }

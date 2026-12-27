@@ -51,19 +51,14 @@ function report(dryRun: boolean): RestoreReport {
     list_items: NO_TALLY,
     tags: NO_TALLY,
     blocklist: NO_TALLY,
-    notification_channels: NO_TALLY,
-    notification_subscriptions: {
-      inserted: 0,
-      updated: 0,
-      unchanged: 0,
-      skipped: 1,
-    },
+    notifications: NO_TALLY,
+    left_out_channels: [{ name: "Home hook", type: "webhook" }],
     changes: [
       { title: "tmdb:movie:550", action: "inserted" },
       { title: "anilist:show:21", action: "updated" },
       { title: "tmdb:movie:603", action: "unchanged" },
     ],
-    warnings: ["A channel without its configuration was skipped."],
+    warnings: ["A smart list filter was dropped."],
   };
 }
 
@@ -405,9 +400,8 @@ describe("import wizard", () => {
     expect(preview).toHaveTextContent(
       "2 library entries would be added or changed",
     );
-    expect(preview).toHaveTextContent(
-      "A channel without its configuration was skipped.",
-    );
+    expect(preview).toHaveTextContent("A smart list filter was dropped.");
+    expect(preview).toHaveTextContent("Home hook (webhook)");
     expect(server.uploads.map((u) => u.query)).toEqual([
       "?mode=merge&dry_run=true",
     ]);

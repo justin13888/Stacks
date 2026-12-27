@@ -32,7 +32,27 @@ pub struct FileConfig {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct FileNotifications {
-    pub allowed_hosts: Option<Vec<String>>,
+    #[serde(default)]
+    pub matrix: FileMatrix,
+    #[serde(default)]
+    pub smtp: FileSmtp,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct FileMatrix {
+    pub homeserver_url: Option<String>,
+    pub access_token: Option<String>,
+    pub id_claim: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct FileSmtp {
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub security: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -202,17 +202,6 @@ pub async fn items_with_matches(
         .collect())
 }
 
-/// The user an import belongs to.
-pub async fn owner(
-    db: &DatabaseConnection,
-    import_id: Uuid,
-) -> Result<Option<Uuid>, ImportExportError> {
-    Ok(import::Entity::find_by_id(import_id)
-        .one(db)
-        .await?
-        .map(|i| i.user_id))
-}
-
 /// The rows of an import in file order, without the words the file has them
 /// in: the import job and a page following it read these over and over.
 pub async fn items(

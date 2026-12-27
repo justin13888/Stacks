@@ -30,6 +30,7 @@ use kynos::router::policy::FallbackPolicy;
 use sea_orm::DatabaseConnection;
 use stacks_core::auth::AuthService;
 use stacks_core::media::MetadataProvider;
+use stacks_core::notifications::Channels;
 
 use crate::limits::MemoryCounters;
 use crate::observe::Metrics;
@@ -84,6 +85,7 @@ pub struct App {
     pub db: DatabaseConnection,
     pub metadata: Arc<dyn MetadataProvider>,
     pub auth: Arc<AuthService>,
+    pub channels: Arc<Channels>,
     pub settings: Arc<Settings>,
 }
 

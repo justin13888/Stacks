@@ -91,8 +91,8 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
 }
 
 /// Give a user the rows the services above don't: credentials, an import
-/// with an item and its queued job, a notification channel with a
-/// subscription, and a queued notification.
+/// with an item and its queued job, a notification switch, a delivered
+/// notification, and the Matrix room it went to.
 async fn credentials_and_ops(db: &sea_orm::DatabaseConnection, user_id: uuid::Uuid) {
     use sea_orm::ConnectionTrait;
     // Unique per user, and the 64 hex digits both hash columns require.
@@ -108,12 +108,16 @@ async fn credentials_and_ops(db: &sea_orm::DatabaseConnection, user_id: uuid::Uu
                        SELECT id, 1, '{{}}' FROM i RETURNING import_id) \
          INSERT INTO jobs (job_type, payload) \
          SELECT 'import', jsonb_build_object('import_id', import_id) FROM item;
-         WITH c AS (INSERT INTO notification_channels (user_id, channel_type, name) \
-                    VALUES ('{user_id}', 'webhook', 'hook') RETURNING id) \
-         INSERT INTO notification_subscriptions (user_id, channel_id, event_type) \
-         SELECT '{user_id}', id, 'new_episode' FROM c;
-         INSERT INTO jobs (job_type, payload) \
-         VALUES ('notification', jsonb_build_object('user_id', '{user_id}'));"
+         INSERT INTO notification_preferences (user_id, event_type, enabled) \
+         VALUES ('{user_id}', 'new_episode', true);
+         INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) \
+         VALUES ('{user_id}', '@bot:x', '@u:x');
+         WITH b AS (INSERT INTO notification_batches \
+                        (user_id, channel, title, body, next_attempt_at, delivered_at) \
+                    VALUES ('{user_id}', 'matrix', 't', 'b', now(), now()) RETURNING id) \
+         INSERT INTO notification_outbox \
+             (user_id, channel, event_type, event_key, title, body, batch_id, delivered_at) \
+         SELECT '{user_id}', 'matrix', 'new_episode', 'k', 't', 'b', id, now() FROM b;"
     ))
     .await
     .unwrap();
@@ -135,7 +139,7 @@ async fn owned(db: &sea_orm::DatabaseConnection, table: &str, user_id: uuid::Uui
             format!("import_id IN (SELECT id FROM imports WHERE user_id = '{user_id}')")
         }
         "jobs" => format!(
-            "payload->>'user_id' = '{user_id}' OR payload->>'import_id' IN \
+            "payload->>'import_id' IN \
              (SELECT id::text FROM imports WHERE user_id = '{user_id}')"
         ),
         _ => format!("user_id = '{user_id}'"),

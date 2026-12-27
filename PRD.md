@@ -300,14 +300,14 @@ When no Beam server is configured or the item is unavailable, `availability.avai
 
 ### 5.5 Notifications
 
-**Channels:** Webhooks (generic JSON POST to a user-configured URL). Additionally, Apprise support via a sidecar container for users who want Discord/Telegram/ntfy/Gotify/email/etc. — Stacks sends a JSON payload to the Apprise endpoint and Apprise handles routing.
+**Channels:** Matrix and email, configured by the administrator ([`docs/DEPLOY.md`](docs/DEPLOY.md#notifications)). Addresses come from the identity provider.
 
 **Events:**
 
 - New episode aired for a show the user is tracking (status `watching` or `plan_to_watch`).
 - Import completed (see §5.7).
 
-**Per-user configuration:** Each user selects which events they subscribe to and which webhook/Apprise channels to route them to. Stored in `notification_subscriptions`.
+**Per-user configuration:** Each user switches each event on or off. Stored in `notification_preferences`.
 
 ### 5.6 Multi-User & Permissions
 
@@ -440,9 +440,9 @@ The authoritative schema is the **SeaORM migration set** in [`core/migration/src
 
 ### 6.5 Notification & Job Tables
 
-- **`notification_channels`** — Per-user channels (`webhook`, `apprise`) with a free-form `config` JSON.
-- **`notification_subscriptions`** — Per-user event subscriptions (`new_episode`, `import_completed`).
-- **`jobs`** — Background queue. Job types today are `import`, `notification`, `metadata_refresh`. Statuses are `pending`, `running`, `completed`, `failed`. The runner ([`core/src/jobs/runner.rs`](core/src/jobs/runner.rs)) claims pending rows whose `run_at` has elapsed, attempts the job up to `max_attempts`, and reschedules with exponential backoff (30s, 60s, 120s, …, capped at 1h) on transient failure.
+- **`notification_preferences`** — Per-user event switches (`new_episode`, `import_completed`).
+- **`notification_outbox`**, **`notification_batches`** — Alerts waiting for a channel, and the messages they are sent in.
+- **`jobs`** — Background queue. Job types today are `import`, `metadata_refresh`. Statuses are `pending`, `running`, `completed`, `failed`. The runner ([`core/src/jobs/runner.rs`](core/src/jobs/runner.rs)) claims pending rows whose `run_at` has elapsed, attempts the job up to `max_attempts`, and reschedules with exponential backoff (30s, 60s, 120s, …, capped at 1h) on transient failure.
 
 ---
 
@@ -595,7 +595,7 @@ Required: `WW_DATABASE_URL`, `WW_TMDB_API_KEY`, `WW_OIDC_ISSUER`, `WW_OIDC_CLIEN
 - Export: JSON, CSV.
 - Background job runner (PostgreSQL-backed, exponential backoff, admin retry).
 - Periodic Beam sync scheduler.
-- Notifications: webhook + Apprise channels with per-event subscriptions.
+- Notifications: Matrix and email, configured by the administrator, with a switch per event.
 - Stats: yearly counts, monthly heatmap, genre breakdown, estimated watch-time.
 - Prometheus `/metrics`, JSON logs, liveness + readiness.
 - Hardening middleware: CORS allowlist, rate limiter, security headers, encrypted streaming-server credentials.

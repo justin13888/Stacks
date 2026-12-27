@@ -244,12 +244,12 @@ async fn a_refresh_stopped_by_a_rate_limit_is_deferred() {
     let title = catalog::insert_placeholder(&t.db, &anime(21), "down")
         .await
         .unwrap();
-    let ctx = JobContext {
-        db: t.db.clone(),
-        metadata: adapter(&settings(&server, per_hour(1)))
+    let ctx = JobContext::new(
+        t.db.clone(),
+        adapter(&settings(&server, per_hour(1)))
             .background()
             .unwrap(),
-    };
+    );
     let payload = MetadataRefreshPayload {
         media_ids: vec![title.id],
         batch_size: None,
@@ -364,10 +364,7 @@ async fn a_long_import_outlasts_a_strict_changing_limit() {
     .await
     .unwrap()
     .id;
-    let runner = JobRunner::new(JobContext {
-        db: t.db.clone(),
-        metadata: Arc::new(provider.clone()),
-    });
+    let runner = JobRunner::new(JobContext::new(t.db.clone(), Arc::new(provider.clone())));
 
     let read = || async {
         pipeline::find_for_user(&t.db, ada.id, import_id)

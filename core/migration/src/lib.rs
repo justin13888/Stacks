@@ -4,6 +4,7 @@ pub use sea_orm_migration::prelude::*;
 // one that has shipped. See the header of `m20261101_000001_baseline`.
 mod m20261101_000001_baseline;
 mod m20261227_000001_import_source;
+mod m20261228_000001_notification_outbox;
 
 pub struct Migrator;
 
@@ -13,6 +14,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261101_000001_baseline::Migration),
             Box::new(m20261227_000001_import_source::Migration),
+            Box::new(m20261228_000001_notification_outbox::Migration),
         ]
     }
 }

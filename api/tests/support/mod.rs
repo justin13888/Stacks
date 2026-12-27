@@ -33,9 +33,13 @@ use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use stacks_core::auth::AuthService;
 use stacks_core::auth::oidc::{OidcHttp, OidcProvider};
-use stacks_core::config::models::{AuthConfig, ClientCredential, OidcConfig};
+use stacks_core::config::models::{
+    AuthConfig, ClientCredential, MatrixConfig, NotificationsConfig, OidcConfig, SmtpConfig,
+    SmtpSecurity,
+};
 use stacks_core::entity::enums::{Role, Scope};
 use stacks_core::entity::{session, user};
+use stacks_core::notifications::Channels;
 use uuid::Uuid;
 
 /// How long [`Env::stalling_client`]'s server waits for a body's next frame.
@@ -70,11 +74,32 @@ pub fn settings() -> Settings {
     }
 }
 
+/// Both notification channels, on ports nothing listens on.
+pub fn channels() -> Arc<Channels> {
+    let config = NotificationsConfig {
+        matrix: Some(MatrixConfig {
+            homeserver_url: "http://127.0.0.1:9".into(),
+            access_token: "syt_hush".into(),
+            id_claim: "matrix_id".into(),
+        }),
+        smtp: Some(SmtpConfig {
+            host: "127.0.0.1".into(),
+            port: 9,
+            security: SmtpSecurity::None,
+            credentials: Some(("stacks".into(), "hush-mail".into())),
+            from: "stacks@example.test".into(),
+        }),
+    };
+    Arc::new(Channels::new(&config).unwrap())
+}
+
 pub struct Env {
     pub db: db::TestDb,
     pub metadata: MockMetadata,
     pub coverage: Coverage,
     pub document: Document,
+    /// None configured, until a suite sets some.
+    pub channels: Arc<Channels>,
     oidc: OidcConfig,
 }
 
@@ -144,6 +169,7 @@ impl Env {
             metadata: MockMetadata::default(),
             coverage: Coverage::new(),
             document,
+            channels: Arc::default(),
             oidc,
         })
     }
@@ -168,7 +194,8 @@ impl Env {
                     },
                     http,
                 )
-                .expect("a usable client credential"),
+                .expect("a usable client credential")
+                .reading_matrix_id(Some(idp::MATRIX_ID_CLAIM.to_owned())),
             ),
         )
     }
@@ -183,6 +210,7 @@ impl Env {
     fn app(&self, db: DatabaseConnection, auth: AuthService, settings: Settings) -> App {
         App {
             auth: Arc::new(auth),
+            channels: self.channels.clone(),
             db,
             metadata: Arc::new(self.metadata.clone()),
             settings: Arc::new(settings),
@@ -263,6 +291,8 @@ impl Env {
             oidc_issuer: Set(self.oidc.issuer.clone()),
             oidc_subject: Set(id.to_string()),
             email: Set(Some(format!("{id}@example.test"))),
+            email_verified: Set(true),
+            matrix_id: Set(None),
             display_name: Set(format!("user-{}", &id.simple().to_string()[..8])),
             role: Set(role),
             settings: Set(serde_json::json!({})),

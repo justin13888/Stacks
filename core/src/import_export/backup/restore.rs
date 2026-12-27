@@ -16,7 +16,7 @@
 //!   on both sides keeps the local value. Plays, events and tag assignments
 //!   are unioned by id, and a play the backup has voided is voided here too,
 //!   unless this account restored it after that void.
-//! - **skip**: an existing entry, list, tag or channel is left untouched,
+//! - **skip**: an existing entry, list, tag or switch is left untouched,
 //!   with everything under it; only what is missing is added.
 //! - **overwrite**: the incoming values replace the local ones. Nothing is
 //!   ever deleted or un-voided: plays and events are still unioned.
@@ -39,16 +39,15 @@ use uuid::Uuid;
 use crate::entity::enums::{EntryEventKind, RefProvider};
 use crate::entity::{
     blocklist, entry_event, entry_tag, import, library_entry, list, list_item, media_ref,
-    notification_channel, notification_subscription, play, tag, user, watch_run,
+    notification_preference, play, tag, user, watch_run,
 };
 use crate::library::events;
 use crate::lists::fractional_index;
 use crate::media::catalog;
 use crate::media::{MediaId, Provider};
-use crate::notifications::service::{valid_name, validate_config};
 
 use super::format::{self, Backup};
-use super::upgrade::{self, ReadError};
+use super::upgrade::{self, LeftOutChannel, ReadError};
 
 mod event_log;
 mod filter;
@@ -135,8 +134,10 @@ pub struct RestoreReport {
     pub list_items: Tally,
     pub tags: Tally,
     pub blocklist: Tally,
-    pub notification_channels: Tally,
-    pub notification_subscriptions: Tally,
+    pub notifications: Tally,
+    /// Notification channels an older backup held. The administrator
+    /// configures those now, so none was restored.
+    pub left_out_channels: Vec<LeftOutChannel>,
     /// Each library entry, in backup order.
     pub changes: Vec<EntryChange>,
     /// What could not be restored as it was, and why.
@@ -176,6 +177,7 @@ pub async fn restore(
             read_version: read.read_version,
             mode: options.mode,
             dry_run: options.dry_run,
+            left_out_channels: read.left_out_channels,
             ..Default::default()
         },
     };
@@ -280,8 +282,8 @@ impl Restorer<'_> {
         for x in &b.blocklist {
             self.blocked(x).await?;
         }
-        for c in &b.notification_channels {
-            self.channel(c).await?;
+        for s in &b.notifications {
+            self.switch(s).await?;
         }
         Ok(())
     }
@@ -1013,167 +1015,43 @@ impl Restorer<'_> {
         Ok(())
     }
 
-    async fn channel(&mut self, c: &format::Channel) -> Result<(), RestoreError> {
-        let Some(config) = c.config.clone().map(Value::Object) else {
-            self.report.notification_channels.skipped += 1;
-            self.report.notification_subscriptions.skipped += c.subscriptions.len() as u32;
-            self.warn(format!(
-                "notification channel {:?} was backed up without its configuration; \
-                 create it again",
-                c.name
-            ));
-            return Ok(());
-        };
-        let by_id = notification_channel::Entity::find_by_id(c.id)
-            .one(self.txn)
-            .await?
-            .filter(|x| x.user_id == self.user_id);
-        let local = match by_id {
-            Some(x) => Some(x),
-            // Restored earlier under a new id: same kind, name and creation.
-            None => {
-                notification_channel::Entity::find()
-                    .filter(notification_channel::Column::UserId.eq(self.user_id))
-                    .filter(notification_channel::Column::ChannelType.eq(c.channel_type))
-                    .filter(notification_channel::Column::Name.eq(c.name.clone()))
-                    .filter(notification_channel::Column::CreatedAt.eq(c.created_at))
-                    .one(self.txn)
-                    .await?
-            }
-        };
-        // A channel the restore writes passes the channel API's own rules
-        // (its URL, its headers, a non-blank name); one that does not is left
-        // out, with its subscriptions, and reported.
-        let checked =
-            validate_config(c.channel_type, &config).and_then(|()| valid_name(c.name.clone()));
-        let channel_id = match local {
-            Some(local) => {
-                let writes = self.mode == RestoreMode::Overwrite
-                    && (local.name != c.name
-                        || local.enabled != c.enabled
-                        || local.config != config)
-                    && local.channel_type == c.channel_type;
-                if writes {
-                    let name = match checked {
-                        Ok(name) => name,
-                        Err(e) => {
-                            self.report.notification_channels.skipped += 1;
-                            self.report.notification_subscriptions.skipped +=
-                                c.subscriptions.len() as u32;
-                            self.warn(format!(
-                                "notification channel {:?} was not overwritten: {e}",
-                                c.name
-                            ));
-                            return Ok(());
-                        }
-                    };
-                    notification_channel::ActiveModel {
-                        id: Unchanged(local.id),
-                        name: Set(name),
-                        enabled: Set(c.enabled),
-                        config: Set(config),
-                        ..Default::default()
-                    }
-                    .update(self.txn)
-                    .await?;
-                    self.report.notification_channels.updated += 1;
-                } else if self.mode == RestoreMode::Skip {
-                    self.report.notification_channels.skipped += 1;
-                    self.report.notification_subscriptions.skipped += c.subscriptions.len() as u32;
-                    return Ok(());
-                } else {
-                    self.report.notification_channels.unchanged += 1;
-                }
-                local.id
-            }
-            None => {
-                let name = match checked {
-                    Ok(name) => name,
-                    Err(e) => {
-                        self.report.notification_channels.skipped += 1;
-                        self.report.notification_subscriptions.skipped +=
-                            c.subscriptions.len() as u32;
-                        self.warn(format!(
-                            "notification channel {:?} was not restored: {e}",
-                            c.name
-                        ));
-                        return Ok(());
-                    }
-                };
-                let id = free_id::<notification_channel::Entity>(self.txn, c.id).await?;
-                notification_channel::ActiveModel {
-                    id: Set(id),
-                    user_id: Set(self.user_id),
-                    channel_type: Set(c.channel_type),
-                    name: Set(name),
-                    config: Set(config),
-                    enabled: Set(c.enabled),
-                    created_at: Set(c.created_at),
-                    updated_at: Set(c.updated_at),
-                }
-                .insert(self.txn)
-                .await?;
-                self.report.notification_channels.inserted += 1;
-                id
-            }
-        };
-        for s in &c.subscriptions {
-            self.subscription(s, channel_id).await?;
-        }
-        Ok(())
-    }
-
-    async fn subscription(
-        &mut self,
-        s: &format::Subscription,
-        channel_id: Uuid,
-    ) -> Result<(), RestoreError> {
-        let incoming = s.config.clone().map(Value::Object);
-        let local = notification_subscription::Entity::find()
-            .filter(notification_subscription::Column::UserId.eq(self.user_id))
-            .filter(notification_subscription::Column::ChannelId.eq(channel_id))
-            .filter(notification_subscription::Column::EventType.eq(s.event_type))
+    async fn switch(&mut self, s: &format::NotificationSwitch) -> Result<(), RestoreError> {
+        let local = notification_preference::Entity::find()
+            .filter(notification_preference::Column::UserId.eq(self.user_id))
+            .filter(notification_preference::Column::EventType.eq(s.event_type))
             .one(self.txn)
             .await?;
         let Some(local) = local else {
-            let id = free_id::<notification_subscription::Entity>(self.txn, s.id).await?;
-            notification_subscription::ActiveModel {
+            let id = free_id::<notification_preference::Entity>(self.txn, s.id).await?;
+            notification_preference::ActiveModel {
                 id: Set(id),
                 user_id: Set(self.user_id),
-                channel_id: Set(channel_id),
                 event_type: Set(s.event_type),
                 enabled: Set(s.enabled),
-                config: Set(incoming),
                 created_at: Set(s.created_at),
                 updated_at: Set(s.updated_at),
             }
             .insert(self.txn)
             .await?;
-            self.report.notification_subscriptions.inserted += 1;
+            self.report.notifications.inserted += 1;
             return Ok(());
         };
-        if self.mode == RestoreMode::Skip {
-            self.report.notification_subscriptions.skipped += 1;
-            return Ok(());
+        match self.mode {
+            RestoreMode::Skip => self.report.notifications.skipped += 1,
+            RestoreMode::Overwrite if s.enabled != local.enabled => {
+                notification_preference::ActiveModel {
+                    id: Unchanged(local.id),
+                    enabled: Set(s.enabled),
+                    ..Default::default()
+                }
+                .update(self.txn)
+                .await?;
+                self.report.notifications.updated += 1;
+            }
+            RestoreMode::Merge | RestoreMode::Overwrite => {
+                self.report.notifications.unchanged += 1;
+            }
         }
-        let enabled = match self.mode {
-            RestoreMode::Overwrite => s.enabled,
-            _ => local.enabled,
-        };
-        let config = pick(self.mode, &local.config, &incoming);
-        if enabled == local.enabled && config == local.config {
-            self.report.notification_subscriptions.unchanged += 1;
-            return Ok(());
-        }
-        notification_subscription::ActiveModel {
-            id: Unchanged(local.id),
-            enabled: Set(enabled),
-            config: Set(config),
-            ..Default::default()
-        }
-        .update(self.txn)
-        .await?;
-        self.report.notification_subscriptions.updated += 1;
         Ok(())
     }
 }

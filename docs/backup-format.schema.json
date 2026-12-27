@@ -28,64 +28,6 @@
       ],
       "type": "object"
     },
-    "Channel": {
-      "description": "A notification channel with its subscriptions.",
-      "properties": {
-        "channel_type": {
-          "$ref": "#/$defs/ChannelType"
-        },
-        "config": {
-          "additionalProperties": true,
-          "description": "The channel's configuration; `null` when the backup was taken\nwithout secrets. A restore skips a channel without one.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "created_at": {
-          "format": "date-time",
-          "type": "string"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "id": {
-          "format": "uuid",
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "subscriptions": {
-          "items": {
-            "$ref": "#/$defs/Subscription"
-          },
-          "type": "array"
-        },
-        "updated_at": {
-          "format": "date-time",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "channel_type",
-        "name",
-        "enabled",
-        "created_at",
-        "updated_at",
-        "subscriptions"
-      ],
-      "type": "object"
-    },
-    "ChannelType": {
-      "description": "A notification delivery channel.",
-      "enum": [
-        "webhook",
-        "apprise"
-      ],
-      "type": "string"
-    },
     "DatePrecision": {
       "description": "How precisely a run's start or completion date is known.",
       "enum": [
@@ -506,12 +448,43 @@
       "type": "string"
     },
     "NotificationEventType": {
-      "description": "A notification event a user can subscribe to.",
+      "description": "A notification event a user can switch on.",
       "enum": [
         "new_episode",
         "import_completed"
       ],
       "type": "string"
+    },
+    "NotificationSwitch": {
+      "description": "One event, switched on or off.",
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "event_type": {
+          "$ref": "#/$defs/NotificationEventType"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "event_type",
+        "enabled",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
     },
     "Play": {
       "description": "One recorded viewing.",
@@ -702,43 +675,6 @@
       ],
       "type": "object"
     },
-    "Subscription": {
-      "properties": {
-        "config": {
-          "additionalProperties": true,
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "created_at": {
-          "format": "date-time",
-          "type": "string"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "event_type": {
-          "$ref": "#/$defs/NotificationEventType"
-        },
-        "id": {
-          "format": "uuid",
-          "type": "string"
-        },
-        "updated_at": {
-          "format": "date-time",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "event_type",
-        "enabled",
-        "created_at",
-        "updated_at"
-      ],
-      "type": "object"
-    },
     "Tag": {
       "properties": {
         "color": {
@@ -853,8 +789,8 @@
       "type": "string"
     },
     "format_version": {
-      "const": 2,
-      "description": "The format version; this document describes version 2. A reader\nrefuses a newer version and upgrades an older one.",
+      "const": 3,
+      "description": "The format version; this document describes version 3. A reader\nrefuses a newer version and upgrades an older one.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
@@ -870,15 +806,12 @@
       },
       "type": "array"
     },
-    "notification_channels": {
+    "notifications": {
+      "description": "Which events the user wants to hear about. Where they are reached is\nnot theirs to say, so it is not in here.",
       "items": {
-        "$ref": "#/$defs/Channel"
+        "$ref": "#/$defs/NotificationSwitch"
       },
       "type": "array"
-    },
-    "secrets_included": {
-      "description": "Whether notification channel configurations are included. They hold\ncredentials (webhook URLs, signing secrets, header values), so they\nare left out unless the export asked for them.",
-      "type": "boolean"
     },
     "settings": {
       "additionalProperties": true,
@@ -915,14 +848,13 @@
     "format_version",
     "exported_at",
     "generator",
-    "secrets_included",
     "settings",
     "titles",
     "entries",
     "lists",
     "tags",
     "blocklist",
-    "notification_channels"
+    "notifications"
   ],
   "title": "Stacks backup",
   "type": "object"

@@ -15,12 +15,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{Duration, Utc};
 use openidconnect::core::{
-    CoreIdToken, CoreIdTokenClaims, CoreJsonWebKey, CoreJsonWebKeySet, CoreJwsSigningAlgorithm,
-    CoreRsaPrivateSigningKey,
+    CoreGenderClaim, CoreJsonWebKey, CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm,
+    CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey,
 };
 use openidconnect::{
-    Audience, EmptyAdditionalClaims, EndUserEmail, EndUserUsername, IssuerUrl, JsonWebKeyId, Nonce,
-    PrivateSigningKey, StandardClaims, SubjectIdentifier,
+    AdditionalClaims, Audience, EndUserEmail, EndUserUsername, IdToken, IdTokenClaims, IssuerUrl,
+    JsonWebKeyId, Nonce, PrivateSigningKey, StandardClaims, SubjectIdentifier,
 };
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use sha2::Digest;
@@ -53,6 +53,18 @@ fn signing_key(slot: usize) -> CoreRsaPrivateSigningKey {
         .expect("a signing key")
 }
 
+/// The id_token claim a user's Matrix ID is in.
+pub const MATRIX_ID_CLAIM: &str = "matrix_id";
+
+/// The claims beyond OpenID Connect's own: [`MATRIX_ID_CLAIM`].
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct MappedClaims {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matrix_id: Option<String>,
+}
+
+impl AdditionalClaims for MappedClaims {}
+
 /// What the next id_token the provider issues says, and how it is signed.
 #[derive(Clone, Debug)]
 pub struct NextLogin {
@@ -61,6 +73,8 @@ pub struct NextLogin {
     /// The `email_verified` claim; `None` leaves it out.
     pub email_verified: Option<bool>,
     pub username: Option<String>,
+    /// The [`MATRIX_ID_CLAIM`] claim; `None` leaves it out.
+    pub matrix_id: Option<String>,
     /// Sign with a key the JWKS does not publish.
     pub foreign_key: bool,
     /// Issue it for another client.
@@ -78,6 +92,7 @@ impl NextLogin {
             email: Some(format!("{subject}@example.test")),
             email_verified: Some(true),
             username: Some(subject.to_owned()),
+            matrix_id: None,
             foreign_key: false,
             wrong_audience: false,
             nonce_override: None,
@@ -173,16 +188,18 @@ where
         standard = standard.set_preferred_username(Some(EndUserUsername::new(username.clone())));
     }
     let nonce = next.nonce_override.clone().unwrap_or(nonce);
-    let claims = CoreIdTokenClaims::new(
+    let claims = IdTokenClaims::<_, CoreGenderClaim>::new(
         IssuerUrl::new(issuer.to_owned()).expect("issuer"),
         vec![Audience::new(audience.to_owned())],
         Utc::now() + Duration::minutes(5),
         Utc::now(),
         standard,
-        EmptyAdditionalClaims {},
+        MappedClaims {
+            matrix_id: next.matrix_id.clone(),
+        },
     )
     .set_nonce(Some(Nonce::new(nonce)));
-    CoreIdToken::new(claims, key, alg, None, None)
+    IdToken::<_, _, CoreJweContentEncryptionAlgorithm, _>::new(claims, key, alg, None, None)
         .expect("an id_token")
         .to_string()
 }

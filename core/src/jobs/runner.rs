@@ -1,10 +1,12 @@
 use std::time::Duration;
 
+use chrono::Utc;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::models::JobsConfig;
 use crate::entity::enums::JobStatus;
 use crate::entity::job;
+use crate::notifications::Dispatcher;
 
 use super::handlers;
 use super::repo::{self, JobType};
@@ -21,8 +23,12 @@ use super::{JobContext, JobError};
 /// Jobs call the metadata provider through its background handle
 /// ([`MetadataProvider::background`](crate::media::MetadataProvider::background)),
 /// so they give way to the requests people wait for.
+///
+/// Each tick also makes one pass over the notification outbox
+/// ([`Dispatcher`]), which is not a job: it has nothing to reclaim or prune.
 pub struct JobRunner {
     ctx: JobContext,
+    notifications: Dispatcher,
     retention: JobsConfig,
 }
 
@@ -67,6 +73,7 @@ impl JobRunner {
             ctx.metadata = background;
         }
         Self {
+            notifications: Dispatcher::new(ctx.db.clone(), ctx.channels.clone()),
             ctx,
             retention: JobsConfig::default(),
         }
@@ -79,8 +86,10 @@ impl JobRunner {
     }
 
     /// Run until `shutdown` is cancelled: poll for due jobs every `interval`,
-    /// execute each, queue a `metadata_refresh` every [`REFRESH_EVERY`], and
-    /// [`Self::prune`] finished jobs at start and every [`PRUNE_EVERY`].
+    /// execute each, send the notifications that are due, queue a
+    /// `metadata_refresh` every [`REFRESH_EVERY`], and [`Self::prune`]
+    /// finished jobs at start and every [`PRUNE_EVERY`]. The notification
+    /// channels are checked first.
     ///
     /// Cancelling `shutdown` stops claiming, abandons the job in flight, and
     /// [`repo::release`]s it and every other job this tick claimed back to
@@ -89,12 +98,19 @@ impl JobRunner {
     pub async fn run(self, interval: Duration, shutdown: CancellationToken) {
         let mut next_refresh = tokio::time::Instant::now();
         let mut next_prune = next_refresh;
+        tokio::select! {
+            () = self.notifications.check_all(Utc::now()) => {}
+            () = shutdown.cancelled() => {}
+        }
         while !shutdown.is_cancelled() {
             // The tick runs first: once a refresh a crashed process left
             // `running` is stale, the tick reclaims it, so the schedule
             // below is not blocked by it from then on.
             if let Err(e) = self.tick(&shutdown).await {
                 tracing::error!(error = %e, "job runner tick failed");
+            }
+            if let Err(e) = self.notifications.pass(Utc::now(), &shutdown).await {
+                tracing::error!(error = %e, "notification delivery pass failed");
             }
             if shutdown.is_cancelled() {
                 break;
@@ -220,7 +236,6 @@ impl JobRunner {
         let dispatch = async {
             match job.job_type {
                 JobType::Import => dispatch_import(&self.ctx, payload).await,
-                JobType::Notification => dispatch_notification(&self.ctx, payload).await,
                 JobType::MetadataRefresh => dispatch_metadata_refresh(&self.ctx, payload).await,
             }
         };
@@ -289,7 +304,7 @@ impl JobRunner {
 }
 
 /// Exponential backoff capped at [`MAX_BACKOFF_SECS`]: 30s, 60s, 120s, …
-fn backoff_for(attempts: i32) -> i64 {
+pub(crate) fn backoff_for(attempts: i32) -> i64 {
     let exp = attempts.saturating_sub(1).clamp(0, 7) as u32;
     (BASE_BACKOFF_SECS.saturating_mul(1i64 << exp)).min(MAX_BACKOFF_SECS)
 }
@@ -298,15 +313,6 @@ async fn dispatch_import(ctx: &JobContext, payload: serde_json::Value) -> Result
     let p: handlers::import::ImportPayload = serde_json::from_value(payload)
         .map_err(|e| JobError::ExecutionFailed(format!("import payload: {e}")))?;
     handlers::import::handle(ctx, p).await
-}
-
-async fn dispatch_notification(
-    ctx: &JobContext,
-    payload: serde_json::Value,
-) -> Result<(), JobError> {
-    let p: handlers::notification::NotificationPayload = serde_json::from_value(payload)
-        .map_err(|e| JobError::ExecutionFailed(format!("notification payload: {e}")))?;
-    handlers::notification::handle(ctx, p).await
 }
 
 async fn dispatch_metadata_refresh(

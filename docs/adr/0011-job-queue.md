@@ -7,8 +7,7 @@
 ## Context
 
 Some work must not run inside a request: imports that resolve hundreds of
-titles against rate-limited providers, notification delivery with retries,
-and the hourly refresh of catalog snapshots. It has to survive restarts,
+titles against rate-limited providers, and the hourly refresh of catalog snapshots. It has to survive restarts,
 retry with backoff, and never run twice at once, on a deployment that is
 usually one API process and one database.
 
@@ -28,6 +27,15 @@ usually one API process and one database.
 - Enqueueing is an insert in the caller's transaction, so a job exists if
   and only if the change that needed it committed.
 - Admins see and retry jobs through `/api/v1/admin/jobs`.
+- **Notifications are not jobs.** They were, until #180. They wait in a table
+  of their own, `notification_outbox`
+  ([`core/src/notifications/outbox.rs`](../../core/src/notifications/outbox.rs)),
+  written in the causing change's transaction like a job, under a unique key
+  that makes a repeated event queue nothing. The runner makes a delivery pass
+  after each poll. A job is the wrong shape for them: they never expire,
+  those waiting for one user fold into one message, a whole channel waits when
+  its server is down, and an attempt cut short is safe to repeat after two
+  minutes rather than after a job's long lease.
 
 ## Alternatives rejected
 

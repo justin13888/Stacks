@@ -170,9 +170,14 @@ curl -s http://127.0.0.1:8095/readyz      # {"status":"ready",...}
 
 ### Notifications
 
-- [ ] Settings → Notifications: add a webhook channel (e.g. a
-      <https://webhook.site> URL), subscribe it to "An import finished", run an
-      import, and see the delivery arrive.
+- [ ] With neither channel configured, Settings → Notifications says so and
+      offers nothing.
+- [ ] Configure Matrix, email or both (docs/DEPLOY.md, "Notifications") and
+      sign in again: the page shows your address on each. Switch "An import
+      finished" on, run an import, and see the message arrive.
+- [ ] Stop the mail server or homeserver and run two imports: Admin →
+      Notifications says the channel is not working and two are waiting.
+      Start it again: one message arrives, about both.
 
 ## Starting over
 

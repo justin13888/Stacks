@@ -14,6 +14,7 @@ use migration::MigratorTrait;
 use stacks_core::auth::oidc::OidcProvider;
 use stacks_core::auth::{AuthError, AuthService};
 use stacks_core::jobs::{JobContext, JobRunner};
+use stacks_core::notifications::Channels;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 use tracing_subscriber::{EnvFilter, fmt};
@@ -34,12 +35,6 @@ async fn main() -> Result<()> {
 
     info!(bind = %config.server.bind, "starting stacks-api");
 
-    // Before anything can deliver a notification or save a channel.
-    stacks_core::notifications::channels::install_address_policy(
-        config.notifications.address_policy(),
-    )
-    .map_err(|_| eyre!("the notification address policy was already in force"))?;
-
     let (prometheus, metadata) = with_metrics(|| {
         stacks_core::media::build_metadata_provider(&config)
             .map_err(|e| eyre!("metadata provider: {e}"))
@@ -50,7 +45,12 @@ async fn main() -> Result<()> {
         .await
         .wrap_err("database migration failed")?;
 
-    let oidc = stacks_core::auth::service::oidc_provider(&config.oidc)
+    let channels =
+        Channels::new(&config.notifications).map_err(|e| eyre!("notification channels: {e}"))?;
+    let channels = Arc::new(channels);
+    let matrix = config.notifications.matrix.as_ref();
+    let matrix_id_claim = matrix.map(|m| m.id_claim.clone());
+    let oidc = stacks_core::auth::service::oidc_provider(&config.oidc, matrix_id_claim)
         .map_err(|e| eyre!("OIDC provider: {e}"))?;
     check_sign_in(&oidc).await?;
     let auth = Arc::new(AuthService::new(
@@ -64,10 +64,9 @@ async fn main() -> Result<()> {
     let stop_jobs = CancellationToken::new();
     tokio::spawn(cancel_on_signal(stop_jobs.clone()));
     let runner = tokio::spawn(
-        JobRunner::new(JobContext {
-            db: db.clone(),
-            metadata: metadata.clone(),
-        })
+        JobRunner::new(
+            JobContext::new(db.clone(), metadata.clone()).with_channels(channels.clone()),
+        )
         .with_retention(config.jobs)
         .run(Duration::from_secs(10), stop_jobs.clone()),
     );
@@ -102,6 +101,7 @@ async fn main() -> Result<()> {
         db,
         metadata,
         auth,
+        channels,
         settings: Arc::new(settings),
     })?;
     let server = Server::new(service)

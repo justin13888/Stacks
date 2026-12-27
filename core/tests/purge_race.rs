@@ -14,12 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{Duration as Days, NaiveDate, Utc};
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Statement,
-    TransactionTrait,
-};
-use stacks_core::entity::enums::{Category, EntryStatus, JobType};
-use stacks_core::entity::{job, user};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, Statement, TransactionTrait};
+use stacks_core::entity::enums::{Category, EntryStatus};
+use stacks_core::entity::user;
 use stacks_core::jobs::JobContext;
 use stacks_core::jobs::handlers::metadata_refresh::{self, MetadataRefreshPayload};
 use stacks_core::library::{EntryPatch, LibraryService};
@@ -63,7 +60,7 @@ fn confirm(id: Uuid) -> PurgeConfirmation {
 }
 
 async fn deactivated(db: &DatabaseConnection) -> user::Model {
-    let target = common::user(db).await;
+    let target = common::listener(db).await;
     UserService::new(db.clone())
         .deactivate(target.id)
         .await
@@ -280,8 +277,8 @@ async fn race() -> Option<Race> {
     let t = common::TestDb::new().await?;
     let db = &t.db;
     let admin = common::user(db).await;
-    let target = common::user(db).await;
-    let bystander = common::user(db).await;
+    let target = common::listener(db).await;
+    let bystander = common::listener(db).await;
     let show = common::show(db, 1).await;
     let library = LibraryService::new(db.clone());
     for u in [&target, &bystander] {
@@ -306,10 +303,7 @@ async fn race() -> Option<Race> {
 
     let mock = Mock::default();
     *mock.0.lock().unwrap() = vec![(1, days_ago(7))];
-    let ctx = JobContext {
-        db: db.clone(),
-        metadata: Arc::new(mock.clone()),
-    };
+    let ctx = JobContext::new(db.clone(), Arc::new(mock.clone())).with_channels(common::channels());
     let payload = MetadataRefreshPayload {
         media_ids: vec![show.id],
         batch_size: None,
@@ -329,17 +323,17 @@ async fn race() -> Option<Race> {
     })
 }
 
-/// The users the queued `new_episode` notifications name.
+/// The users the queued notifications are for.
 async fn notified(db: &DatabaseConnection) -> Vec<Uuid> {
-    job::Entity::find()
-        .filter(job::Column::JobType.eq(JobType::Notification))
-        .all(db)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter_map(|j| j.payload)
-        .map(|p| p["user_id"].as_str().unwrap().parse().unwrap())
-        .collect()
+    db.query_all_raw(Statement::from_string(
+        db.get_database_backend(),
+        "SELECT user_id FROM notification_outbox",
+    ))
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| r.try_get("", "user_id").unwrap())
+    .collect()
 }
 
 impl Race {

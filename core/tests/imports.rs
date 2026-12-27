@@ -1284,10 +1284,7 @@ async fn an_import_during_an_outage_completes_later_without_losing_rows() {
         ConflictStrategy::Skip,
     )
     .await;
-    let runner = JobRunner::new(JobContext {
-        db: t.db.clone(),
-        metadata: Arc::new(mock.clone()),
-    });
+    let runner = JobRunner::new(JobContext::new(t.db.clone(), Arc::new(mock.clone())));
 
     mock.set_down(Some(unavailable()));
     assert_eq!(runner.run_once().await.unwrap(), 1);
@@ -1412,7 +1409,7 @@ async fn a_tmdb_row_without_a_kind_waits_out_an_outage() {
 #[tokio::test]
 async fn a_completed_row_without_a_finish_date_leaves_it_empty() {
     let t = test_db!();
-    let ada = common::user(&t.db).await;
+    let ada = common::listener(&t.db).await;
     let mock = Mock::scripted();
     let file = br#"{"data": [{
         "node": {"id": 30, "title": "Neon Genesis Evangelion", "media_type": "tv",
@@ -1428,12 +1425,13 @@ async fn a_completed_row_without_a_finish_date_leaves_it_empty() {
         ConflictStrategy::Skip,
     )
     .await;
-    let report = pipeline_for(&t.db, &mock)
-        .run(import_id)
-        .await
-        .unwrap()
-        .counts;
+    let pipeline = pipeline_for(&t.db, &mock).notifying(common::channels().configured());
+    let report = pipeline.run(import_id).await.unwrap().counts;
     assert_eq!(report.applied, 1);
+    // Its end is told once, however often the job runs.
+    pipeline.run(import_id).await.unwrap();
+    let told = common::queued_events(&t.db, ada.id).await;
+    assert_eq!(told, [import_id.to_string()]);
     let eva = entry_for(&t.db, ada.id, "anilist:show:30").await.unwrap();
     assert_eq!(eva.entry.status, EntryStatus::Completed);
     let runs = LibraryService::new(t.db.clone())
@@ -1474,7 +1472,7 @@ async fn import_job(db: &sea_orm::DatabaseConnection) -> job::Model {
 #[tokio::test]
 async fn an_import_whose_file_no_longer_parses_fails_without_a_completion_notice() {
     let t = test_db!();
-    let ada = common::user(&t.db).await;
+    let ada = common::listener(&t.db).await;
     let mock = Mock::scripted();
     let import_id = submit(
         &t.db,
@@ -1487,21 +1485,15 @@ async fn an_import_whose_file_no_longer_parses_fails_without_a_completion_notice
     t.db.execute_unprepared("UPDATE imports SET original_file = 'not json'::bytea")
         .await
         .unwrap();
-    let runner = JobRunner::new(JobContext {
-        db: t.db.clone(),
-        metadata: Arc::new(mock.clone()),
-    });
+    let runner = JobRunner::new(
+        JobContext::new(t.db.clone(), Arc::new(mock.clone())).with_channels(common::channels()),
+    );
     assert_eq!(runner.run_once().await.unwrap(), 1);
     let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Failed);
     assert!(imp.error.is_some());
     assert_eq!(import_job(&t.db).await.status, JobStatus::Completed);
-    let notifications = job::Entity::find()
-        .filter(job::Column::JobType.eq(stacks_core::entity::enums::JobType::Notification))
-        .all(&t.db)
-        .await
-        .unwrap();
-    assert!(notifications.is_empty(), "{notifications:?}");
+    assert_eq!(common::count(&t.db, "notification_outbox").await, 0);
 }
 
 /// A row resolved by hand while the import job is matching the same row is

@@ -13,7 +13,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sea_orm::ActiveValue::{NotSet, Set, Unchanged};
+use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait,
@@ -23,14 +23,15 @@ use uuid::Uuid;
 mod outcome;
 mod stored;
 
-use outcome::{Outcome, lock_if, tally, write_outcome};
+use outcome::{Outcome, lock_if, set_status, tally, write_outcome};
 use stored::Findings;
 pub use stored::{
-    find_for_user, find_item, findings, items, items_with_matches, list_for_user, owner, row_of,
+    find_for_user, find_item, findings, items, items_with_matches, list_for_user, row_of,
 };
 
-use crate::db::now;
-use crate::entity::enums::{ConflictStrategy, ImportOutcome, ImportSource, ImportStatus, JobType};
+use crate::entity::enums::{
+    ChannelType, ConflictStrategy, ImportOutcome, ImportSource, ImportStatus, JobType,
+};
 use crate::entity::{import, import_item, media};
 use crate::import_export::error::ImportExportError;
 use crate::import_export::import::apply::{self, Unapplied};
@@ -40,6 +41,7 @@ use crate::import_export::import::{mal, tmdb};
 use crate::import_export::models::{ImportEntry, ImportReport};
 use crate::jobs::repo as jobs_repo;
 use crate::media::{MediaError, MediaId, MediaService, MetadataProvider};
+use crate::notifications::{NotificationEvent, outbox};
 
 /// How many runs in a row an `import` job may settle nothing in because the
 /// metadata provider is down before it gives up. Each backs off (30 s
@@ -55,6 +57,7 @@ pub struct ImportPipeline {
     db: DatabaseConnection,
     metadata: Arc<dyn MetadataProvider>,
     turn: Duration,
+    notify: Vec<ChannelType>,
 }
 
 /// Parse an uploaded file into its rows, accounting for every part of it.
@@ -179,7 +182,14 @@ impl ImportPipeline {
             db,
             metadata,
             turn: TURN,
+            notify: Vec::new(),
         }
+    }
+
+    /// Queue the notification of a completed import on these channels.
+    pub fn notifying(mut self, channels: Vec<ChannelType>) -> Self {
+        self.notify = channels;
+        self
     }
 
     /// Stop a run after `turn` instead of [`TURN`].
@@ -209,7 +219,7 @@ impl ImportPipeline {
             .one(&self.db)
             .await?
             .ok_or_else(|| ImportExportError::Internal(format!("import {import_id} not found")))?;
-        self.set_status(imp.id, ImportStatus::Running, None).await?;
+        set_status(&self.db, imp.id, ImportStatus::Running, None).await?;
 
         // The rows are recorded once, together: an import that comes back
         // goes on with the ones it has.
@@ -220,8 +230,8 @@ impl ImportPipeline {
                 Err(e) => {
                     // A file that does not parse will never parse: fail the
                     // import for good rather than retrying.
-                    self.set_status(imp.id, ImportStatus::Failed, Some(e.to_string()))
-                        .await?;
+                    let why = Some(e.to_string());
+                    set_status(&self.db, imp.id, ImportStatus::Failed, why).await?;
                     return Ok(RunReport {
                         counts: tally(&self.db, imp.id).await?,
                         settled: 0,
@@ -331,7 +341,7 @@ impl ImportPipeline {
             }
         }
 
-        let (counts, status) = self.finish(imp.id, paused).await?;
+        let (counts, status) = self.finish(&imp, paused).await?;
         Ok(RunReport {
             counts,
             settled,
@@ -530,44 +540,15 @@ impl ImportPipeline {
         Ok(Ok(row))
     }
 
-    async fn set_status(
-        &self,
-        import_id: Uuid,
-        status: ImportStatus,
-        error: Option<String>,
-    ) -> Result<(), ImportExportError> {
-        let mut am = import::ActiveModel {
-            id: Unchanged(import_id),
-            status: Set(status),
-            error: Set(error),
-            ..Default::default()
-        };
-        match status {
-            // Kept from the first run: an import that comes back is still
-            // the one that began then.
-            ImportStatus::Running => {
-                import::Entity::update_many()
-                    .col_expr(import::Column::StartedAt, Expr::current_timestamp())
-                    .filter(import::Column::Id.eq(import_id))
-                    .filter(import::Column::StartedAt.is_null())
-                    .exec(&self.db)
-                    .await?;
-            }
-            ImportStatus::Completed | ImportStatus::Failed => am.completed_at = Set(Some(now())),
-            ImportStatus::Pending => {}
-        }
-        am.update(&self.db).await?;
-        Ok(())
-    }
-
     /// Count the outcomes, and mark the import completed — or, with rows
-    /// still waiting for the metadata provider, pending again.
+    /// still waiting for the metadata provider, pending again. Completing it
+    /// queues its notification in the same transaction.
     async fn finish(
         &self,
-        import_id: Uuid,
+        imp: &import::Model,
         paused: Option<Pause>,
     ) -> Result<(ImportReport, ImportStatus), ImportExportError> {
-        let report = tally(&self.db, import_id).await?;
+        let report = tally(&self.db, imp.id).await?;
         let status = if report.pending_retry > 0 {
             ImportStatus::Pending
         } else {
@@ -580,7 +561,18 @@ impl ImportPipeline {
                 paused.unwrap_or(Pause::Outage)
             )
         });
-        self.set_status(import_id, status, error).await?;
+        let txn = self.db.begin().await?;
+        set_status(&txn, imp.id, status, error).await?;
+        if status == ImportStatus::Completed {
+            let event = NotificationEvent::ImportCompleted {
+                import_id: imp.id,
+                total: report.total,
+                succeeded: report.applied,
+                failed: report.failed + report.unmatched,
+            };
+            outbox::enqueue(&txn, &self.notify, &[imp.user_id], &event).await?;
+        }
+        txn.commit().await?;
         Ok((report, status))
     }
 }

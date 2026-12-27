@@ -1,5 +1,5 @@
 //! The lossless backup: export → restore round trips, the restore modes, dry
-//! runs, version handling and secrets.
+//! runs, and version handling.
 
 #[path = "backup/bursts.rs"]
 mod bursts;
@@ -16,7 +16,7 @@ use stacks_core::Patch;
 use stacks_core::entity::enums::{DatePrecision, EntryStatus, PlaySource};
 use stacks_core::entity::media;
 use stacks_core::import_export::backup::{
-    self, Backup, ExportOptions, ReadError, RestoreError, RestoreMode, RestoreOptions,
+    self, Backup, ReadError, RestoreError, RestoreMode, RestoreOptions,
 };
 use stacks_core::library::{EntryPatch, LibraryService, PlayBatch, RunDate, RunPatch};
 use uuid::Uuid;
@@ -45,8 +45,7 @@ const TABLES: &[&str] = &[
     "tags",
     "entry_tags",
     "blocklist",
-    "notification_channels",
-    "notification_subscriptions",
+    "notification_preferences",
 ];
 
 async fn counts(db: &sea_orm::DatabaseConnection) -> Vec<i64> {
@@ -58,15 +57,7 @@ async fn counts(db: &sea_orm::DatabaseConnection) -> Vec<i64> {
 }
 
 async fn export(db: &sea_orm::DatabaseConnection, user: Uuid) -> Backup {
-    backup::export_backup(
-        db,
-        user,
-        ExportOptions {
-            include_secrets: true,
-        },
-    )
-    .await
-    .expect("export")
+    backup::export_backup(db, user).await.expect("export")
 }
 
 fn bytes(b: &Backup) -> Vec<u8> {
@@ -119,7 +110,7 @@ proptest! {
     /// For any dataset the services can build, restoring its backup into a
     /// fresh account on a fresh server and backing that up again gives the
     /// same document: every entry field, run, play (voided ones included),
-    /// event, list order, tag, assignment, blocklist row, channel and
+    /// event, list order, tag, assignment, blocklist row, switch and
     /// setting, with the same ids and timestamps.
     #[test]
     fn restore_of_an_export_is_the_same_dataset(ops in proptest::collection::vec(op(), 1..40)) {
@@ -167,7 +158,7 @@ proptest! {
 
 /// A small fixed dataset: a show watched twice with a voided play, a show
 /// marked watched up to an episode at once, a movie in the trash, a list, a
-/// tag, a blocked title and a webhook channel.
+/// tag, a blocked title and a notification switched on.
 async fn fixed_dataset(db: &sea_orm::DatabaseConnection, user: Uuid) -> Vec<media::Model> {
     let pool = titles(db).await;
     let ops = vec![
@@ -214,7 +205,7 @@ async fn fixed_dataset(db: &sea_orm::DatabaseConnection, user: Uuid) -> Vec<medi
         Op::Tag("cozy".into()),
         Op::Assign { tag: 0, title: 1 },
         Op::Block(5),
-        Op::Channel,
+        Op::Hear(true),
         Op::Settings("point_10"),
         Op::PlayUpTo {
             title: 3,
@@ -650,40 +641,59 @@ async fn a_failing_restore_keeps_nothing() {
     assert_eq!(counts(&t.db).await, before, "a failed restore left rows");
 }
 
+/// A version 2 backup had channels: none is restored, the report names each,
+/// and what they were subscribed to is switched on.
 #[tokio::test]
-async fn secrets_leave_the_backup_unless_asked_for_and_a_channel_without_them_is_skipped() {
+async fn channels_of_an_older_backup_are_left_out_and_reported() {
     let t = test_db!();
     let ada = common::user(&t.db).await;
-    fixed_dataset(&t.db, ada.id).await;
-    let redacted = backup::export_backup(&t.db, ada.id, ExportOptions::default())
-        .await
-        .unwrap();
-    assert!(!redacted.secrets_included);
-    let text = String::from_utf8(bytes(&redacted)).unwrap();
-    assert!(!text.contains("s3cret") && !text.contains("hooks.example.com"));
-    let [channel] = redacted.notification_channels.as_slice() else {
-        panic!("one channel");
+    let mut doc: Value = serde_json::from_slice(&fixture("backup-v1.json")).unwrap();
+    let at = "2026-10-01T12:00:00Z";
+    doc["format_version"] = json!(2);
+    doc["notification_channels"] = json!([{
+        "id": Uuid::now_v7(), "channel_type": "apprise", "name": "phone",
+        "enabled": true, "config": {"url": "https://x.example/s3cr3t"},
+        "created_at": at, "updated_at": at,
+        "subscriptions": [{
+            "id": Uuid::now_v7(), "event_type": "new_episode", "enabled": true,
+            "config": null, "created_at": at, "updated_at": at,
+        }],
+    }]);
+    let restored = |mode| {
+        let (db, doc) = (t.db.clone(), doc.to_string());
+        async move {
+            let options = RestoreOptions {
+                mode,
+                dry_run: false,
+            };
+            backup::restore(&db, ada.id, doc.as_bytes(), options)
+                .await
+                .unwrap()
+        }
     };
-    assert_eq!(channel.config, None);
-    assert_eq!(channel.subscriptions.len(), 1, "subscriptions are kept");
+    let report = restored(RestoreMode::Merge).await;
+    let left_out: Vec<(&str, &str)> = report
+        .left_out_channels
+        .iter()
+        .map(|c| (c.name.as_str(), c.channel_type.as_str()))
+        .collect();
+    assert_eq!(left_out, [("phone", "apprise")]);
+    assert_eq!(report.notifications.inserted, 1);
+    let written = String::from_utf8(bytes(&export(&t.db, ada.id).await)).unwrap();
+    assert!(!written.contains("s3cr3t"));
 
-    let eve = common::user(&t.db).await;
-    let report = backup::restore(&t.db, eve.id, &bytes(&redacted), RestoreOptions::default())
-        .await
-        .unwrap();
-    assert_eq!(report.notification_channels.skipped, 1);
-    assert_eq!(report.notification_subscriptions.skipped, 1);
-    assert_eq!(report.warnings.len(), 1);
-    assert!(report.warnings[0].contains("hook"));
-
-    let full = export(&t.db, ada.id).await;
-    assert!(String::from_utf8(bytes(&full)).unwrap().contains("s3cret"));
-    let zoe = common::user(&t.db).await;
-    let report = backup::restore(&t.db, zoe.id, &bytes(&full), RestoreOptions::default())
-        .await
-        .unwrap();
-    assert_eq!(report.notification_channels.inserted, 1);
-    assert_eq!(report.notification_subscriptions.inserted, 1);
+    // Switched off since: only an overwrite takes the backup's word for it.
+    apply(&t.db, ada.id, &[], &[Op::Hear(false)]).await;
+    assert_eq!(
+        restored(RestoreMode::Merge).await.notifications.unchanged,
+        1
+    );
+    assert_eq!(restored(RestoreMode::Skip).await.notifications.skipped, 1);
+    assert_eq!(
+        restored(RestoreMode::Overwrite).await.notifications.updated,
+        1
+    );
+    assert!(export(&t.db, ada.id).await.notifications[0].enabled);
 }
 
 #[tokio::test]
@@ -806,60 +816,6 @@ async fn a_backup_breaking_a_schema_rule_is_invalid() {
         );
     }
     assert_eq!(counts(&t.db).await, before);
-}
-
-/// An overwrite restore onto an existing channel holds the backup's config
-/// to the channel API's rules, as a new channel is: one it refuses is not
-/// written, and the restore says so.
-#[tokio::test]
-async fn an_overwrite_restore_does_not_write_a_channel_config_the_api_refuses() {
-    let t = test_db!();
-    let ada = common::user(&t.db).await;
-    fixed_dataset(&t.db, ada.id).await;
-    let mut doc: Value = serde_json::to_value(export(&t.db, ada.id).await).unwrap();
-    let channel = &mut doc["notification_channels"][0];
-    let stored = channel["config"].clone();
-    channel["config"]["headers"] = json!({"Content-Type": "text/plain"});
-    channel["name"] = json!("renamed");
-    let report = backup::restore(
-        &t.db,
-        ada.id,
-        doc.to_string().as_bytes(),
-        RestoreOptions {
-            mode: RestoreMode::Overwrite,
-            dry_run: false,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(report.notification_channels.skipped, 1);
-    assert_eq!(report.notification_channels.updated, 0);
-    assert!(
-        report.warnings.iter().any(|w| w.contains("Content-Type")),
-        "{:?}",
-        report.warnings
-    );
-    let after: Value = serde_json::to_value(export(&t.db, ada.id).await).unwrap();
-    assert_eq!(after["notification_channels"][0]["config"], stored);
-    assert_eq!(after["notification_channels"][0]["name"], json!("hook"));
-
-    // A blank name is refused the same way.
-    doc["notification_channels"][0]["config"] = stored;
-    doc["notification_channels"][0]["name"] = json!("   ");
-    let report = backup::restore(
-        &t.db,
-        ada.id,
-        doc.to_string().as_bytes(),
-        RestoreOptions {
-            mode: RestoreMode::Overwrite,
-            dry_run: false,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(report.notification_channels.skipped, 1);
-    let after: Value = serde_json::to_value(export(&t.db, ada.id).await).unwrap();
-    assert_eq!(after["notification_channels"][0]["name"], json!("hook"));
 }
 
 #[tokio::test]

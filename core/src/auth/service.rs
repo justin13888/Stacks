@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::config::models::{AuthConfig, OidcConfig};
 use crate::entity::enums::{Role, Scope};
 use crate::entity::{api_token, oidc_login_state, session, user};
+use crate::notifications::address::is_email;
 use crate::user::repo as user_repo;
 
 use super::api_token::{generate as generate_api_token, lookup_hash};
@@ -168,26 +169,40 @@ impl AuthService {
     /// The admin allowlist is reconciled on every sign-in, so adding an
     /// address to `WW_ADMIN_EMAILS` promotes an existing account the next time
     /// it signs in. Removing one never demotes: that is an admin's decision.
+    ///
+    /// The addresses notifications go to are whatever this sign-in named, so
+    /// one the provider dropped or no longer vouches for is dropped here too.
     async fn provision_user(&self, identity: &VerifiedIdentity) -> Result<user::Model, AuthError> {
         let issuer = self.oidc_issuer();
         let should_be_admin = self.is_admin_identity(identity);
+        // Vouched for, and an address mail can be sent to.
+        let email_verified =
+            identity.email_verified && identity.email.as_deref().is_some_and(is_email);
 
         if let Some(existing) =
             user_repo::find_by_identity(&self.db, issuer, &identity.subject).await?
         {
-            if should_be_admin && existing.role != Role::Admin {
+            let promoted = should_be_admin && existing.role != Role::Admin;
+            if promoted {
                 tracing::info!(user_id = %existing.id, "promoting user to admin via WW_ADMIN_EMAILS");
-                return Ok(user_repo::update(
-                    &self.db,
-                    user::ActiveModel {
-                        id: Unchanged(existing.id),
-                        role: Set(Role::Admin),
-                        ..Default::default()
-                    },
-                )
-                .await?);
+            } else if existing.email == identity.email
+                && existing.email_verified == email_verified
+                && existing.matrix_id == identity.matrix_id
+            {
+                return Ok(existing);
             }
-            return Ok(existing);
+            return Ok(user_repo::update(
+                &self.db,
+                user::ActiveModel {
+                    id: Unchanged(existing.id),
+                    email: Set(identity.email.clone()),
+                    email_verified: Set(email_verified),
+                    matrix_id: Set(identity.matrix_id.clone()),
+                    role: if promoted { Set(Role::Admin) } else { NotSet },
+                    ..Default::default()
+                },
+            )
+            .await?);
         }
 
         let new_user = user::ActiveModel {
@@ -195,6 +210,8 @@ impl AuthService {
             oidc_issuer: Set(issuer.to_owned()),
             oidc_subject: Set(identity.subject.clone()),
             email: Set(identity.email.clone()),
+            email_verified: Set(email_verified),
+            matrix_id: Set(identity.matrix_id.clone()),
             display_name: Set(display_name(identity)),
             role: Set(if should_be_admin {
                 Role::Admin
@@ -432,10 +449,14 @@ fn display_name(identity: &VerifiedIdentity) -> String {
         })
 }
 
-/// The OIDC configuration a deployment's [`AuthService`] signs in against.
-pub fn oidc_provider(config: &OidcConfig) -> Result<OidcProvider, AuthError> {
+/// The OIDC configuration a deployment's [`AuthService`] signs in against,
+/// reading Matrix user ids from `matrix_id_claim` when there is one.
+pub fn oidc_provider(
+    config: &OidcConfig,
+    matrix_id_claim: Option<String>,
+) -> Result<OidcProvider, AuthError> {
     let http = super::oidc::OidcHttp::new(std::time::Duration::from_secs(10))?;
-    OidcProvider::new(config.clone(), http)
+    Ok(OidcProvider::new(config.clone(), http)?.reading_matrix_id(matrix_id_claim))
 }
 
 #[cfg(test)]
@@ -447,6 +468,7 @@ mod tests {
             subject: "0123456789abcdef".into(),
             email: email.map(String::from),
             email_verified: true,
+            matrix_id: None,
             preferred_username: username.map(String::from),
         }
     }

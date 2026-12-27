@@ -19,30 +19,17 @@ curl -H "Authorization: Bearer $STACKS_TOKEN" \
 
 Any `read` token works; the operation is `exportBackup`.
 
-Notification channels hold credentials: webhook URLs (Slack and Discord
-webhook URLs are secrets), signing secrets, and header values. Their
-`config` is left out of the backup, and `secrets_included` is `false`,
-unless the request asks for them. Only a signed-in session can ask: an API
-token sending `include_secrets=true` is refused with `403
-secrets-need-session`, so a leaked token never reads back a credential the
-channel API itself never returns. Send the session cookie instead:
-
-```sh
-curl -b "stacks_session=…" -o stacks-backup.json \
-     "https://stacks.example.com/api/v1/exports/backup?include_secrets=true"
-```
-
-Treat a backup taken with `include_secrets=true` like a password file.
+A backup holds no credentials. Keep it private all the same: it is
+everything the account watched, with its notes.
 
 ## The document
 
 ```jsonc
 {
   "format": "stacks-backup",        // always this
-  "format_version": 2,              // this page describes version 2
+  "format_version": 3,              // this page describes version 3
   "exported_at": "2026-10-20T18:00:00Z",
   "generator": "stacks 0.1.0",
-  "secrets_included": false,
   "user": { "id": "…", "display_name": "Ada", "email": "…",
             "oidc_issuer": "…", "oidc_subject": "…", "created_at": "…" },
   "settings": { "score_format": "point_10" },   // users.settings, as stored
@@ -51,7 +38,7 @@ Treat a backup taken with `include_secrets=true` like a password file.
   "lists": [ … ],
   "tags": [ … ],
   "blocklist": [ … ],
-  "notification_channels": [ … ]
+  "notifications": [ … ]
 }
 ```
 
@@ -64,7 +51,7 @@ Treat a backup taken with `include_secrets=true` like a password file.
 | `lists` | Lists, soft-deleted ones included. Items are in list order, and each has its `position` (a fractional-index key, compared bytewise). A smart list has its `filter`: where its titles come from (`sort`: a discovery feed, or `library`) and the criteria they pass (kinds, genres, categories, years, statuses, tags, the provider's rating and the user's own score). Its `tag` members are tag ids; one the document's `tags` lacks names a tag deleted before the backup was taken, and matches nothing. |
 | `tags`, `entries[].tags` | Tags, and the entries each one is assigned to. |
 | `blocklist` | The titles the user never wants suggested. |
-| `notification_channels` | Channels with their subscriptions. `config` is `null` unless the backup was taken with secrets. |
+| `notifications` | One switch per event the user has ever switched (`new_episode`, `import_completed`), with whether it is `enabled`. Where they are sent is not the user's to keep: the administrator configures the channels and the identity provider names the addresses. |
 
 The catalog's metadata is not included: no overviews, posters, seasons or
 episode titles. The refs are enough to find each title again, and a restore
@@ -84,7 +71,8 @@ curl -H "Authorization: Bearer $STACKS_TOKEN" \
 The operation is `restoreBackup`, and it needs a `write` token. It answers
 with a report: how many titles were matched in the catalog or created, a
 tally for every kind of row (`inserted`, `updated`, `unchanged`, `skipped`),
-each entry's outcome, and warnings for anything that could not be restored
+each entry's outcome, the notification channels an older backup held
+(`left_out_channels`), and warnings for anything that could not be restored
 as it was.
 
 The restore procedure:
@@ -95,11 +83,9 @@ The restore procedure:
 2. **Restore.** Send it again without `dry_run`. The restore is one
    transaction: it applies everything or nothing. A failure part-way
    through leaves the account as it was.
-3. **Re-enter channel secrets.** A channel backed up without its
-   configuration is skipped and named in `warnings`. Create it again. A
-   channel whose configuration or name the channel API would refuse (a
-   URL it does not allow, a header Stacks sets itself, a blank name) is
-   not written either, in any mode, and is named in `warnings`.
+3. **Read what was left out.** Users no longer make notification channels, so
+   none in an older backup is restored: `left_out_channels` names each.
+   What they were subscribed to is switched on.
 4. **Let the catalog fill in.** A title the server did not have is created
    with only its name and ids, never fetched. The hourly `metadata_refresh`
    job fetches never-fetched titles first. Until then the library shows it
@@ -113,8 +99,8 @@ row and adds nothing.
 `mode` says what happens to rows the account already has. A row is the
 same row when it has the same id. Ids are also matched by their natural
 key: an entry by its title, a run by its number, a tag by its name, a
-list item by its title, a blocklist row by its title, and a subscription
-by its channel and event.
+list item by its title, a blocklist row by its title, and a notification
+switch by its event.
 
 | Mode | An existing row | Plays, events, tag assignments |
 | --- | --- | --- |
@@ -134,7 +120,7 @@ account on the server the backup came from. A row with a taken id gets a
 new id, and every reference to it follows, including the ids inside event
 payloads and the tags a smart list's filter names. A later restore of the same backup still finds these rows: a play
 by its run, episode and logging time, an event by its kind and time, and a
-list or channel by its name and creation time.
+list by its name and creation time.
 
 A play's `import_id` is kept only when that import belongs to the restoring
 account. Otherwise the play keeps its `import` source and loses the link.
@@ -151,7 +137,8 @@ with a 422 `unsupported-backup-version`. Restore it with a newer Stacks.
 | --- | --- | --- |
 | 0 | pre-release builds (`{"version": 1, "entries": […]}`) | One row per live entry: status, score and the first run's dates. Upgrades to version 1 with those fields. Its `progress` count named no episodes, so it is dropped. |
 | 1 | development builds before Stacks 0.1.0 | A smart list's `filter` is any object. Upgrades to version 2 keeping the members version 1 defined (`media_type`, `genre`, `year_min`, `year_max`, `status`, `score_min`, `score_max`, `sort`) and dropping the rest, which never narrowed a list. A filter that is not an object is unreadable. |
-| 2 | Stacks 0.1.0 and later | This page. The filter is typed, and gains `category`, `tag`, `user_score_min`, `user_score_max` and the `library` source. |
+| 2 | Stacks 0.1.0 | The filter is typed, and gains `category`, `tag`, `user_score_min`, `user_score_max` and the `library` source. Has `notification_channels`, each with its subscriptions, and `secrets_included`. Upgrades to version 3 with a switch on for each event an enabled channel was subscribed to; the channels are left out and reported. |
+| 3 | Later versions | This page. `notifications` replaces `notification_channels`, and nothing in the document is a secret. |
 
 ### Refusals
 
