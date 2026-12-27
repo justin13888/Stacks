@@ -35,9 +35,10 @@ describe does not compile, and `gen-openapi` exports with
 `api::app::router` is the only description of the public API. The document
 `gen-openapi` writes to `web/openapi.json`, the routes `main` serves and every
 test are built from that one value, and nothing edits the document afterwards.
-`web/openapi.json` is committed; `api/tests/router.rs` and CI's
-`mise run check:openapi` fail when it differs from what the router emits, so the
-web client and the e2e client always build from the real contract.
+`web/openapi.json` is committed; `api/tests/router.rs` and CI's `vibe-check`
+job (`mise run check:openapi` locally) fail when it differs from what the
+router emits, so the web client and the e2e client always build from the real
+contract.
 
 ### Shape
 
