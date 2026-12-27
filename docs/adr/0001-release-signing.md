@@ -106,3 +106,12 @@ Therefore:
 - Revisit if GitHub starts signing API-created tag objects: rerun the spike
   (create, read `verification`, delete) and, if verified, have the release job
   create the annotated tag before release-please publishes.
+
+## Amendment (2026-12-27)
+
+A GitHub App now opens the release PR and pushes its lockfile commit, because
+GitHub starts no CI for a PR opened with `GITHUB_TOKEN`. It signs and releases
+nothing: the tag, the GitHub Release, the images and the attestations still come
+from `GITHUB_TOKEN` and the workflow's OIDC identity, so the decision above holds.
+The app is installed on this repository only, with contents and pull requests
+write; its key is the `RELEASE_APP_PRIVATE_KEY` secret.

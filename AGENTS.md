@@ -276,9 +276,9 @@ and on every push to `master` CI runs it on each pushed commit
   `Cargo.toml` and in `web/package.json`; release-please bumps both, and
   the next version follows the commits (`bump-minor-pre-major`: before 1.0
   a `feat` or a `!` bumps the minor version, anything else the patch).
-  GitHub holds the release PR's `pull_request` runs for approval because a
-  bot opened it, so the required `ci-ok` stays pending: a maintainer
-  approves those runs from the PR's checks, then merges once they pass.
+  A GitHub App opens the release PR (the `RELEASE_APP_CLIENT_ID` variable
+  and the `RELEASE_APP_PRIVATE_KEY` secret), so CI runs on it like on any
+  other PR: merge it once `ci-ok` passes.
 - **Signing.** No personal GPG/SSH signing keys, PATs or signing secrets are
   used anywhere. GitHub signs the squash commits on `master`, and the
   release workflow (`GITHUB_TOKEN` only) attests every image and release
