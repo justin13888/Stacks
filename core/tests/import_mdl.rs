@@ -345,7 +345,8 @@ fn a_clipboards_html_gives_the_titles_their_ids() {
         + &row(3, "Ferry", SEOUL, "8.0", "16/16")
         + &row(4, "Tide", SEOUL, "8.0", "16/16")
         + &row(5, "Reef", SEOUL, "8.0", "16/16")
-        + &row(6, "Elsewhere", SEOUL, "8.0", "16/16");
+        + &row(6, "Elsewhere", SEOUL, "8.0", "16/16")
+        + &row(7, "Kite & Co", SEOUL, "8.0", "16/16");
     let html = r##"<html><body><a href="/">Home</a><table><tr>
         <td><a href="https://mydramalist.com/11-kite-co"><img src="x"></a>
             <a class="title" href="https://mydramalist.com/11-kite-co"><b>Kite</b>
@@ -354,21 +355,24 @@ fn a_clipboards_html_gives_the_titles_their_ids() {
         <tr><td><a href="/33-ferry?x=1">Ferry</a></td></tr>
         <tr><td><a href="/44-tide">Tide</a> <a href="/45-tide">Tide</a></td></tr>
         <tr><td><a href="/people/5-reef">Reef</a><a href="#">Reef</a></td></tr>
-        <tr><td><a href="https://example.com/66-elsewhere">Elsewhere</a></td></tr>"##;
+        <tr><td><a href="https://example.com/66-elsewhere">Elsewhere</a></td></tr>
+        <tr><td><a href="/11-kite-co">Kite &amp; Co</a></td></tr>"##;
     let clipboard = serde_json::json!({ "text": page(&table), "html": html }).to_string();
     let rows = parse(&clipboard).entries();
     let ids: Vec<_> = rows
         .iter()
         .map(|e| e.external_ids.mdl_id.as_deref())
         .collect();
-    // Two titles of one name and the same facts are two, by their ids; a link
-    // that may be another title's gives none.
-    assert_eq!(ids, [Some("11"), Some("22"), Some("33"), None, None, None]);
+    // Which of the two links is which Ferry's, only their order says: it has
+    // no id, and is one row as it is without the HTML. A title listed twice
+    // has one id.
+    assert_eq!(ids, [Some("11"), None, None, None, None]);
+    assert_eq!(rows[0].numbers, [1, 7]);
+    assert_eq!(rows[1].numbers, [2, 3]);
 
     let without = serde_json::json!({ "text": page(&table) }).to_string();
-    let mut without = parse(&without).entries();
-    assert_eq!(without.len(), 5, "the two are one without their ids");
-    assert_eq!(without.remove(1).numbers, [2, 3]);
+    let numbers = |rows: &[ImportEntry]| rows.iter().map(|e| e.numbers.clone()).collect::<Vec<_>>();
+    assert_eq!(numbers(&parse(&without).entries()), numbers(&rows));
 }
 
 /// The user's own copy, for checking the parser by hand: set `MDL_PASTE` to a

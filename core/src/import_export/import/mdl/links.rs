@@ -1,8 +1,9 @@
 //! The MyDramaList ids in a copied page's links.
 //!
 //! A title links to `https://mydramalist.com/<id>-<name>`. Only its text ties
-//! a link to a row, so an id is used when that leaves no doubt which row it
-//! is, and a row is without one otherwise, as when the browser gave no HTML.
+//! a link to a row, so an id is used when every link of that text has it. Two
+//! titles of one name have no ids: which link is whose could only be told from
+//! their order. Nor has any row when the browser gave no HTML.
 
 use std::collections::HashMap;
 
@@ -20,25 +21,15 @@ pub(super) fn ids(html: &str, titles: &[&str]) -> Vec<Option<String>> {
     for title in titles {
         *listed.entry(title).or_default() += 1;
     }
-    let mut met: HashMap<&str, usize> = HashMap::new();
     titles
         .iter()
         .map(|title| {
-            let nth = met.entry(title).or_default();
-            let at = *nth;
-            *nth += 1;
             let ids = linked.get(*title)?;
-            // As many links to each row, in the rows' order.
-            let rows = listed.get(title).copied()?;
-            let each = ids.len() / rows;
-            if ids.len() % rows != 0 {
-                return None;
-            }
-            let own = &ids[at * each..(at + 1) * each];
-            own.iter()
-                .all(|id| *id == own[0])
-                .then(|| own.first().cloned())
-                .flatten()
+            let id = ids.first()?;
+            // Were there not as many links to each row, a row could be
+            // without its own.
+            let each = ids.len() % listed.get(title)? == 0;
+            (each && ids.iter().all(|other| other == id)).then(|| id.clone())
         })
         .collect()
 }
