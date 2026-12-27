@@ -1,5 +1,6 @@
-# vibe-check configuration, mirroring .github/workflows/ci.yml for the
-# side-by-side trial of vibe-check. Every key is documented by
+# The checks CI's vibe-check job runs (.github/workflows/ci.yml). A check is
+# here only where vibe-check blocks on at least what the `mise run` task it
+# replaced did; ci.yml keeps the rest. Every key is documented by
 # `vibe-check schema`.
 version = 1
 
@@ -10,34 +11,36 @@ ignore-paths = ["web/contract"]
 
 # The DB-backed tests panic without DATABASE_URL under CI, and vibe-check
 # drops every variable not named here. The name counts as a credential; the
-# value is the trial job's throwaway PostgreSQL service.
+# value is the CI job's throwaway PostgreSQL service.
 [env]
 pass-secrets = ["DATABASE_URL"]
 
+# Clippy and the tests run over the whole workspace, which unifies features and
+# so hides one tests/e2e uses without declaring; the CI job follows vibe-check
+# with `mise run lint:e2e`, which compiles that crate alone.
 [rust]
 fmt = true
 clippy = true
-# CI runs `cargo test` per crate with default features.
 test = "cargo"
 features = "default"
-# CI does not run rustdoc with warnings denied.
+# Rustdoc with warnings denied is not gated.
 docs = false
-# CI runs `cargo deny check` (bans, licenses, sources, advisories).
+# These two together are `cargo deny check`, at mise.toml's cargo-deny.
 deny = true
 advisories = true
-# The pinned toolchain is the MSRV; CI has no separate MSRV build.
+# `rust-version` is only a floor; there is no MSRV build.
 msrv = false
 semver = false
 powerset = false
 unused-deps = false
-# CI's coverage job gates api and core at 80% line coverage.
-coverage = 80
+# No `coverage`: it gates one percentage over the whole workspace, where CI's
+# Coverage job holds api and core to 80% each.
 
 [js]
 package-manager = "bun"
 check = "biome"
 # web's tsc and Vitest need the gitignored orval client and route tree; the
-# trial workflow runs `mise run codegen` before vibe-check.
+# CI job runs `mise run codegen` before vibe-check.
 typecheck = "tsc"
 
 # The test script is the Playwright suite, which needs the composed stack
@@ -46,9 +49,11 @@ typecheck = "tsc"
 path = "e2e"
 test = "none"
 
-# The test script is Vitest (CI's `test:web`).
+# The test script is Vitest. Format and lint stay in CI's Web job: `biome ci`
+# also enforces the organizeImports assist, which existing files fail.
 [[js.scope]]
 path = "web"
+check = "none"
 test = "script"
 
 [repo]
@@ -56,30 +61,26 @@ test = "script"
 # commits: the squash discards them. vibe-check lints exactly those, and has no
 # title check, so the rule is left to ci.yml.
 commits = "none"
-# CI runs no actionlint, zizmor, shellcheck, taplo, typos or dependable.
+# Never gated here: actionlint, zizmor, shellcheck, taplo, typos, dependable.
 actions = []
 shell = []
 toml = "none"
 typos = false
 deps = "none"
 
-# CI runs `biome format` and `biome lint`; vibe-check runs `biome ci`, which
-# also enforces the organizeImports assist web/biome.json turns on. Existing
-# unsorted imports are pre-existing; only new ones block.
+# Every advisory blocks, as `cargo deny check` does, and not only new ones: on
+# a push to master the merge base is the pushed head, so a baselined check
+# would call every finding there pre-existing.
 [baseline]
-"js.biome@web" = true
+"rust.advisories" = false
 
-# CI's `check:openapi`: web/openapi.json must match what the router emits.
+# `mise run check:openapi`: web/openapi.json must match what the router emits.
 [[repo.freshness]]
 name = "openapi"
 command = ["mise", "run", "gen:openapi"]
 
-# CI's `check:*` gates. The file-length one runs without CI's BASE argument,
-# so only ci.yml checks that the allow-list shrinks.
-[[repo.command]]
-name = "file-length"
-command = ["mise", "run", "check:file-length"]
-
+# `check:file-length` stays in ci.yml: it needs the base commit as an argument
+# to check that the allow-list only shrinks, and a command here is fixed.
 [[repo.command]]
 name = "env-docs"
 command = ["mise", "run", "check:env-docs"]
