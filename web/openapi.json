@@ -12,7 +12,7 @@
           "sessions"
         ],
         "summary": "Start signing in.",
-        "description": "Returns the identity provider's authorization URL; send the browser there.\nThe provider redirects back to the web app with a `code`, a `state` and\nperhaps an `iss` for `createSession`. The response also sets the httpOnly `stacks_login`\ncookie, which ties the sign-in to this browser: `createSession` must be\ncalled from the same one.",
+        "description": "Returns the identity provider's authorization URL; send the browser there.\nThe provider redirects back to the web app with a `code`, a `state` and\nperhaps an `iss` for `createSession`. The response also sets the httpOnly\n`stacks_login` cookie, which ties the sign-in to this browser:\n`createSession` must be called from the same one.",
         "operationId": "createOidcAuthorization",
         "responses": {
           "200": {
@@ -579,7 +579,7 @@
           "sessions"
         ],
         "summary": "Finish signing in.",
-        "description": "Verifies what the identity provider redirected back with, creates the account on a first sign-in, and sets the httpOnly\nsession cookie. The `state` must be the one this browser's\n`stacks_login` cookie carries, which `createOidcAuthorization` set; the\ncookie is cleared once the sign-in completes.",
+        "description": "Verifies what the identity provider redirected back with, creates the\naccount on a first sign-in, and sets the httpOnly session cookie. The\n`state` must be the one this browser's `stacks_login` cookie carries,\nwhich `createOidcAuthorization` set; the cookie is cleared once the\nsign-in completes.",
         "operationId": "createSession",
         "parameters": [
           {
