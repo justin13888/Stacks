@@ -11,7 +11,7 @@ import type {
   ImportItem,
 } from "@/api/schemas";
 import { expectNoSeriousA11yViolations } from "@/test/axe";
-import { BEBOP, BROKEN, TRASHED } from "@/test/plan-server";
+import { BEBOP, BROKEN, READY, TRASHED } from "@/test/plan-server";
 import {
   json,
   makeSession,
@@ -68,11 +68,10 @@ function show(findings: FindingCounts | null, items: ImportItem[] = []) {
     findings,
     created_at: "2026-10-20T20:00:00Z",
     readiness: {
-      ready: true,
-      undecided: [],
-      same_title: [],
+      ...READY,
       unacknowledged: findings?.unexpected ?? 0,
     },
+    lists: [],
     items,
   };
   const acknowledged: unknown[] = [];

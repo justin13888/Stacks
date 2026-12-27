@@ -25,6 +25,7 @@ export const FIELD_LABELS: Record<ImportField, string> = {
   runs: "Times watched",
   episodes: "Watched",
   tags: "Tags",
+  blocklist: "Blocklist",
 };
 
 const METHODS: Record<MatchMethod, string> = {
@@ -71,6 +72,7 @@ export function describeValue(
   if (!values) return null;
   switch (field) {
     case "trash":
+    case "blocklist":
       return null;
     case "status":
       return values.status ? STATUS_LABELS[values.status] : null;
@@ -149,6 +151,11 @@ export function describePlan(
     return adopted
       ? "Nothing changed: your library had it all."
       : "Nothing changes.";
+  }
+  if (plan.effect === "blocklisted") {
+    return adopted
+      ? "Put on your blocklist. Your library was left as it was."
+      : "Goes on your blocklist. Your library stays as it is.";
   }
   const verb = {
     added: adopted ? "Added to your library" : "Joins your library",

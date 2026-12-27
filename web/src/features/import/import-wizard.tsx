@@ -13,6 +13,7 @@ import { reportFailure } from "@/components/ui/error-state";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { PasteList } from "./paste-list";
 import { RestoreReportView } from "./restore-report";
 import {
   MODE_EFFECTS,
@@ -79,6 +80,8 @@ export function ImportWizard({
   const fileId = useId();
   const [source, setSource] = useState<WizardSource>("backup");
   const [file, setFile] = useState<File | null>(null);
+  const [picked, setPicked] = useState(0);
+  const [chosen, setChosen] = useState(0);
   const [backupStep, setBackupStep] = useState(0);
 
   function choose(next: WizardSource) {
@@ -125,18 +128,30 @@ export function ImportWizard({
           </label>
         ))}
       </fieldset>
+      {source === "mdl_paste" && (
+        <PasteList
+          // A chosen file replaces what was pasted before it.
+          key={chosen}
+          onChange={(pasted) => {
+            setFile(pasted);
+            // What is in the box replaces a file chosen before it.
+            setPicked((n) => n + 1);
+          }}
+        />
+      )}
       <div className="flex flex-col gap-1.5">
         <label htmlFor={fileId} className="text-sm font-medium text-fg">
           File
         </label>
         <input
-          // A new source clears the picked file.
-          key={source}
+          // A new source or a paste clears the picked file.
+          key={`${source}:${picked}`}
           id={fileId}
           type="file"
           accept={SOURCES[source].accept}
           onChange={(event) => {
             setFile(event.target.files?.[0] ?? null);
+            setChosen((n) => n + 1);
             setBackupStep(0);
           }}
           className="text-sm file:mr-3 file:rounded-md file:border file:border-line file:bg-surface file:px-3 file:py-2 file:text-sm file:text-fg"

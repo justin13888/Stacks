@@ -13,6 +13,7 @@ import { Poster } from "@/components/ui/poster";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
 import { cn } from "@/lib/cn";
 import { RowFindings } from "./import-findings";
+import { EpisodeNote, LIST_LABELS } from "./list-choices";
 import { TitleChoices } from "./match-resolution";
 import {
   datesClash,
@@ -21,7 +22,7 @@ import {
   describeValue,
   FIELD_LABELS,
 } from "./plan-words";
-import { rowLabel } from "./sources";
+import { rowLabel, rowPlace } from "./sources";
 import type { PlanActions } from "./use-plan";
 
 /**
@@ -73,7 +74,7 @@ export function PlanRow({
             )}
           </span>
           <span className="text-xs text-fg-muted">
-            {[`Row ${item.row}: “${label}”`, describeMatch(item)]
+            {[`${rowPlace(item)}: “${label}”`, describeMatch(item)]
               .filter(Boolean)
               .join(" · ")}
           </span>
@@ -84,6 +85,13 @@ export function PlanRow({
           )}
         </div>
       </div>
+      <EpisodeNote item={item} actions={actions} />
+      {actions && !plan && item.source?.list && (
+        <p className="text-sm text-fg-muted">
+          On your {LIST_LABELS[item.source.list]} list: choose what that list
+          becomes, above.
+        </p>
+      )}
       {plan && plan.fields.length > 0 && (
         <ul
           aria-label={`Differences for ${label}`}
@@ -191,6 +199,9 @@ function sideWords(
   if (field === "trash") {
     return side === "library" ? "Leave it there" : "Restore it";
   }
+  if (field === "blocklist") {
+    return side === "library" ? "Leave it off" : "Block it";
+  }
   const values = side === "library" ? plan.library : plan.file;
   return describeValue(field, values, words) ?? "Nothing";
 }
@@ -240,7 +251,7 @@ function FieldChoice({
               )}
             >
               {used && <Check aria-hidden className="size-3.5 shrink-0" />}
-              {field.field !== "trash" && (
+              {field.field !== "trash" && field.field !== "blocklist" && (
                 <span className="text-xs text-fg-muted">{name}</span>
               )}
               <span className="line-clamp-2 break-words">{text}</span>

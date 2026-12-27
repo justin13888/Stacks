@@ -3,10 +3,11 @@ import type { ImportDetail, ImportItem } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatInstant, formatTime } from "@/lib/format";
+import { ListChoices } from "./list-choices";
 import { MatchResolution } from "./match-resolution";
 import { PlanRow } from "./plan-row";
 import { plural } from "./plan-words";
-import { rowLabel, unsureRows } from "./sources";
+import { rowLabel, rowPlace, unsureRows } from "./sources";
 import type { PlanActions } from "./use-plan";
 
 /** How many planned rows show at once; a list can hold thousands. */
@@ -38,6 +39,7 @@ export function PlanReview({
           Look {refreshed.length === 1 ? "it" : "them"} over, then adopt.
         </p>
       )}
+      <ListChoices detail={detail} actions={open ? actions : undefined} />
       <MatchResolution detail={detail} actions={open ? actions : undefined} />
       {open && <SameTitle detail={detail} actions={actions} />}
       <PlannedRows detail={detail} actions={open ? actions : undefined} />
@@ -98,7 +100,7 @@ function SameTitle({
                 className="flex flex-wrap items-center gap-3 py-2 text-sm"
               >
                 <span className="min-w-0 flex-1 text-fg">
-                  Row {item.row}: “{rowLabel(item)}”
+                  {rowPlace(item)}: “{rowLabel(item)}”
                   {item.source?.source_id && (
                     <span className="text-xs text-fg-muted">
                       {" "}
@@ -238,12 +240,15 @@ function Adopt({
   actions: PlanActions;
 }) {
   const [discarding, setDiscarding] = useState(false);
-  const { undecided, same_title, unacknowledged, ready } = detail.readiness;
+  const { undecided, same_title, unplaced, unacknowledged, ready } =
+    detail.readiness;
   const left = [
     undecided.length &&
       `${plural(undecided.length, "row needs", "rows need")} a title, or to be set aside`,
     same_title.length &&
       `${plural(same_title.length, "title has", "titles have")} more than one row`,
+    unplaced.length &&
+      `${plural(unplaced.length, "list", "lists")} to choose for`,
     unacknowledged &&
       `${plural(unacknowledged, "unexpected part", "unexpected parts")} of the file to acknowledge`,
   ].filter(Boolean);
