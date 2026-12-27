@@ -395,6 +395,47 @@ async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
     assert!(!row.try_get::<bool>("", "verified").unwrap());
 }
 
+/// Going back past the MyDramaList source keeps its imports on record as TMDB
+/// ones, and fails those nobody adopted.
+#[tokio::test]
+async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
+    let t = test_db!();
+    let db = &t.db;
+    db.execute_unprepared(&format!(
+        r#"
+        INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)
+            VALUES ('{U}', 'iss', 'sub', 'u');
+        INSERT INTO imports (id, user_id, source, status) VALUES
+            (uuidv7(), '{U}', 'mdl_paste', 'pending'),
+            (uuidv7(), '{U}', 'mdl_paste', 'running'),
+            (uuidv7(), '{U}', 'mdl_paste', 'planned'),
+            (uuidv7(), '{U}', 'mdl_paste', 'adopted'),
+            (uuidv7(), '{U}', 'mdl_paste', 'discarded'),
+            (uuidv7(), '{U}', 'mal_xml', 'planned');
+        "#
+    ))
+    .await
+    .expect("imports of every kind");
+    migration::Migrator::down(db, Some(1)).await.expect("down");
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT string_agg(concat_ws(' ', source, status, error), '; ' ORDER BY id) AS said \
+             FROM imports",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let failed = "tmdb_json failed a MyDramaList list cannot be read";
+    assert_eq!(
+        row.try_get::<String>("", "said").unwrap(),
+        format!(
+            "{failed}; {failed}; {failed}; tmdb_json adopted; tmdb_json discarded; mal_xml planned"
+        )
+    );
+    migration::Migrator::up(db, None).await.expect("up");
+}
+
 /// The migrations apply to an empty database (the harness does that) and
 /// `down` removes every object they created; they then re-apply cleanly.
 #[tokio::test]
