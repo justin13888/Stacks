@@ -1,10 +1,10 @@
 import { ArrowLeft } from "lucide-react";
 import { useGetImport } from "@/api/imports/imports";
-import type { ImportCounts, ImportDetail } from "@/api/schemas";
+import type { ImportCounts, ImportDetail, MetadataSource } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatInstant } from "@/lib/format";
+import { formatInstant, formatTime, humanizeMinutes } from "@/lib/format";
 import { IMPORT_STEPS, Steps } from "./import-wizard";
 import { MatchResolution, ResolveRow } from "./match-resolution";
 import {
@@ -107,6 +107,7 @@ function ImportBody({ detail }: { detail: ImportDetail }) {
               ? `${done} of ${counts.total} rows read`
               : "Reading the file…"}
           </p>
+          <Pace detail={detail} />
         </div>
       )}
       {detail.status === "failed" && (
@@ -136,6 +137,47 @@ function ImportBody({ detail }: { detail: ImportDetail }) {
       )}
     </>
   );
+}
+
+const PROVIDER_LABELS: Record<MetadataSource, string> = {
+  tmdb: "TMDB",
+  anilist: "AniList",
+};
+
+/** What an unfinished import waits for, and how long it may still take. */
+function Pace({ detail }: { detail: ImportDetail }) {
+  const { progress } = detail;
+  const waiting = progress?.waiting;
+  const pace = progress?.rows_per_minute;
+  const left = progress?.seconds_left;
+  return (
+    <>
+      {waiting ? (
+        <p role="status" className="text-sm text-fg">
+          Waiting for {PROVIDER_LABELS[waiting.provider]}'s limit, continues at{" "}
+          {formatTime(waiting.until)}
+        </p>
+      ) : (
+        detail.status === "pending" &&
+        detail.error && (
+          <p role="status" className="text-sm text-fg">
+            {detail.error}
+          </p>
+        )
+      )}
+      {pace != null && left != null && (
+        <p className="text-sm text-fg-muted">
+          About {pace < 1 ? "one row every few minutes" : rows(pace)}, roughly{" "}
+          {humanizeMinutes(Math.max(left / 60, 1))} left
+        </p>
+      )}
+    </>
+  );
+}
+
+function rows(perMinute: number): string {
+  const n = Math.round(perMinute);
+  return `${n} ${n === 1 ? "row" : "rows"} a minute`;
 }
 
 /**

@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use stacks_core::entity::enums::{Category, MediaFormat};
 use stacks_core::media::anilist;
 use stacks_core::media::catalog::MediaSnapshot;
@@ -26,6 +26,8 @@ use stacks_core::media::{
 struct Script {
     down: HashMap<Provider, MetadataErrorKind>,
     missing: HashSet<MediaId>,
+    /// Until when each provider's rate limit holds background work back.
+    limited: HashMap<Provider, DateTime<Utc>>,
     /// How many season lookups have been made.
     season_calls: usize,
 }
@@ -81,6 +83,11 @@ impl MockMetadata {
     pub fn set_all_down(&self, kind: Option<MetadataErrorKind>) {
         self.set_down(Provider::Tmdb, kind.clone());
         self.set_down(Provider::AniList, kind);
+    }
+
+    /// Say `provider`'s rate limit holds background work back until then.
+    pub fn set_limited(&self, provider: Provider, until: DateTime<Utc>) {
+        self.script().limited.insert(provider, until);
     }
 
     /// Make a title not exist upstream.
@@ -243,6 +250,10 @@ impl MockMetadata {
 }
 
 impl MetadataProvider for MockMetadata {
+    fn waiting_until(&self, provider: Provider) -> Option<DateTime<Utc>> {
+        self.script().limited.get(&provider).copied()
+    }
+
     fn search<'a>(
         &'a self,
         provider: Provider,

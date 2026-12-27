@@ -541,10 +541,7 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
         [Applied, Applied, Applied, Unmatched, Applied, Failed]
     );
     assert_accounted(&t.db, ada.id, import_id).await;
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Completed);
 
     // Evangelion: by AniList's link, with everything MAL said.
@@ -633,10 +630,7 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
     assert_eq!(hellsing.entry.score, Some(60));
     assert_eq!(hellsing.media.id, media.id);
     assert_eq!(hellsing.progress.unwrap().current_run_episodes, 4);
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!((imp.applied_count, imp.unmatched_count), (5, 0));
     assert_accounted(&t.db, ada.id, import_id).await;
 
@@ -857,10 +851,7 @@ async fn a_low_confidence_match_is_re_pointed_and_an_unmatched_row_skipped() {
         unmatched
     );
     assert_eq!(pipe.skip_item(import_id, 2).await.unwrap(), skipped);
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(
         (imp.applied_count, imp.skipped_count, imp.unmatched_count),
         (1, 1, 0)
@@ -1595,10 +1586,7 @@ async fn an_import_whose_file_no_longer_parses_fails_without_a_completion_notice
         metadata: Arc::new(mock.clone()),
     });
     assert_eq!(runner.run_once().await.unwrap(), 1);
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Failed);
     assert!(imp.error.is_some());
     assert_eq!(import_job(&t.db).await.status, JobStatus::Completed);

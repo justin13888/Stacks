@@ -15,7 +15,9 @@ use stacks_core::entity::enums::{ConflictStrategy, ImportSource, ImportStatus, J
 use stacks_core::entity::{job, media};
 use stacks_core::import_export::import::ImportPipeline;
 use stacks_core::import_export::import::pipeline::{self, Pause};
-use stacks_core::jobs::{JobContext, JobRunner};
+use stacks_core::jobs::handlers::metadata_refresh::{self, MetadataRefreshPayload};
+use stacks_core::jobs::{JobContext, JobError, JobRunner};
+use stacks_core::media::catalog;
 use stacks_core::media::provider::{RateSettings, RetrySettings};
 use stacks_core::media::{
     CameoProvider, DiscoverCategory, DramaRegion, MediaId, MediaKind, MetadataError,
@@ -185,7 +187,13 @@ async fn background_calls_wait_out_a_refusal() {
             .respond_with(ResponseTemplate::new(200).set_body_json(anilist_media(21)))
             .mount(&server)
             .await;
-        let p = adapter(&settings(&server, per_hour(100)));
+        let p = adapter(&settings(
+            &server,
+            RateSettings {
+                max_requests: 100,
+                per: Duration::from_secs(1),
+            },
+        ));
         let ask = |p: Arc<dyn MetadataProvider>| async move {
             if own {
                 p.season(&anime(21), 1).await.map(drop)
@@ -221,6 +229,49 @@ async fn a_background_call_does_not_give_up_the_extras_to_a_rate_limit() {
     let job = adapter(&one).background().unwrap();
     let err = job.details(&anime(21)).await.expect_err("incomplete");
     assert_eq!(err.class(), "rate_limited");
+}
+
+/// A refresh the limit stops is nothing its title did: no failure is recorded,
+/// and the job comes back when the limit has passed.
+#[tokio::test]
+async fn a_refresh_stopped_by_a_rate_limit_is_deferred() {
+    let t = test_db!();
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200).set_body_json(anilist_media(21)))
+        .mount(&server)
+        .await;
+    let title = catalog::insert_placeholder(&t.db, &anime(21), "down")
+        .await
+        .unwrap();
+    let ctx = JobContext {
+        db: t.db.clone(),
+        metadata: adapter(&settings(&server, per_hour(1)))
+            .background()
+            .unwrap(),
+    };
+    let payload = MetadataRefreshPayload {
+        media_ids: vec![title.id],
+        batch_size: None,
+    };
+    let err = metadata_refresh::handle(&ctx, payload)
+        .await
+        .expect_err("the details' second request has to wait");
+    let JobError::Deferred {
+        progressed,
+        resume_in: Some(resume_in),
+        ..
+    } = err
+    else {
+        panic!("{err}");
+    };
+    assert!(!progressed && resume_in > HOUR / 2, "{resume_in:?}");
+    let after = media::Entity::find_by_id(title.id)
+        .one(&t.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after, title, "left as it was");
 }
 
 /// An AniList that counts strictly: `limit` requests in any `per`, and a
