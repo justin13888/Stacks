@@ -4,7 +4,7 @@
 //! The backup is a file in the Stacks backup format
 //! (`docs/backup-format.md`, with its JSON Schema in
 //! `docs/backup-format.schema.json`): every entry, run, play, event, list,
-//! tag, blocklist row and notification channel the caller owns. It is
+//! tag, blocklist row and notification switch the caller owns. It is
 //! restored with `restoreBackup`. The CSV is for spreadsheets: one row per
 //! live entry, lossy by design, and not importable.
 
@@ -13,12 +13,12 @@ use kynos::http::media::MediaType;
 use kynos::prelude::*;
 use kynos::response::disposition::ContentDisposition;
 use sea_orm::DatabaseConnection;
-use stacks_core::import_export::backup::{self, ExportOptions};
+use stacks_core::import_export::backup;
 use stacks_core::import_export::export;
 
 use crate::app::App;
 use crate::problem::Internal;
-use crate::security::{Caller, Reader};
+use crate::security::SignedIn;
 
 /// Exports of the caller's data.
 #[derive(Tag)]
@@ -45,32 +45,7 @@ impl MediaType for Csv {
     const MEDIA_TYPE: &'static str = "text/csv; charset=utf-8";
 }
 
-/// What the backup includes.
-#[derive(Debug, Default, Schema, QueryParams)]
-pub struct BackupParams {
-    /// Include notification channel configurations. They hold credentials
-    /// (webhook URLs, signing secrets, header values), so they are left out
-    /// unless this is `true`; a restore skips a channel without one. Only a
-    /// signed-in session may ask: an API token is refused, so a leaked token
-    /// never reads back a credential the channel API itself never returns.
-    pub include_secrets: Option<bool>,
-}
-
-/// What a backup export can fail with.
-#[derive(Debug, thiserror::Error, ApiError)]
-#[problem(base = crate::problem::BASE)]
-pub enum BackupError {
-    /// `include_secrets=true` came with an API token. Credentials leave
-    /// Stacks only through a signed-in session (ADR 0004).
-    #[error("only a signed-in session can export notification channel secrets")]
-    #[problem(status = 403, title = "Secrets need a session")]
-    SecretsNeedSession,
-    #[error(transparent)]
-    #[problem(transparent)]
-    Internal(#[from] Internal),
-}
-
-/// What a CSV export can fail with.
+/// What an export can fail with.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum ExportError {
     #[error(transparent)]
@@ -85,22 +60,13 @@ fn attachment(stem: &str, extension: &str) -> ContentDisposition {
 
 /// Download a lossless backup of everything the caller owns.
 ///
-/// The file is a Stacks backup document (format version 1); restore it
-/// with `restoreBackup`. Any `read` token may take a backup, but only a
-/// signed-in session may add `include_secrets=true`.
+/// The file is a Stacks backup document; restore it with `restoreBackup`.
 #[kynos::get("/exports/backup", operation_id = "exportBackup")]
 async fn export_backup(
-    Auth(caller): Reader,
-    Query(params): Query<BackupParams>,
+    Auth(caller): SignedIn,
     Inject(db): Inject<DatabaseConnection>,
-) -> Result<WithHeaders<Binary<BackupFile>, ContentDisposition>, BackupError> {
-    let caller = Caller::from(caller);
-    let include_secrets = params.include_secrets.unwrap_or(false);
-    if include_secrets && caller.session_id().is_none() {
-        return Err(BackupError::SecretsNeedSession);
-    }
-    let options = ExportOptions { include_secrets };
-    let document = backup::export_backup(&db, caller.id(), options)
+) -> Result<WithHeaders<Binary<BackupFile>, ContentDisposition>, ExportError> {
+    let document = backup::export_backup(&db, caller.id())
         .await
         .map_err(Internal::log)?;
     let bytes = serde_json::to_vec_pretty(&document).map_err(Internal::log)?;
@@ -116,10 +82,9 @@ async fn export_backup(
 /// and history are left out, and the file cannot be imported back.
 #[kynos::get("/exports/csv", operation_id = "exportCsv")]
 async fn export_csv(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<WithHeaders<Binary<Csv>, ContentDisposition>, ExportError> {
-    let caller = Caller::from(caller);
     let csv = export::library_csv(&db, caller.id())
         .await
         .map_err(Internal::log)?;

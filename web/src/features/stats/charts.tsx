@@ -45,18 +45,29 @@ export interface BarDatum {
   value: number;
 }
 
-/** Horizontal bars, largest first, each labelled with its value. */
-export function HorizontalBars({
-  data,
-  label,
-  unit,
-}: {
+interface BarsProps {
   data: readonly BarDatum[];
   /** Names the chart and its table. */
   label: string;
   /** What a value counts, e.g. "titles". */
   unit: string;
+}
+
+/** Horizontal bars, largest first, each labelled with its value. */
+export function HorizontalBars({
+  empty,
+  ...chart
+}: BarsProps & {
+  /** What to say in the chart's place when there is nothing to draw. */
+  empty: string;
 }) {
+  if (chart.data.length === 0) {
+    return <p className="text-sm text-fg-muted">{empty}</p>;
+  }
+  return <Bars {...chart} />;
+}
+
+function Bars({ data, label, unit }: BarsProps) {
   const height = Math.max(120, data.length * 36 + 16);
   const [ref, width] = useWidth<HTMLDivElement>();
   return (
@@ -108,19 +119,23 @@ export function HorizontalBars({
           </Bar>
         </BarChart>
       </div>
-      <table className="sr-only">
-        <caption>{label}</caption>
-        <tbody>
-          {data.map((d) => (
-            <tr key={d.label}>
-              <th scope="row">{d.label}</th>
-              <td>
-                {d.value} {unit}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {/* The wrapper is what hides it: a caption is laid out outside its
+          table's box, so `sr-only` on the table would leave it showing. */}
+      <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <tbody>
+            {data.map((d) => (
+              <tr key={d.label}>
+                <th scope="row">{d.label}</th>
+                <td>
+                  {d.value} {unit}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }

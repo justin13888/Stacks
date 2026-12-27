@@ -28,7 +28,7 @@ pub struct PurgeConfirmation {
 
 /// Child-first deletes; each binds the user id as `$1`. Every table holding
 /// a `user_id`, or a row that hangs off one, has its line, and so do the
-/// queued jobs whose payload names the user or one of their imports.
+/// queued jobs whose payload names one of the user's imports.
 const PURGE_STATEMENTS: &[&str] = &[
     "DELETE FROM entry_tags WHERE entry_id IN (SELECT id FROM library_entries WHERE user_id = $1)",
     "DELETE FROM plays WHERE run_id IN (SELECT r.id FROM watch_runs r \
@@ -40,13 +40,13 @@ const PURGE_STATEMENTS: &[&str] = &[
     "DELETE FROM blocklist WHERE user_id = $1",
     "DELETE FROM tags WHERE user_id = $1",
     "DELETE FROM library_entries WHERE user_id = $1",
-    "DELETE FROM notification_subscriptions WHERE user_id = $1",
-    "DELETE FROM notification_channels WHERE user_id = $1",
-    "DELETE FROM jobs WHERE payload->>'user_id' = $1::text \
-     OR payload->>'import_id' IN (SELECT id::text FROM imports WHERE user_id = $1)",
+    "DELETE FROM notification_outbox WHERE user_id = $1",
+    "DELETE FROM notification_batches WHERE user_id = $1",
+    "DELETE FROM notification_preferences WHERE user_id = $1",
+    "DELETE FROM matrix_rooms WHERE user_id = $1",
+    "DELETE FROM jobs WHERE payload->>'import_id' IN (SELECT id::text FROM imports WHERE user_id = $1)",
     "DELETE FROM import_items WHERE import_id IN (SELECT id FROM imports WHERE user_id = $1)",
     "DELETE FROM imports WHERE user_id = $1",
-    "DELETE FROM api_tokens WHERE user_id = $1",
     "DELETE FROM sessions WHERE user_id = $1",
     "DELETE FROM users WHERE id = $1",
 ];

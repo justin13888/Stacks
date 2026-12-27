@@ -1,45 +1,37 @@
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { CircleCheck, Search } from "lucide-react";
 import { useState } from "react";
-import { useSearchTitles } from "@/api/catalog/catalog";
-import {
-  getGetImportQueryKey,
-  getListImportsQueryKey,
-  useResolveImportItem,
-} from "@/api/imports/imports";
-import type {
-  ImportDetail,
-  ImportItem,
-  ResolvedImportItem,
-  TitleRef,
-  TitleSummary,
-} from "@/api/schemas";
-import { CATEGORY_NAMES } from "@/components/search/categories";
-import { SEARCH_DEBOUNCE_MS } from "@/components/search/command-palette";
+import type { ImportDetail, ImportItem, TitleRef } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
-import { Combobox } from "@/components/ui/combobox";
-import { reportFailure } from "@/components/ui/error-state";
 import { Poster } from "@/components/ui/poster";
-import { toast } from "@/components/ui/toast";
-import { invalidateTracking } from "@/features/library/entry";
-import { displayTitle, usePreferences } from "@/features/titles/preferences";
-import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { cn } from "@/lib/cn";
-import { percent, skippedRows, unmatchedRows } from "./sources";
+import { RowFindings } from "./import-findings";
+import {
+  percent,
+  rowLabel,
+  rowPlace,
+  setAsideRows,
+  undecidedRows,
+} from "./sources";
+import { TitleSearch } from "./title-search";
+import type { PlanActions } from "./use-plan";
 
 /**
- * Step 4: each row no title matched with certainty, with what the file says
- * about it and the titles it might be. A row is resolved by accepting a
- * candidate or a title found by search, or set aside with Skip; both are
- * `PATCH /imports/{id}/items/{n}`, so the import's counts move with them. A
- * skipped row stays out of the library and can still be matched later.
+ * Each row without a title, with what the file says about it and the titles
+ * it might be: it is given one of those, or a title found by search, or set
+ * aside, one by one or all at once. A row set aside stays listed, and can be
+ * taken back.
  */
-export function MatchResolution({ detail }: { detail: ImportDetail }) {
-  const [showSkipped, setShowSkipped] = useState(false);
-  const unmatched = unmatchedRows(detail.items);
-  const skipped = skippedRows(detail.items);
-  if (unmatched.length === 0 && skipped.length === 0) {
+export function MatchResolution({
+  detail,
+  actions,
+}: {
+  detail: ImportDetail;
+  actions?: PlanActions;
+}) {
+  const [showAside, setShowAside] = useState(false);
+  const undecided = undecidedRows(detail.items);
+  const aside = setAsideRows(detail.items);
+  if (undecided.length === 0 && aside.length === 0) {
+    if (detail.items.length === 0) return null;
     return (
       <p className="flex items-center gap-2 text-sm text-fg">
         <CircleCheck aria-hidden className="size-4 text-success" />
@@ -47,54 +39,99 @@ export function MatchResolution({ detail }: { detail: ImportDetail }) {
       </p>
     );
   }
-  const shown = showSkipped
-    ? [...unmatched, ...skipped].sort((a, b) => a.row - b.row)
-    : unmatched;
   return (
-    <section aria-label="Resolve matches" className="flex flex-col gap-3">
+    <section aria-label="Rows without a title" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="font-semibold text-fg">
-          {unmatched.length === 0
+          {undecided.length === 0
             ? "No rows need a title"
-            : `${unmatched.length} ${unmatched.length === 1 ? "row needs" : "rows need"} a title`}
+            : `${undecided.length} ${undecided.length === 1 ? "row needs" : "rows need"} a title`}
         </h3>
-        {skipped.length > 0 && (
+        {actions && undecided.length > 1 && (
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
-            aria-expanded={showSkipped}
-            onClick={() => setShowSkipped((shown) => !shown)}
+            disabled={actions.busy}
+            onClick={() => actions.decide({ action: "set_aside" })}
           >
-            {showSkipped ? "Hide skipped" : `Show ${skipped.length} skipped`}
+            Set all {undecided.length} aside
           </Button>
         )}
       </div>
-      {skipped.length > 0 && (
-        <p className="text-sm text-fg-muted">
-          Skipped rows stay out of your library. Show them to match one later.
-        </p>
-      )}
       <ul className="flex flex-col gap-3">
-        {shown.map((item) => (
-          <ResolveRow
+        {undecided.map((item) => (
+          <UndecidedRow
             key={item.row}
             importId={detail.id}
             item={item}
-            mode={item.outcome === "skipped" ? "skipped" : "unmatched"}
+            actions={actions}
           />
         ))}
       </ul>
+      {aside.length > 0 && (
+        <>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="self-start"
+            aria-expanded={showAside}
+            onClick={() => setShowAside((shown) => !shown)}
+          >
+            {showAside ? "Hide" : "Show"} {aside.length} set aside
+          </Button>
+          {showAside && <SetAsideRows rows={aside} actions={actions} />}
+        </>
+      )}
     </section>
+  );
+}
+
+/** Rows left out: they stay out of the library. */
+function SetAsideRows({
+  rows,
+  actions,
+}: {
+  rows: ImportItem[];
+  actions?: PlanActions;
+}) {
+  return (
+    <ul
+      aria-label="Rows set aside"
+      className="flex flex-col divide-y divide-line text-sm"
+    >
+      {rows.map((item) => (
+        <li key={item.row} className="flex flex-wrap items-center gap-3 py-2">
+          <span className="min-w-0 flex-1 text-fg">
+            {rowPlace(item)}: {rowLabel(item)}
+          </span>
+          {actions && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Include ${rowLabel(item)} again`}
+              disabled={actions.busy}
+              onClick={() =>
+                actions.decide({ action: "include", rows: [item.row] })
+              }
+            >
+              Include again
+            </Button>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function RawValues({ item }: { item: ImportItem }) {
   const source = item.source;
   const values: [string, string | number | null | undefined][] = [
+    ["In the file", source?.numbers.length ? rowPlace(item) : null],
     ["Title", source?.title],
     ["Id", source?.source_id],
     ["Kind", source?.kind],
     ["Year", source?.year],
+    ["Country", source?.country],
     ["Episodes", source?.episodes],
   ];
   return (
@@ -111,140 +148,69 @@ function RawValues({ item }: { item: ImportItem }) {
   );
 }
 
-/**
- * What re-pointing a row did to the entry of the title it had, `old`: the
- * row's plays on it are voided either way, and the entry goes back to the
- * trash only when the row had added it and nothing else was on it.
- */
-function previousEntryNote(
-  previous: ResolvedImportItem["previous_entry"],
-  old: string,
-): string | null {
-  switch (previous) {
-    case "trashed":
-      return `${old} went back to the trash`;
-    case "kept":
-      return `${old} stays in your library without this row's plays`;
-    default:
-      return null;
-  }
-}
-
-/**
- * How a row is offered: `unmatched` and `skipped` rows have no title yet
- * (only an unmatched one can be skipped); a `review` row was matched with
- * little certainty, and choosing another title re-points it.
- */
-export type ResolveMode = "unmatched" | "skipped" | "review";
-
-export function ResolveRow({
+function UndecidedRow({
   importId,
   item,
-  mode,
+  actions,
 }: {
   importId: string;
   item: ImportItem;
-  mode: ResolveMode;
+  actions?: PlanActions;
 }) {
-  const queryClient = useQueryClient();
-  const { title_language } = usePreferences();
-  // Search opens on request: opening it for every row without candidates
-  // would send one catalog search per row at once.
-  const [searching, setSearching] = useState(false);
-  const label = item.source?.title ?? `Row ${item.row}`;
-  const current = mode === "review" ? item.title : null;
-  // A row under review lists the other titles it might be.
-  const candidates = item.candidates.filter(
-    (candidate) => candidate.title !== current?.ref,
-  );
-  const resolve = useResolveImportItem({
-    mutation: {
-      onSuccess: (resolved) => {
-        queryClient.setQueryData<ImportDetail>(
-          getGetImportQueryKey(importId),
-          (current) =>
-            current && {
-              ...current,
-              items: current.items.map((i) =>
-                i.row === resolved.row ? resolved : i,
-              ),
-            },
-        );
-        toast(
-          resolved.title
-            ? {
-                tone: "success",
-                title: mode === "review" ? "Re-pointed" : "Matched",
-                description: [
-                  displayTitle(resolved.title, title_language),
-                  current &&
-                    previousEntryNote(
-                      resolved.previous_entry,
-                      displayTitle(current, title_language),
-                    ),
-                ]
-                  .filter(Boolean)
-                  .join(". "),
-              }
-            : { tone: "success", title: "Skipped", description: label },
-        );
-      },
-      onError: reportFailure,
-      onSettled: () =>
-        Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: getGetImportQueryKey(importId),
-          }),
-          queryClient.invalidateQueries({ queryKey: getListImportsQueryKey() }),
-          invalidateTracking(queryClient),
-        ]),
-    },
-  });
-  function choose(title: TitleRef) {
-    resolve.mutate({
-      id: importId,
-      row: item.row,
-      data: { action: "match", title },
-    });
-  }
-  const pending = resolve.isPending ? resolve.variables?.data : undefined;
+  const label = rowLabel(item);
   return (
     <li
       aria-label={label}
       className="flex flex-col gap-3 rounded-lg border border-line p-3"
     >
       <div className="flex flex-col gap-1">
-        <span className="font-medium text-fg">
-          {label}
-          {mode === "skipped" && (
-            <span className="ml-2 text-xs font-normal text-fg-muted">
-              Skipped
-            </span>
-          )}
-        </span>
+        <span className="font-medium text-fg">{label}</span>
         <RawValues item={item} />
-        {current && (
-          <span className="text-sm text-fg">
-            Matched to{" "}
-            <Link
-              to="/titles/$ref"
-              params={{ ref: current.ref }}
-              className="text-accent hover:underline"
-            >
-              {displayTitle(current, title_language)}
-            </Link>
-            {item.confidence != null && (
-              <span className="text-xs text-fg-muted">
-                {" "}
-                · {percent(item.confidence)} sure
-              </span>
-            )}
-          </span>
-        )}
         {item.error && (
           <span className="text-xs text-fg-muted">{item.error}</span>
         )}
       </div>
+      <RowFindings importId={importId} item={item} actions={actions} />
+      {actions && (
+        <>
+          <TitleChoices item={item} actions={actions} />
+          <Button
+            variant="ghost"
+            size="sm"
+            className="self-start"
+            aria-label={`Set ${label} aside`}
+            disabled={actions.busy}
+            onClick={() =>
+              actions.decide({ action: "set_aside", rows: [item.row] })
+            }
+          >
+            Set aside
+          </Button>
+        </>
+      )}
+    </li>
+  );
+}
+
+/** The titles a row might be, other than the `current` one, and a search. */
+export function TitleChoices({
+  item,
+  current,
+  actions,
+}: {
+  item: ImportItem;
+  current?: TitleRef;
+  actions: PlanActions;
+}) {
+  // Search opens on request: opening it for every row without candidates
+  // would send one catalog search per row at once.
+  const [searching, setSearching] = useState(false);
+  const label = rowLabel(item);
+  const candidates = item.candidates.filter(
+    (candidate) => candidate.title !== current,
+  );
+  return (
+    <>
       {candidates.length > 0 && (
         <ul
           aria-label={`Candidates for ${label}`}
@@ -275,11 +241,8 @@ export function ResolveRow({
               <Button
                 size="sm"
                 aria-label={`Use ${candidate.name} for ${label}`}
-                loading={
-                  pending?.action === "match" &&
-                  pending.title === candidate.title
-                }
-                onClick={() => choose(candidate.title)}
+                disabled={actions.busy}
+                onClick={() => actions.match(item.row, candidate.title)}
               >
                 Use this
               </Button>
@@ -287,103 +250,23 @@ export function ResolveRow({
           ))}
         </ul>
       )}
-      {searching && (
+      {searching ? (
         <TitleSearch
           label={`Search for ${label}`}
           initial={item.source?.title ?? ""}
-          onSelect={(title) => choose(title.ref)}
+          onSelect={(title) => actions.match(item.row, title.ref)}
         />
+      ) : (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="self-start"
+          onClick={() => setSearching(true)}
+        >
+          <Search aria-hidden className="size-4" />
+          {current ? "Search for another title" : "Search"}
+        </Button>
       )}
-      <div className="flex flex-wrap gap-2">
-        {!searching && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setSearching(true)}
-          >
-            <Search aria-hidden className="size-4" />
-            {mode === "review" ? "Search for another title" : "Search"}
-          </Button>
-        )}
-        {mode === "unmatched" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Skip ${label}`}
-            loading={pending?.action === "skip"}
-            onClick={() =>
-              resolve.mutate({
-                id: importId,
-                row: item.row,
-                data: { action: "skip" },
-              })
-            }
-          >
-            Skip
-          </Button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-/** The palette's title search, as a field that picks one title. */
-function TitleSearch({
-  label,
-  initial,
-  onSelect,
-}: {
-  label: string;
-  initial: string;
-  onSelect: (title: TitleSummary) => void;
-}) {
-  const { title_language } = usePreferences();
-  const [text, setText] = useState(initial);
-  const q = useDebouncedValue(text.trim(), SEARCH_DEBOUNCE_MS);
-  const search = useSearchTitles(
-    { q },
-    { query: { enabled: q.length > 0, placeholderData: keepPreviousData } },
-  );
-  const items = q.length > 0 ? (search.data?.items ?? []) : [];
-  let status: React.ReactNode = null;
-  if (q.length === 0) status = "Type a title to search.";
-  else if (search.isPending) status = "Searching…";
-  else if (search.isError) status = "Search failed. Try again.";
-  else if (items.length === 0) status = "No titles found.";
-  return (
-    <Combobox
-      label={label}
-      hideLabel
-      placeholder="Search titles"
-      inputValue={text}
-      onInputValueChange={setText}
-      items={items}
-      getKey={(title) => title.ref}
-      getLabel={(title) => displayTitle(title, title_language)}
-      onSelect={onSelect}
-      className="max-h-80 rounded-md border border-line"
-      status={<p className="px-3 py-2 text-sm text-fg-muted">{status}</p>}
-      renderItem={(title, { active }) => {
-        const name = displayTitle(title, title_language);
-        return (
-          <span
-            className={cn(
-              "flex items-center gap-3 px-3 py-2",
-              active && "bg-accent-soft",
-            )}
-          >
-            <Poster src={title.poster_url} title={name} size="xs" />
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-sm text-fg">{name}</span>
-              <span className="text-xs text-fg-muted">
-                {[title.year, CATEGORY_NAMES[title.category]]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            </span>
-          </span>
-        );
-      }}
-    />
+    </>
   );
 }

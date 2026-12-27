@@ -11,38 +11,20 @@ is stale.
 
 ## Taking a backup
 
-```sh
-curl -H "Authorization: Bearer $STACKS_TOKEN" \
-     -o stacks-backup.json \
-     https://stacks.example.com/api/v1/exports/backup
-```
+Settings → Backup & export downloads one. The operation is `exportBackup`
+(`GET /api/v1/exports/backup`), and it needs a signed-in session.
 
-Any `read` token works; the operation is `exportBackup`.
-
-Notification channels hold credentials: webhook URLs (Slack and Discord
-webhook URLs are secrets), signing secrets, and header values. Their
-`config` is left out of the backup, and `secrets_included` is `false`,
-unless the request asks for them. Only a signed-in session can ask: an API
-token sending `include_secrets=true` is refused with `403
-secrets-need-session`, so a leaked token never reads back a credential the
-channel API itself never returns. Send the session cookie instead:
-
-```sh
-curl -b "stacks_session=…" -o stacks-backup.json \
-     "https://stacks.example.com/api/v1/exports/backup?include_secrets=true"
-```
-
-Treat a backup taken with `include_secrets=true` like a password file.
+A backup holds no credentials. Keep it private all the same: it is
+everything the account watched, with its notes.
 
 ## The document
 
 ```jsonc
 {
   "format": "stacks-backup",        // always this
-  "format_version": 2,              // this page describes version 2
+  "format_version": 3,              // this page describes version 3
   "exported_at": "2026-10-20T18:00:00Z",
   "generator": "stacks 0.1.0",
-  "secrets_included": false,
   "user": { "id": "…", "display_name": "Ada", "email": "…",
             "oidc_issuer": "…", "oidc_subject": "…", "created_at": "…" },
   "settings": { "score_format": "point_10" },   // users.settings, as stored
@@ -51,7 +33,7 @@ Treat a backup taken with `include_secrets=true` like a password file.
   "lists": [ … ],
   "tags": [ … ],
   "blocklist": [ … ],
-  "notification_channels": [ … ]
+  "notifications": [ … ]
 }
 ```
 
@@ -64,7 +46,7 @@ Treat a backup taken with `include_secrets=true` like a password file.
 | `lists` | Lists, soft-deleted ones included. Items are in list order, and each has its `position` (a fractional-index key, compared bytewise). A smart list has its `filter`: where its titles come from (`sort`: a discovery feed, or `library`) and the criteria they pass (kinds, genres, categories, years, statuses, tags, the provider's rating and the user's own score). Its `tag` members are tag ids; one the document's `tags` lacks names a tag deleted before the backup was taken, and matches nothing. |
 | `tags`, `entries[].tags` | Tags, and the entries each one is assigned to. |
 | `blocklist` | The titles the user never wants suggested. |
-| `notification_channels` | Channels with their subscriptions. `config` is `null` unless the backup was taken with secrets. |
+| `notifications` | One switch per event the user has ever switched (`new_episode`, `import_completed`), with whether it is `enabled`. Where they are sent is not the user's to keep: the administrator configures the channels and the identity provider names the addresses. |
 
 The catalog's metadata is not included: no overviews, posters, seasons or
 episode titles. The refs are enough to find each title again, and a restore
@@ -75,16 +57,14 @@ provider when the refresh job fetches it.
 
 ## Restoring
 
-```sh
-curl -H "Authorization: Bearer $STACKS_TOKEN" \
-     -F file=@stacks-backup.json \
-     "https://stacks.example.com/api/v1/imports/backup?mode=merge&dry_run=true"
-```
-
-The operation is `restoreBackup`, and it needs a `write` token. It answers
+Settings → Import restores one, after a preview. The operation is
+`restoreBackup` (`POST /api/v1/imports/backup?mode=merge&dry_run=true`, with
+the document as the multipart field `file`), and it needs a signed-in session.
+It answers
 with a report: how many titles were matched in the catalog or created, a
 tally for every kind of row (`inserted`, `updated`, `unchanged`, `skipped`),
-each entry's outcome, and warnings for anything that could not be restored
+each entry's outcome, the notification channels an older backup held
+(`left_out_channels`), and warnings for anything that could not be restored
 as it was.
 
 The restore procedure:
@@ -95,11 +75,9 @@ The restore procedure:
 2. **Restore.** Send it again without `dry_run`. The restore is one
    transaction: it applies everything or nothing. A failure part-way
    through leaves the account as it was.
-3. **Re-enter channel secrets.** A channel backed up without its
-   configuration is skipped and named in `warnings`. Create it again. A
-   channel whose configuration or name the channel API would refuse (a
-   URL it does not allow, a header Stacks sets itself, a blank name) is
-   not written either, in any mode, and is named in `warnings`.
+3. **Read what was left out.** Users no longer make notification channels, so
+   none in an older backup is restored: `left_out_channels` names each.
+   What they were subscribed to is switched on.
 4. **Let the catalog fill in.** A title the server did not have is created
    with only its name and ids, never fetched. The hourly `metadata_refresh`
    job fetches never-fetched titles first. Until then the library shows it
@@ -113,8 +91,8 @@ row and adds nothing.
 `mode` says what happens to rows the account already has. A row is the
 same row when it has the same id. Ids are also matched by their natural
 key: an entry by its title, a run by its number, a tag by its name, a
-list item by its title, a blocklist row by its title, and a subscription
-by its channel and event.
+list item by its title, a blocklist row by its title, and a notification
+switch by its event.
 
 | Mode | An existing row | Plays, events, tag assignments |
 | --- | --- | --- |
@@ -134,7 +112,7 @@ account on the server the backup came from. A row with a taken id gets a
 new id, and every reference to it follows, including the ids inside event
 payloads and the tags a smart list's filter names. A later restore of the same backup still finds these rows: a play
 by its run, episode and logging time, an event by its kind and time, and a
-list or channel by its name and creation time.
+list by its name and creation time.
 
 A play's `import_id` is kept only when that import belongs to the restoring
 account. Otherwise the play keeps its `import` source and loses the link.
@@ -151,7 +129,8 @@ with a 422 `unsupported-backup-version`. Restore it with a newer Stacks.
 | --- | --- | --- |
 | 0 | pre-release builds (`{"version": 1, "entries": […]}`) | One row per live entry: status, score and the first run's dates. Upgrades to version 1 with those fields. Its `progress` count named no episodes, so it is dropped. |
 | 1 | development builds before Stacks 0.1.0 | A smart list's `filter` is any object. Upgrades to version 2 keeping the members version 1 defined (`media_type`, `genre`, `year_min`, `year_max`, `status`, `score_min`, `score_max`, `sort`) and dropping the rest, which never narrowed a list. A filter that is not an object is unreadable. |
-| 2 | Stacks 0.1.0 and later | This page. The filter is typed, and gains `category`, `tag`, `user_score_min`, `user_score_max` and the `library` source. |
+| 2 | Stacks 0.1.0 | The filter is typed, and gains `category`, `tag`, `user_score_min`, `user_score_max` and the `library` source. Has `notification_channels`, each with its subscriptions, and `secrets_included`. Upgrades to version 3 with a switch on for each event an enabled channel was subscribed to; the channels are left out and reported. |
+| 3 | Later versions | This page. `notifications` replaces `notification_channels`, and nothing in the document is a secret. |
 
 ### Refusals
 
@@ -175,75 +154,173 @@ current run), `episodes`, `plays`, `rewatches`, `started_on` and
 lossy by design and cannot be imported. Use the backup to move data
 between servers.
 
-## Importing from MyAnimeList and TMDB
+## Importing from MyAnimeList, MyDramaList and TMDB
 
 `POST /api/v1/imports` (`createImport`) accepts other trackers' exports. It
-checks the file, keeps the original, and queues a background import. The
-import is followed with `getImport`.
+checks the file, keeps the original, and queues a background job that matches
+its rows. The library does not change: the result is a plan, read with
+`getImport`, that its owner goes over and then adopts. A file that is not a whole
+list of movies and shows is refused with the reason: one of an unknown shape, a manga
+list (one holding a title with a manga's fields or media type), or one that
+says it has pages the file lacks. Several pages supplied together are fine.
 
 | `source` | File |
 | --- | --- |
 | `mal_xml` | MyAnimeList's own export (`animelist_*.xml`), after `gunzip`. |
 | `mal_json` | MyAnimeList API v2's anime list (`GET /v2/users/{user}/animelist?fields=list_status,num_episodes,media_type,start_date`): one page, an array of pages, or the bare `data` array. |
 | `tmdb_json` | TMDB account lists: an object keyed by `rated/movies`, `rated/tv`, `watchlist/movies`, `watchlist/tv`, `favorite/movies` and `favorite/tv`, each holding that endpoint's v3 or v4 response page (or an array of pages). A response page on its own also works, as does the plain `[{"tmdb_id", "title", "media_type", "status", "rating"}]` array. |
+| `mdl_paste` | A MyDramaList list copied off its page, `https://mydramalist.com/dramalist/<username>`: see [below](#a-pasted-mydramalist-list). |
 
 From MAL, the importer reads the status, the score (MAL's 0 means no
 score), the episodes watched, and the start and finish dates. A date keeps
 its precision: `2024-05-00` is May 2024, and `0000-00-00` is no date. It
-also reads the rewatch count, whether a rewatch is under way, and the
-comments. From TMDB, a rated title is `completed` with its rating as the
+also reads the rewatch count, whether a rewatch is under way, the comments,
+and the tags. From TMDB, a rated title is `completed` with its rating as the
 score, a watchlisted one is `planning`, and a favourite gets the favourite
 flag.
+
+Every part of the file ends in exactly one of three groups:
+
+- **mapped:** Stacks used it, or it is a known field that says nothing (an
+  empty `my_storage`);
+- **`no_place`:** the source is known to write it, and Stacks has no place for
+  it (MAL's priority, TMDB's overview);
+- **`unexpected`:** Stacks does not know the field, or cannot read its value: a
+  date that is no date, a score past 10, more than 10,000 episodes, 1,000
+  rewatches or 200 tags on one title, a tag name of more than 100 characters,
+  or a TMDB list contradicting another about a title.
+
+`GET /api/v1/imports/{id}/findings` (`listImportFindings`) lists the last two
+with where each is and what it says, from the upload on. Nothing is defaulted
+or cut short: an unexpected value is left out of its row, and one unexpected
+tag leaves the row its other tags. A row whose status
+cannot be read, or a TMDB row whose media type cannot, is `failed` rather than
+planned with a guess, and cannot be matched by hand either; add that title to
+the library yourself.
+
+### A pasted MyDramaList list
+
+MyDramaList has no export, so `mdl_paste` reads what selecting the whole of a
+list's page and copying it gives. The file is that text (UTF-8), or a JSON
+object of what the clipboard held, `{"text": "…", "html": "…"}`. The text is
+what is read. The HTML is optional and only gives the titles their
+MyDramaList ids, which its links have. A title whose link cannot be told from
+another's has no id: links are not paired with rows by their order.
+
+The list is what lies between the line `# Title Status Country Year Type Score
+Progress Notes` and the page's footer (`© Copyright … All rights reserved.`);
+the page around it is ignored. Inside, every cell is used or listed as
+`unexpected`. Line endings, spacing, blank lines and whether a row's cells
+share a line make no difference. A copy without that header or footer, or with a row
+number missing, is refused (422 `unreadable-import`).
+
+- A row listed twice under different numbers is one row; `source.numbers` has
+  both. Rows that differ in anything stay apart.
+- A score of `0.0` is no score, and a total of `?` or a year of `0000` is not
+  known.
+- Watching, Completed, On Hold, Dropped and Plan to Watch are Stacks'
+  statuses. **Undecided** and **Not Interested** are not: `lists` names them,
+  and `place_list` says once for each whether its titles join the library as
+  planned, go on the blocklist, or are set aside. A title of a list that goes
+  on the blocklist changes nothing in the library, and one that is in the
+  library is only blocked when its `blocklist` field is set to `file`.
+- A title **completed with none of its episodes watched** (`0/16`) keeps its
+  status and score, and no episode is logged. Its `episode_note` is
+  `none_watched`; `mark_watched` logs all of them, for every such row or the
+  ones named.
+- A **later season** that MyDramaList lists as its own title and TMDB files
+  under the show is never matched on its own. Once it is matched by hand, its
+  `episode_note` is `later_season`: its status, score and notes are used, and
+  its episodes are not logged, since they are not season 1's. That is told
+  from a number at the end of its name or a later year, so it can be wrong:
+  `first_season` says so for the rows named, and logs their episodes.
+
+### Matching
 
 Each row is matched to a title in this order:
 
 1. an external id the catalog already links (MAL, IMDb, TVDB). Only a
    provider writes these links, so they hold for every account;
 2. the user's own earlier match of the same MAL id, from one of their
-   earlier imports;
+   earlier imports. A MyDramaList title is the same by its MyDramaList id, or,
+   when either copy had none, by its name, year, country and type;
 3. a TMDB id, which names the title outright;
 4. AniList's own link to the MAL id;
 5. a title search, scored by title similarity and by agreement on the
    year, the kind and the episode count. A result matches when it scores at
-   least 0.88 and no other result comes within 0.03 of it.
+   least 0.88 and no other result comes within 0.03 of it. A MyDramaList row
+   is searched for on TMDB, its country counts too, and it is never matched
+   to a title of another country or type, or more than a year apart.
 
-A row that is not matched is kept as `unmatched`, together with its best
-candidates; a search match scoring below 0.95 keeps its candidates too.
-Resolve a row with `PATCH /api/v1/imports/{id}/items/{row}`
-(`resolveImportItem`): `{"action": "match", "title": …}` applies it to a
-title, and `{"action": "skip"}` sets a row with no title aside as
-`skipped`. Matching a row that already has another title re-points it: the
-plays it logged on the old title are voided, and no other play. An entry it
-added to the library (or brought back from the trash) goes to the trash only
-when nothing else is on it: no other live play (the user's own, or another
-row's), no change recorded since the row was applied, and no tag. Otherwise
-the entry stays, and the answer's `previous_entry` (`trashed`, `kept` or
-`absent`) says which. What the row changed on an entry that was already
-there stays, in that entry's history. A row
-matched by search or resolved by hand is remembered for that user only,
-so their next import of that title matches on its own; another account's
-rows are never matched by it. A row the
-import job is working on can be resolved at the same time: it is applied
-once, by whichever comes first.
+Each row says how its title was found (`match_method`) and how certain that
+is. One without a title is kept as `unmatched`, together with its best
+candidates; a search match scoring below 0.95 keeps its candidates too. A row
+matched by search or by hand is remembered for that user only, so their next
+import of that title matches on its own; another account's rows are never
+matched by it.
+
+### The plan
+
+Once every row is read the import is `planned`, and each matched row has a
+`plan`: the library's values, the file's, the `result`, and in `fields` each
+field they differ on with whose value is used.
+
+- What the library lacks, the file fills in.
+- Where both say something, that is a conflict and the library wins. A file
+  that is only further along (12 episodes to the library's 5) is one too.
+- A title in the trash stays there, untouched, unless its `trash` field is set
+  to `file`.
+- A date that would leave the first run finished before it started is never
+  used, whichever side was chosen.
+
+These change the plan, and nothing else. Every choice is stored:
+
+| Request | Effect |
+| --- | --- |
+| `PATCH /api/v1/imports/{id}/items/{row}` | Matches the row to `title`, whatever it was before. |
+| `PATCH /api/v1/imports/{id}/items` | Decides about `rows`, or every row that applies: `set_aside`, `include`, `use` a `side` for some `fields`, `reset`, `place_list` or `mark_watched`. |
+| `PATCH /api/v1/imports/{id}/findings` | Acknowledges unexpected parts: `numbers`, or all. |
+| `DELETE /api/v1/imports/{id}` | Discards the import. It stays listed. |
+
+`POST /api/v1/imports/{id}/adoptions` (`adoptImport`) applies the plan in one
+transaction. `readiness` says what it still waits for: every row needs a title
+or to be set aside, rows of one title have to be reduced to one, every list
+that is no Stacks status needs a choice, and every
+unexpected part has to be acknowledged. The plan was worked out from the
+library as it was at `planned_at`. If a title in it changed since, nothing is
+applied (409 `import-plan-outdated`), those rows are planned again, and
+adopting has to be asked for again. Otherwise the library ends up exactly as
+the plan's `result`. Adopting twice changes nothing the second time.
+
+### What a row becomes
 
 A matched row becomes the entry's status, score, notes and favourite flag.
+Its tags are added to the entry, each as the user's tag of that name, made if
+there is none; an import takes no tag away.
 Run 1 carries the row's dates, and each rewatch adds a run. The current
 run gets a play for each watched episode, or for a watched movie. These
 plays have `source = import` and point at the import. Importing the same
 file again logs nothing twice.
 
-No row is ever dropped. `total` always equals applied + skipped + unmatched
-+ failed + pending_retry, and a failed row records its reason. When the
-metadata provider is down or rate-limiting, the import stops asking it at
-the first refusal: that row and every row after it wait as `pending_retry`,
-and the import goes back to `pending`. A run that settled rows comes back
-after 30 s without spending one of the job's 30 attempts, so a long list
-that keeps advancing is never given up on. A run that settled none spends
-one and backs off (30 s, doubling, capped at an hour): about a day of an
-outage. When the attempts run out the import is `failed`, its waiting rows
-are kept, and an administrator retrying the job resumes it. A stored file
-that no longer parses fails the import at once, with no completion
-notification.
+No row is ever dropped. `total` always equals matched + applied + set_aside +
+unmatched + failed + pending_retry, and a failed row records its reason. When
+the import cannot go on, the rows it has not settled count as `pending_retry`,
+and it goes back to `pending`, its `error` saying why:
+
+- **A provider's rate limit.** Each request waits up to five minutes for it.
+  Past that, the import stops asking, comes back when the provider allows
+  (at most a day later), and spends none of the job's 30 attempts.
+- **Its turn is over.** After five minutes the import lets the other queued
+  jobs run, then goes on. That spends no attempt either.
+- **The provider is down.** A run that settled rows first comes back after
+  30 s and spends no attempt. One that settled none spends one and backs off
+  (30 s, doubling, capped at an hour): about a day of an outage.
+
+A run that settled rows also gives the job all its attempts back, whatever
+stopped it, so a long list that keeps advancing is never given up on. When
+the attempts run out the import is `failed`, its waiting rows are kept, and
+an administrator retrying the job resumes it. A stored file that no longer
+parses fails the import at once, with no completion notification.
 
 Importing from Trakt, Letterboxd, AniList or Simkl is future work.
 

@@ -55,7 +55,7 @@ export function PurgeUser({ user }: { user: AdminUser }) {
         open={open}
         onOpenChange={setOpen}
         title={`Permanently delete ${name}?`}
-        description={`Their library, history, lists, tags, imports, notification channels, sessions and API tokens are deleted for good. This can't be undone.`}
+        description={`Their library, history, lists, tags, imports, notification settings and sessions are deleted for good. This can't be undone.`}
         confirmLabel="Delete permanently"
         confirmDisabled={!confirmed}
         pending={purge.isPending}

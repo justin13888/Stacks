@@ -19,85 +19,57 @@
 //! are out of 10 and become 0–100 scores. A rated title is `completed`, a
 //! watchlisted one `planning`, and a favourite carries the favourite flag;
 //! a title on several lists is one row combining them.
+//!
+//! The tables below say what each field TMDB writes is to Stacks; one in no
+//! table, a value its field cannot hold, or one another list contradicts is
+//! unexpected ([`super::report`]). A list whose `total_pages` says it has
+//! pages the file does not is refused.
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::entity::enums::{EntryStatus, MediaKind};
 use crate::import_export::error::ImportExportError;
-use crate::import_export::models::{
-    ExternalIds, ImportEntry, normalize_status, parse_partial_date, scale_ten_to_hundred,
-};
+use crate::import_export::import::fields::{self, Field, Key, Table, Value};
+use crate::import_export::import::json::{self, Json};
+use crate::import_export::import::mal::agrees;
+use crate::import_export::import::report::{Fate, Ledger, Parsed, ParsedRow, Read};
+use crate::import_export::models::ImportEntry;
 
-/// One entry of the loose array.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TmdbEntry {
-    pub tmdb_id: u64,
-    pub title: String,
-    /// "movie" or "tv".
-    pub media_type: String,
-    pub status: Option<String>,
-    /// TMDB-style rating, 0–10.
-    pub rating: Option<f64>,
-}
+/// A result of a list endpoint. `account_rating` is read on its own.
+const RESULT: &Table = &[
+    ("id", Key::Id),
+    ("media_type", Key::Kind),
+    ("title", Key::Title),
+    ("name", Key::Title),
+    ("release_date", Key::Released),
+    ("first_air_date", Key::Released),
+    ("rating", Key::TmdbRating),
+    ("adult", Key::NoPlace),
+    ("backdrop_path", Key::NoPlace),
+    ("genre_ids", Key::NoPlace),
+    ("original_language", Key::NoPlace),
+    ("original_title", Key::NoPlace),
+    ("original_name", Key::NoPlace),
+    ("origin_country", Key::NoPlace),
+    ("overview", Key::NoPlace),
+    ("popularity", Key::NoPlace),
+    ("poster_path", Key::NoPlace),
+    ("video", Key::NoPlace),
+    ("vote_average", Key::NoPlace),
+    ("vote_count", Key::NoPlace),
+];
 
-/// One result of a TMDB list endpoint.
-#[derive(Debug, Deserialize)]
-struct Item {
-    id: u64,
-    #[serde(default)]
-    media_type: Option<String>,
-    #[serde(default)]
-    title: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    release_date: Option<String>,
-    #[serde(default)]
-    first_air_date: Option<String>,
-    /// v3's rated endpoints.
-    #[serde(default)]
-    rating: Option<f64>,
-    /// v4's rated endpoints.
-    #[serde(default)]
-    account_rating: Option<AccountRating>,
-}
+/// v4's rating of a result.
+const ACCOUNT_RATING: &Table = &[("value", Key::TmdbRating), ("created_at", Key::NoPlace)];
 
-#[derive(Debug, Deserialize)]
-struct AccountRating {
-    value: f64,
-}
-
-#[derive(Debug, Deserialize)]
-struct Page {
-    results: Vec<Item>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Pages {
-    One(Page),
-    Many(Vec<Page>),
-}
-
-impl Pages {
-    fn results(self) -> Vec<Item> {
-        match self {
-            Pages::One(p) => p.results,
-            Pages::Many(ps) => ps.into_iter().flat_map(|p| p.results).collect(),
-        }
-    }
-}
-
-/// Tried in order: a page has `results`, which no dump key is.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum TmdbJson {
-    Pages(Pages),
-    Dump(BTreeMap<String, Pages>),
-    Loose(Vec<TmdbEntry>),
-}
+/// An entry of the loose array.
+const LOOSE: &Table = &[
+    ("tmdb_id", Key::Id),
+    ("title", Key::Title),
+    ("media_type", Key::Kind),
+    ("status", Key::Status),
+    ("rating", Key::TmdbRating),
+];
 
 /// The list a result came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,122 +89,337 @@ const ENDPOINTS: &[(&str, List, MediaKind)] = &[
     ("favorite/tv", List::Favourite, MediaKind::Show),
 ];
 
-/// Parse a TMDB JSON export, in any shape [the module](self) lists.
-pub fn parse_tmdb_json(data: &[u8]) -> Result<Vec<ImportEntry>, ImportExportError> {
-    let parsed: TmdbJson = serde_json::from_slice(data).map_err(|e| {
-        ImportExportError::ParseError(format!(
-            "TMDB JSON: not a TMDB account dump, response page or Stacks TMDB array ({e})"
-        ))
-    })?;
-    let mut rows = Rows::default();
-    match parsed {
-        TmdbJson::Loose(entries) => return Ok(entries.into_iter().map(map_entry).collect()),
-        TmdbJson::Pages(pages) => {
-            for r in pages.results() {
-                let list = if rating(&r).is_some() {
-                    List::Rated
-                } else {
-                    List::Watchlist
-                };
-                rows.add(r, list, None);
-            }
-        }
-        TmdbJson::Dump(lists) => {
-            for (key, pages) in lists {
-                let Some((_, list, kind)) = ENDPOINTS.iter().find(|(k, ..)| *k == key) else {
-                    return Err(ImportExportError::ParseError(format!(
-                        "TMDB JSON: unknown list {key:?}; expected one of {}",
-                        ENDPOINTS
-                            .iter()
-                            .map(|(k, ..)| *k)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )));
-                };
-                for r in pages.results() {
-                    rows.add(r, *list, Some(*kind));
-                }
-            }
-        }
-    }
-    Ok(rows.0.into_values().collect())
+fn refuse(why: impl std::fmt::Display) -> ImportExportError {
+    ImportExportError::ParseError(format!("TMDB JSON: {why}"))
 }
 
-fn rating(r: &Item) -> Option<f64> {
-    r.account_rating.as_ref().map(|a| a.value).or(r.rating)
-}
+const UNKNOWN_SHAPE: &str = "not a TMDB account dump, response page or Stacks TMDB array";
 
-/// Rows keyed by title, so a title on several lists is one row.
-#[derive(Default)]
-struct Rows(BTreeMap<(String, u64), ImportEntry>);
-
-impl Rows {
-    fn add(&mut self, r: Item, list: List, kind: Option<MediaKind>) {
-        let kind = kind
-            .or(match r.media_type.as_deref() {
-                Some("movie") => Some(MediaKind::Movie),
-                Some("tv") => Some(MediaKind::Show),
-                _ => None,
-            })
-            .or(if r.title.is_some() {
-                Some(MediaKind::Movie)
-            } else if r.name.is_some() {
-                Some(MediaKind::Show)
-            } else {
-                None
-            });
-        let score = rating(&r).map(scale_ten_to_hundred);
-        let year = r
-            .release_date
-            .as_deref()
-            .or(r.first_air_date.as_deref())
-            .and_then(parse_partial_date)
-            .map(|d| chrono::Datelike::year(&d.date));
-        let key = (kind.map_or("unknown", MediaKind::as_str).to_owned(), r.id);
-        let row = self.0.entry(key).or_insert_with(|| ImportEntry {
-            source: "tmdb".into(),
-            external_ids: ExternalIds {
-                tmdb_id: Some(r.id.to_string()),
-                ..Default::default()
-            },
-            title: r.title.or(r.name),
-            kind,
-            year,
-            ..Default::default()
-        });
-        match list {
-            List::Rated => {
-                row.status = Some(EntryStatus::Completed.as_str().to_owned());
-                row.score = score.or(row.score);
-            }
-            List::Watchlist => {
-                if row.status.is_none() {
-                    row.status = Some(EntryStatus::Planning.as_str().to_owned());
-                }
-            }
-            List::Favourite => row.favourite = Some(true),
-        }
-    }
-}
-
-/// Map a loose [`TmdbEntry`] to an [`ImportEntry`].
-pub fn map_entry(entry: TmdbEntry) -> ImportEntry {
-    let kind = match entry.media_type.to_ascii_lowercase().as_str() {
-        "tv" | "show" | "series" => MediaKind::Show,
-        _ => MediaKind::Movie,
-    };
+fn new_entry() -> ImportEntry {
     ImportEntry {
         source: "tmdb".into(),
-        external_ids: ExternalIds {
-            tmdb_id: Some(entry.tmdb_id.to_string()),
-            ..Default::default()
-        },
-        title: Some(entry.title).filter(|t| !t.trim().is_empty()),
-        kind: Some(kind),
-        status: entry.status.as_deref().map(normalize_status),
-        // TMDB rates out of 10; Stacks stores 0-100.
-        score: entry.rating.map(scale_ten_to_hundred),
         ..Default::default()
+    }
+}
+
+/// Parse a TMDB JSON export, in any shape [the module](self) lists.
+pub fn parse_tmdb_json(data: &[u8]) -> Result<Parsed, ImportExportError> {
+    let doc = json::document(data, "TMDB JSON")?;
+    let whole = Field {
+        name: String::new(),
+        path: "$".into(),
+        value: doc,
+    };
+    let mut lists = Lists::default();
+    if doc.has("results") {
+        lists.pages(vec![whole], None)?;
+    } else if let Some(members) = doc.members("$") {
+        lists.dump(members)?;
+    } else {
+        let elements = doc.elements("$").ok_or_else(|| refuse(UNKNOWN_SHAPE))?;
+        if elements.is_empty() {
+            lists.ledger.record(None, "$", doc.raw(), Fate::Mapped);
+        } else if elements.iter().any(|e| e.value.has("results")) {
+            lists.pages(elements, None)?;
+        } else if elements.iter().any(|e| e.value.has("tmdb_id")) {
+            return loose(elements);
+        } else {
+            return Err(refuse(UNKNOWN_SHAPE));
+        }
+    }
+    lists.finish()
+}
+
+fn loose(elements: Vec<Field<Json<'_>>>) -> Result<Parsed, ImportExportError> {
+    let mut ledger = Ledger::default();
+    let mut rows = Vec::new();
+    for element in elements {
+        let row = Some(rows.len());
+        let Some(members) = entry_members(&mut ledger, row, &element) else {
+            continue;
+        };
+        let mut entry = new_entry();
+        fields::read(&mut ledger, row, members, LOOSE, &mut entry);
+        rows.push(ParsedRow {
+            entry,
+            original: element.value.raw(),
+        });
+    }
+    Ok(Parsed {
+        rows,
+        parts: ledger.finish()?,
+    })
+}
+
+/// The members of an array's element that is a row; one that is no object is
+/// recorded as unexpected, and is none.
+fn entry_members<'a>(
+    ledger: &mut Ledger,
+    row: Option<usize>,
+    element: &Field<Json<'a>>,
+) -> Option<Vec<Field<Json<'a>>>> {
+    let raw = || element.value.raw();
+    let members = element.value.members(&element.path);
+    match &members {
+        None => ledger.unexpected(None, &element.path, raw(), "not an entry of a list"),
+        Some(m) if m.is_empty() => ledger.record(row, &element.path, raw(), Fate::Mapped),
+        Some(_) => {}
+    }
+    members
+}
+
+/// Which title a result is: its kind, its id, and its own number when it has
+/// no id to share a row by.
+type TitleKey = (&'static str, u64, usize);
+
+/// The lists of a file being read. Parts are recorded under the number of
+/// the result they belong to, and [`Lists::finish`] gives them its row.
+#[derive(Default)]
+struct Lists {
+    ledger: Ledger,
+    /// Rows by title, so a title on several lists is one row.
+    rows: BTreeMap<TitleKey, ParsedRow>,
+    /// The title each result is.
+    results: Vec<TitleKey>,
+}
+
+/// What a page says of itself: the fields, and what they read as.
+#[derive(Default)]
+struct Page<'a> {
+    number: Option<i64>,
+    total_pages: Option<i64>,
+    total_results: Option<(Field<Json<'a>>, Read<i64>)>,
+    holds: usize,
+}
+
+impl Lists {
+    /// An account dump: each endpoint's pages.
+    fn dump(&mut self, members: Vec<Field<Json<'_>>>) -> Result<(), ImportExportError> {
+        let endpoint = |name: &str| ENDPOINTS.iter().find(|(k, ..)| *k == name);
+        if !members.iter().any(|m| endpoint(&m.name).is_some()) {
+            let known: Vec<_> = ENDPOINTS.iter().map(|(k, ..)| *k).collect();
+            let found: Vec<_> = members.iter().map(|m| format!("{:?}", m.name)).collect();
+            return Err(refuse(format!(
+                "{UNKNOWN_SHAPE}: it holds {}; expected one of {}",
+                if found.is_empty() {
+                    "nothing".into()
+                } else {
+                    found.join(", ")
+                },
+                known.join(", ")
+            )));
+        }
+        let mut members = fields::once_each(&mut self.ledger, None, members);
+        members.sort_by(|a, b| a.name.cmp(&b.name));
+        for field in members {
+            let Some((_, list, kind)) = endpoint(&field.name) else {
+                fields::set_aside(&mut self.ledger, None, &field, false);
+                continue;
+            };
+            let pages = if field.value.members("").is_some() {
+                vec![field]
+            } else {
+                json::listed(&mut self.ledger, None, &field)
+            };
+            self.pages(pages, Some((*list, *kind)))?;
+        }
+        Ok(())
+    }
+
+    /// The pages of one endpoint, or, without its name, of any.
+    fn pages(
+        &mut self,
+        pages: Vec<Field<Json<'_>>>,
+        list: Option<(List, MediaKind)>,
+    ) -> Result<(), ImportExportError> {
+        let mut read = Vec::new();
+        for page in pages {
+            read.extend(self.page(page, list)?);
+        }
+        self.check_pages(read)
+    }
+
+    fn page<'a>(
+        &mut self,
+        page: Field<Json<'a>>,
+        list: Option<(List, MediaKind)>,
+    ) -> Result<Option<Page<'a>>, ImportExportError> {
+        let Some(members) = page
+            .value
+            .members(&page.path)
+            .filter(|_| page.value.has("results"))
+        else {
+            self.ledger
+                .unexpected(None, &page.path, page.value.raw(), "not a page of a list");
+            return Ok(None);
+        };
+        let mut about = Page::default();
+        for field in fields::once_each(&mut self.ledger, None, members) {
+            let number =
+                |field: &Field<Json<'_>>| fields::whole(&field.value, 0..=i64::from(i32::MAX));
+            match field.name.as_str() {
+                "results" => {
+                    if field.value.elements("").is_none() {
+                        return Err(refuse(format!("{} is not a list", field.path)));
+                    }
+                    for result in json::listed(&mut self.ledger, None, &field) {
+                        about.holds += 1;
+                        self.result(&result, list);
+                    }
+                }
+                "page" => {
+                    let n = number(&field);
+                    about.number = fields::take(&mut self.ledger, None, &field, n);
+                }
+                "total_pages" => {
+                    let n = number(&field);
+                    about.total_pages = fields::take(&mut self.ledger, None, &field, n);
+                }
+                "total_results" => {
+                    let n = number(&field);
+                    about.total_results = Some((field, n));
+                }
+                _ => fields::set_aside(&mut self.ledger, None, &field, false),
+            }
+        }
+        Ok(Some(about))
+    }
+
+    /// Refuse a list that lacks a page it says it has, and check the results
+    /// it says it holds. Pages without an endpoint's name may be of several
+    /// lists, told apart by how many pages each says it has; lists that say
+    /// the same have to have each page as often.
+    fn check_pages(&mut self, pages: Vec<Page<'_>>) -> Result<(), ImportExportError> {
+        let mut lists: BTreeMap<i64, Vec<Page<'_>>> = BTreeMap::new();
+        for page in pages {
+            // A page that does not say how many there are is at least the
+            // last of its own.
+            let total = page.total_pages.or(page.number).unwrap_or(1).max(1);
+            lists.entry(total).or_default().push(page);
+        }
+        for (total, pages) in lists {
+            let mut held: BTreeMap<i64, usize> = BTreeMap::new();
+            for page in &pages {
+                *held.entry(page.number.unwrap_or(1)).or_default() += 1;
+            }
+            let most = held.values().copied().max().unwrap_or(1);
+            // Ends at the first page missing, so within the pages there are.
+            let missing = (1..=total).find(|n| held.get(n).copied().unwrap_or(0) < most);
+            if let Some(n) = missing {
+                return Err(refuse(format!(
+                    "page {n} of a list of {total} pages is missing; save every page and upload \
+                     them together, as one array"
+                )));
+            }
+            let holds: usize = pages.iter().map(|p| p.holds).sum();
+            for page in pages {
+                if let Some((field, says)) = page.total_results {
+                    // Lists that cannot be told apart cannot be counted.
+                    let says = if most == 1 {
+                        says.and_then(|n| agrees(n, holds, "results of this list"))
+                    } else {
+                        says
+                    };
+                    fields::take(&mut self.ledger, None, &field, says);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// One result of `list`, or of a list the file does not name.
+    fn result(&mut self, element: &Field<Json<'_>>, list: Option<(List, MediaKind)>) {
+        let n = Some(self.results.len());
+        let Some(members) = entry_members(&mut self.ledger, n, element) else {
+            return;
+        };
+        let given = |name: &str| {
+            members
+                .iter()
+                .any(|m| m.name == name && !m.value.is_blank())
+        };
+        let kind = list.map(|(_, kind)| kind).or_else(|| {
+            // Only a result that does not name its kind is told by its title.
+            match (given("media_type"), given("title"), given("name")) {
+                (false, true, _) => Some(MediaKind::Movie),
+                (false, false, true) => Some(MediaKind::Show),
+                _ => None,
+            }
+        });
+        let list = match list {
+            Some((list, _)) => list,
+            None if given("rating") || given("account_rating") => List::Rated,
+            None => List::Watchlist,
+        };
+
+        // Read once on its own to learn which title it is, then into that
+        // title's row, where whatever an earlier list said otherwise shows.
+        let alone = ImportEntry {
+            kind,
+            ..new_entry()
+        };
+        let mut first = alone.clone();
+        read_result(&mut Ledger::default(), n, members.clone(), &mut first);
+        let id = first.external_ids.tmdb_id.as_deref();
+        let key = (
+            first.kind.map_or("unknown", MediaKind::as_str),
+            id.and_then(|id| id.parse().ok()).unwrap_or(u64::MAX),
+            id.map_or(self.results.len(), |_| 0),
+        );
+        let row = self.rows.entry(key).or_insert_with(|| ParsedRow {
+            entry: alone,
+            original: String::new(),
+        });
+        read_result(&mut self.ledger, n, members, &mut row.entry);
+        if !row.original.is_empty() {
+            row.original.push('\n');
+        }
+        row.original.push_str(&element.value.raw());
+        let entry = &mut row.entry;
+        match list {
+            List::Rated => entry.status = Some(EntryStatus::Completed.as_str().to_owned()),
+            List::Watchlist => {
+                entry
+                    .status
+                    .get_or_insert_with(|| EntryStatus::Planning.as_str().to_owned());
+            }
+            List::Favourite => entry.favourite = Some(true),
+        }
+        self.results.push(key);
+    }
+
+    /// The rows, by kind and id, and every part under its row's number.
+    fn finish(self) -> Result<Parsed, ImportExportError> {
+        let numbers: BTreeMap<&TitleKey, usize> = self.rows.keys().zip(0..).collect();
+        let rows: Vec<Option<usize>> = self
+            .results
+            .iter()
+            .map(|key| numbers.get(key).copied())
+            .collect();
+        let mut parts = self.ledger.finish()?;
+        for part in &mut parts {
+            part.row = part.row.and_then(|n| rows.get(n).copied().flatten());
+        }
+        Ok(Parsed {
+            rows: self.rows.into_values().collect(),
+            parts,
+        })
+    }
+}
+
+fn read_result(
+    ledger: &mut Ledger,
+    row: Option<usize>,
+    members: Vec<Field<Json<'_>>>,
+    entry: &mut ImportEntry,
+) {
+    let (v4, plain): (Vec<_>, Vec<_>) = fields::once_each(ledger, row, members)
+        .into_iter()
+        .partition(|m| m.name == "account_rating");
+    fields::read(ledger, row, plain, RESULT, entry);
+    for rating in v4 {
+        let members = json::nested(ledger, row, &rating);
+        fields::read(ledger, row, members, ACCOUNT_RATING, entry);
     }
 }
 
@@ -248,8 +435,16 @@ mod tests {
 
     #[test]
     fn json_that_is_no_tmdb_shape_is_refused() {
-        assert!(parse_tmdb_json(b"<myanimelist/>").is_err());
-        assert!(parse_tmdb_json(br#"[{"mal_id": 1}]"#).is_err());
-        assert!(parse_tmdb_json(b"[]").unwrap().is_empty());
+        for json in [
+            "<myanimelist/>",
+            r#"[{"mal_id": 1}]"#,
+            "{}",
+            "[1]",
+            "null",
+            r#"{"results": 3}"#,
+        ] {
+            assert!(parse_tmdb_json(json.as_bytes()).is_err(), "{json}");
+        }
+        assert!(parse_tmdb_json(b"[]").unwrap().rows.is_empty());
     }
 }

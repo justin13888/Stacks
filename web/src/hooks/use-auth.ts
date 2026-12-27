@@ -63,14 +63,18 @@ export function markSignedOut(queryClient: QueryClient): void {
 // one exchange instead of spending the code twice.
 const exchanges = new Map<string, Promise<CurrentSession>>();
 
-/** Trades the identity provider's `code` and `state` for a session cookie. */
+/**
+ * Trades the identity provider's `code` and `state` for a session cookie.
+ * `iss` names the issuer that answered, when the redirect said so.
+ */
 export function exchangeAuthorizationCode(
   code: string,
   state: string,
+  iss?: string,
 ): Promise<CurrentSession> {
   const existing = exchanges.get(code);
   if (existing) return existing;
-  const pending = createSession({ code, state });
+  const pending = createSession({ code, state, iss });
   exchanges.set(code, pending);
   return pending;
 }

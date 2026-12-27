@@ -23,7 +23,6 @@ async fn administrators_page_accounts_and_change_roles() {
     let root = env.user(Role::Admin).await;
     let ada = env.user(Role::User).await;
     let bob = env.user(Role::User).await;
-    let admin_token = root.admin.clone().unwrap();
 
     // Pages cover every account once, newest first.
     let mut seen = Vec::new();
@@ -50,7 +49,7 @@ async fn administrators_page_accounts_and_change_roles() {
     assert_eq!(seen, [bob.id(), ada.id(), root.id()]);
     let listed: Page<AdminUser> = client
         .get("/api/v1/admin/users")
-        .bearer(&admin_token)
+        .session(&root)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -69,7 +68,7 @@ async fn administrators_page_accounts_and_change_roles() {
     // Promotion takes effect on the next request.
     let promoted: AdminUser = client
         .patch(&format!("/api/v1/admin/users/{}", ada.id()))
-        .bearer(&admin_token)
+        .session(&root)
         .json(&json!({ "role": "admin" }))
         .send()
         .await
@@ -97,7 +96,7 @@ async fn administrators_page_accounts_and_change_roles() {
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN)
-        .assert_problem_type(&support::problem("insufficient-scope"));
+        .assert_problem_type(&support::problem("administrator-required"));
 
     // An administrator cannot demote or deactivate themselves, and restating
     // what is already true is not a change.
@@ -164,8 +163,7 @@ async fn deactivation_ends_sessions_and_refuses_credentials() {
         .json();
     assert!(deactivated.deactivated_at.is_some());
 
-    // Every session is gone, so the cookie names nothing; the tokens are
-    // genuine and refused.
+    // Every session is gone, so the cookie names nothing.
     assert!(auth.list_sessions(ada.id()).await.unwrap().is_empty());
     client
         .get("/api/v1/me")
@@ -173,15 +171,17 @@ async fn deactivation_ends_sessions_and_refuses_credentials() {
         .send()
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
-    for token in [&ada.read, &ada.read_write] {
-        client
-            .get("/api/v1/me")
-            .bearer(token)
-            .send()
-            .await
-            .assert_status(StatusCode::FORBIDDEN)
-            .assert_problem_type(&support::problem("account-deactivated"));
-    }
+    // A session that outlives its account's deactivation is genuine, and
+    // refused.
+    let bob = env.user(Role::User).await;
+    env.deactivate(&bob).await;
+    client
+        .get("/api/v1/me")
+        .session(&bob)
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN)
+        .assert_problem_type(&support::problem("account-deactivated"));
 
     // Deactivating again is a no-op that keeps the first timestamp.
     let again: AdminUser = client
@@ -194,7 +194,7 @@ async fn deactivation_ends_sessions_and_refuses_credentials() {
         .json();
     assert_eq!(again.deactivated_at, deactivated.deactivated_at);
 
-    // Reactivation lets the tokens back in.
+    // Reactivation lets the account back in, but not its ended sessions.
     let back: AdminUser = client
         .patch(&format!("/api/v1/admin/users/{}", ada.id()))
         .session(&root)
@@ -206,7 +206,20 @@ async fn deactivation_ends_sessions_and_refuses_credentials() {
     assert_eq!(back.deactivated_at, None);
     client
         .get("/api/v1/me")
-        .bearer(&ada.read)
+        .session(&ada)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    client
+        .patch(&format!("/api/v1/admin/users/{}", bob.id()))
+        .session(&root)
+        .json(&json!({ "deactivated": false }))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    client
+        .get("/api/v1/me")
+        .session(&bob)
         .send()
         .await
         .assert_status(StatusCode::OK);
@@ -233,7 +246,7 @@ async fn purging_needs_deactivation_and_the_id_then_removes_the_account() {
         .assert_problem_type(&support::problem("user-not-deactivated"));
     client
         .delete(&purge(root.id(), root.id()))
-        .bearer(root.admin.as_ref().unwrap())
+        .session(&root)
         .send()
         .await
         .assert_status(StatusCode::CONFLICT)
@@ -263,7 +276,7 @@ async fn purging_needs_deactivation_and_the_id_then_removes_the_account() {
 
     let gone = client
         .delete(&purge(ada.id(), ada.id()))
-        .bearer(root.admin.as_ref().unwrap())
+        .session(&root)
         .send()
         .await;
     gone.assert_status(StatusCode::NO_CONTENT);
@@ -283,13 +296,13 @@ async fn purging_needs_deactivation_and_the_id_then_removes_the_account() {
     );
     client
         .get("/api/v1/me")
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
     client
         .get("/api/v1/me")
-        .bearer(&bob.read)
+        .session(&bob)
         .send()
         .await
         .assert_status(StatusCode::OK);
@@ -306,7 +319,8 @@ async fn purging_needs_deactivation_and_the_id_then_removes_the_account() {
 
 #[tokio::test]
 async fn jobs_list_filter_and_retry() {
-    let env = env!();
+    let mut env = env!();
+    env.channels = support::channels();
     let client = env.client();
     let root = env.user(Role::Admin).await;
     let db = &env.db.db;
@@ -314,7 +328,7 @@ async fn jobs_list_filter_and_retry() {
     let pending = jobs_repo::enqueue_job(
         db,
         jobs_repo::build_job(
-            JobType::Notification,
+            JobType::Import,
             Some(json!({ "secret": "do-not-show-me" })),
             3,
         ),
@@ -349,7 +363,7 @@ async fn jobs_list_filter_and_retry() {
     );
     let only_failed: Page<Job> = client
         .get("/api/v1/admin/jobs?status=failed")
-        .bearer(root.admin.as_ref().unwrap())
+        .session(&root)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -379,7 +393,7 @@ async fn jobs_list_filter_and_retry() {
                 .collect::<Vec<_>>()
         }
     };
-    assert_eq!(of_type("type=notification").await, [pending.id]);
+    assert_eq!(of_type("type=import").await, [failed.id, pending.id]);
     assert_eq!(of_type("type=metadata_refresh").await, [done.id]);
     assert_eq!(of_type("type=import&status=failed").await, [failed.id]);
     assert!(of_type("type=import&status=completed").await.is_empty());

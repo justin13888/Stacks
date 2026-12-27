@@ -11,6 +11,7 @@ import {
 interface CallbackSearch {
   code?: string;
   state?: string;
+  iss?: string;
   error?: string;
   error_description?: string;
 }
@@ -19,13 +20,15 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-// The identity provider redirects here with `code` and `state` (or `error`).
+// The identity provider redirects here with `code`, `state` and perhaps
+// `iss` (or `error`).
 // They are posted to `POST /sessions`, which verifies them against the
 // browser's sign-in cookie and answers with the session cookie (ADR-0004).
 export const Route = createFileRoute("/auth/callback")({
   validateSearch: (search: Record<string, unknown>): CallbackSearch => ({
     code: optionalString(search.code),
     state: optionalString(search.state),
+    iss: optionalString(search.iss),
     error: optionalString(search.error),
     error_description: optionalString(search.error_description),
   }),
@@ -38,13 +41,13 @@ export function AuthCallback() {
   const queryClient = useQueryClient();
   const [failure, setFailure] = useState<unknown>(null);
 
-  const { code, state } = search;
+  const { code, state, iss } = search;
   const providerError = search.error;
 
   useEffect(() => {
     if (!code || !state) return;
     let cancelled = false;
-    exchangeAuthorizationCode(code, state).then(
+    exchangeAuthorizationCode(code, state, iss).then(
       async (session) => {
         if (cancelled) return;
         queryClient.setQueryData(sessionQueryOptions.queryKey, session);
@@ -57,7 +60,7 @@ export function AuthCallback() {
     return () => {
       cancelled = true;
     };
-  }, [code, state, navigate, queryClient]);
+  }, [code, state, iss, navigate, queryClient]);
 
   const problem =
     failure ??

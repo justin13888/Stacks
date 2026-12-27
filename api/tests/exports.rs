@@ -7,15 +7,13 @@ mod support;
 use std::sync::Arc;
 
 use kynos::http::StatusCode;
-use serde_json::json;
 use stacks_core::Patch;
-use stacks_core::entity::enums::{ChannelType, DatePrecision, EntryStatus, Role};
+use stacks_core::entity::enums::{DatePrecision, EntryStatus, NotificationEventType, Role};
 use stacks_core::entity::media;
 use stacks_core::import_export::backup::{Backup, FORMAT, FORMAT_VERSION};
 use stacks_core::library::{EntryPatch, LibraryService, LogPlay, RunDate, RunPatch};
 use stacks_core::media::MediaService;
-use stacks_core::notifications::NotificationService;
-use stacks_core::notifications::service::NewChannel;
+use stacks_core::notifications::preferences;
 use stacks_core::tags::TagService;
 use support::metadata::{self, BREAKING_BAD, FIGHT_CLUB, ONE_PIECE};
 use support::{Credentials, Env, TestUser};
@@ -102,18 +100,14 @@ async fn the_backup_holds_everything_and_the_csv_the_live_library() {
         .assign_tag(ada.id(), breaking_bad.id, tag.id)
         .await
         .unwrap();
-    NotificationService::new(env.db.db.clone())
-        .create_channel(
-            ada.id(),
-            NewChannel {
-                channel_type: ChannelType::Webhook,
-                name: "hook".into(),
-                enabled: true,
-                config: json!({"url": "https://hooks.example.com/abc", "secret": "s3cret"}),
-            },
-        )
-        .await
-        .unwrap();
+    preferences::switch(
+        &env.db.db,
+        ada.id(),
+        NotificationEventType::NewEpisode,
+        true,
+    )
+    .await
+    .unwrap();
     track(&env, &eve, ONE_PIECE, EntryPatch::default()).await;
     // A trashed entry is still the caller's, so it is in the backup.
     let one_piece = track(&env, &ada, ONE_PIECE, EntryPatch::default()).await;
@@ -121,7 +115,7 @@ async fn the_backup_holds_everything_and_the_csv_the_live_library() {
 
     let response = client
         .get("/api/v1/exports/backup")
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await;
     response.assert_status(StatusCode::OK);
@@ -165,51 +159,8 @@ async fn the_backup_holds_everything_and_the_csv_the_live_library() {
             .iter()
             .any(|r| r.primary && r.external_id == "21")
     );
-    // Without asking, the channel's credentials stay out.
-    assert_eq!(backup.notification_channels[0].config, None);
-    assert!(!response.text().contains("s3cret"));
-    let with_secrets: Backup = serde_json::from_slice(
-        client
-            .get("/api/v1/exports/backup?include_secrets=true")
-            .session(&ada)
-            .send()
-            .await
-            .assert_status(StatusCode::OK)
-            .bytes(),
-    )
-    .unwrap();
-    assert!(with_secrets.secrets_included);
-    assert_eq!(
-        with_secrets.notification_channels[0]
-            .config
-            .as_ref()
-            .and_then(|c| c.get("secret")),
-        Some(&json!("s3cret"))
-    );
-    // A token never reads a credential back, whatever scopes it holds.
-    for token in [&ada.read, &ada.read_write] {
-        let refused = client
-            .get("/api/v1/exports/backup?include_secrets=true")
-            .bearer(token)
-            .send()
-            .await;
-        refused
-            .assert_status(StatusCode::FORBIDDEN)
-            .assert_problem_type(&support::problem("secrets-need-session"));
-        assert!(!refused.text().contains("s3cret"));
-    }
-    client
-        .get("/api/v1/exports/backup?include_secrets=false")
-        .bearer(&ada.read)
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
-    client
-        .get("/api/v1/exports/backup?include_secrets=perhaps")
-        .session(&ada)
-        .send()
-        .await
-        .assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(backup.notifications.len(), 1);
+    assert!(backup.notifications[0].enabled);
 
     let csv = client.get("/api/v1/exports/csv").session(&ada).send().await;
     csv.assert_status(StatusCode::OK);

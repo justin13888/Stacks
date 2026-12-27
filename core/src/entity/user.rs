@@ -14,7 +14,14 @@ pub struct Model {
     pub id: Uuid,
     pub oidc_issuer: String,
     pub oidc_subject: String,
+    /// As the provider named it at the last sign-in.
     pub email: Option<String>,
+    /// Whether the provider vouched for `email` then; nothing is mailed to
+    /// an address it did not.
+    pub email_verified: bool,
+    /// The Matrix user id the provider named then, in the claim
+    /// `WW_MATRIX_ID_CLAIM` says.
+    pub matrix_id: Option<String>,
     pub display_name: String,
     pub role: Role,
     /// See [`crate::user::UserSettings`] for the shape.
