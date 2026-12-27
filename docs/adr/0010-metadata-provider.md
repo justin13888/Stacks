@@ -71,7 +71,9 @@ provider was down.
   `media` row (plus seasons and episodes). A read that cannot reach the
   provider serves the snapshot marked `stale`, listings name the failed
   provider in `degraded`, and the web app shows a stale banner. The hourly
-  `metadata_refresh` job refreshes snapshots with backoff per title.
+  `metadata_refresh` job refreshes snapshots with backoff per title. While
+  one provider limits it, it goes on with the other's titles, then comes
+  back when the limit has passed, within the hour.
 - **Provider-correct routing.** AniList titles never go to TMDB; operations a
   provider cannot do (a movie's seasons, an airing feed on TMDB) are
   `unsupported` without a request. AniList lists no seasons, so an AniList

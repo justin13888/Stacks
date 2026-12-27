@@ -1,9 +1,13 @@
 //! New-episode detection by the `metadata_refresh` job: what it stores and
 //! what it announces, to whom, for TMDB seasons and for an AniList show's
-//! one synthesised season. Split out of `metadata_fallback.rs` to keep that
-//! file within its length limit.
+//! one synthesised season; and what a provider's rate limit leaves for the
+//! deferred run. Split out of `metadata_fallback.rs` to keep that file within
+//! its length limit.
+
+use std::time::Duration;
 
 use chrono::NaiveTime;
+use stacks_core::jobs::JobError;
 use stacks_core::media::anilist::NextAiring;
 
 use super::*;
@@ -219,7 +223,7 @@ async fn a_failed_season_fetch_is_announced_by_the_next_refresh() {
     // Episode 3 airs, but the season fetch fails: the new count is stored
     // with the title, and nothing is announced yet.
     mock.script().seasons.get_mut(&id).unwrap()[0].push((3, days_ago(0)));
-    mock.script().seasons_down = true;
+    mock.script().seasons_down = Some(unavailable());
     let report = metadata_refresh::run(&ctx(db, &mock), payload.clone())
         .await
         .unwrap();
@@ -233,7 +237,7 @@ async fn a_failed_season_fetch_is_announced_by_the_next_refresh() {
     );
 
     // The next refresh fetches the season again and announces it.
-    mock.script().seasons_down = false;
+    mock.script().seasons_down = None;
     let report = metadata_refresh::run(&ctx(db, &mock), payload)
         .await
         .unwrap();
@@ -241,19 +245,138 @@ async fn a_failed_season_fetch_is_announced_by_the_next_refresh() {
     assert_eq!(announced(db, watcher).await, vec!["tmdb:show:1401:1:3"]);
 }
 
+fn limited(secs: u64) -> MetadataErrorKind {
+    MetadataErrorKind::RateLimited {
+        retry_after: Some(Duration::from_secs(secs)),
+    }
+}
+
+/// Run a refresh of the stalest `batch` that a rate limit defers: whether it
+/// made progress, and when it comes back.
+async fn deferred_refresh(
+    db: &sea_orm::DatabaseConnection,
+    mock: &MockProvider,
+    batch: u64,
+) -> (bool, Duration) {
+    let payload = MetadataRefreshPayload {
+        media_ids: Vec::new(),
+        batch_size: Some(batch),
+    };
+    match metadata_refresh::run(&ctx(db, mock), payload).await {
+        Err(JobError::Deferred {
+            progressed,
+            resume_in: Some(resume_in),
+            ..
+        }) => (progressed, resume_in),
+        other => panic!("not deferred: {other:?}"),
+    }
+}
+
+/// A season fetch the rate limit stops leaves the show unchecked and its
+/// marks where they were, so the deferred run takes the show again, though
+/// its details are fresh by then, and announces the episode.
+#[tokio::test]
+async fn a_rate_limited_season_fetch_is_announced_by_the_deferred_run() {
+    let t = test_db!();
+    let db = &t.db;
+    let mock = MockProvider::default();
+    let (id, row, watcher) = watched_show(db, &mock, 1403).await;
+    db.execute_unprepared("UPDATE media SET episodes_checked_at = now() - interval '25 hours'")
+        .await
+        .unwrap();
+    let checked = |m: media::Model| m.episodes_checked_at;
+    let before = checked(catalog::find_by_ref(db, &id).await.unwrap().unwrap());
+
+    mock.script().seasons.get_mut(&id).unwrap()[0].push((3, days_ago(0)));
+    mock.script().seasons_down = Some(limited(60));
+    let (progressed, resume_in) = deferred_refresh(db, &mock, 10).await;
+    assert!(progressed, "its details were stored");
+    assert!(resume_in > Duration::from_secs(50), "{resume_in:?}");
+    let after = catalog::find_by_ref(db, &id).await.unwrap().unwrap();
+    assert_eq!((after.refresh_failures, checked(after)), (0, before));
+    let seasons = catalog::seasons_of(db, row.id).await.unwrap();
+    assert_eq!(seasons[0].announced_through, Some(2));
+
+    mock.script().seasons_down = None;
+    let report = metadata_refresh::run(&ctx(db, &mock), MetadataRefreshPayload::default())
+        .await
+        .unwrap();
+    assert_eq!((report.refreshed, report.notifications), (1, 1));
+    assert_eq!(announced(db, watcher).await, vec!["tmdb:show:1403:1:3"]);
+}
+
+/// While AniList refuses, its titles keep their place at the head of the
+/// queue, and TMDB's behind them are refreshed all the same, even when
+/// AniList's alone would fill the batch.
+#[tokio::test]
+async fn a_rate_limited_provider_does_not_hold_up_the_other() {
+    let t = test_db!();
+    let db = &t.db;
+    let mock = MockProvider::default();
+    let ids = |provider| [1, 2, 3].map(|n| MediaId::new(provider, MediaKind::Movie, n));
+    let (anilist, tmdb) = (ids(Provider::AniList), ids(Provider::Tmdb));
+    for id in anilist.iter().chain(&tmdb) {
+        service(db, &mock).ensure_in_catalog(id).await.unwrap();
+    }
+    // AniList's are the most overdue.
+    db.execute_unprepared(
+        "UPDATE media m SET fetched_at = now() - CASE r.provider
+             WHEN 'anilist' THEN interval '3 days' ELSE interval '2 days' END
+         FROM media_refs r WHERE r.media_id = m.id",
+    )
+    .await
+    .unwrap();
+    let fresh = async |id: &MediaId| {
+        let row = catalog::find_by_ref(db, id).await.unwrap().unwrap();
+        assert_eq!(row.refresh_failures, 0, "a rate limit is not a failure");
+        row.fetched_at.unwrap() > (chrono::Utc::now() - chrono::Duration::hours(1))
+    };
+
+    // A limit of hours: back in time for the next periodic refresh.
+    mock.set_down(Provider::AniList, Some(limited(6 * 3600)));
+    mock.script().calls = 0;
+    let (progressed, resume_in) = deferred_refresh(db, &mock, 2).await;
+    assert!(progressed);
+    let hour = Duration::from_secs(3600);
+    assert!(resume_in > hour / 2 && resume_in <= hour, "{resume_in:?}");
+    assert_eq!(mock.script().calls, 3, "AniList is asked once");
+    for id in &anilist {
+        assert!(!fresh(id).await, "{id}");
+    }
+    let mut refreshed = 0;
+    for id in &tmdb {
+        refreshed += usize::from(fresh(id).await);
+    }
+    assert_eq!(refreshed, 2, "the batch went to TMDB's titles");
+
+    // Both limited: back at the earlier of the two, with nothing done.
+    mock.set_down(Provider::Tmdb, Some(limited(60)));
+    let (progressed, resume_in) = deferred_refresh(db, &mock, 2).await;
+    assert!(!progressed);
+    assert!(resume_in <= Duration::from_secs(60), "{resume_in:?}");
+
+    // The limits have passed: the rest is refreshed.
+    mock.set_down(Provider::AniList, None);
+    mock.set_down(Provider::Tmdb, None);
+    let report = metadata_refresh::run(&ctx(db, &mock), MetadataRefreshPayload::default())
+        .await
+        .unwrap();
+    assert_eq!((report.refreshed, report.failed), (4, 0));
+}
+
 #[tokio::test]
 async fn a_baseline_without_season_fetches_falls_back_to_the_listed_count() {
     let t = test_db!();
     let db = &t.db;
     let mock = MockProvider::default();
-    mock.script().seasons_down = true;
+    mock.script().seasons_down = Some(unavailable());
     let (id, row, watcher) = watched_show(db, &mock, 1402).await;
     let seasons = catalog::seasons_of(db, row.id).await.unwrap();
     assert_eq!(seasons[0].announced_through, Some(2));
 
     // Only the episode that aired after the baseline is announced, not the
     // back catalogue the baseline could not fetch.
-    mock.script().seasons_down = false;
+    mock.script().seasons_down = None;
     mock.script().seasons.get_mut(&id).unwrap()[0].push((3, days_ago(0)));
     let report = metadata_refresh::run(
         &ctx(db, &mock),
@@ -358,7 +481,7 @@ async fn an_anilist_baseline_without_its_season_is_retried() {
     let mut season: Season = (1..=4).map(|n| (n, None)).collect();
     season.push((5, days_ago(-7)));
     season.extend((6..=8).map(|n| (n, None)));
-    mock.script().seasons_down = true;
+    mock.script().seasons_down = Some(unavailable());
     let (row, watcher) = watched(db, &mock, &id, season).await;
     // The baseline could not read the season, so it was not taken: no
     // mark at the listed total, and the title is still unchecked.
@@ -368,7 +491,7 @@ async fn an_anilist_baseline_without_its_season_is_retried() {
     assert!(stored.unwrap().episodes_checked_at.is_none());
 
     // The next refresh takes it, announcing nothing: 1-4 have aired.
-    mock.script().seasons_down = false;
+    mock.script().seasons_down = None;
     assert_eq!(refresh(db, &mock, &row).await.notifications, 0);
     let seasons = catalog::seasons_of(db, row.id).await.unwrap();
     assert_eq!(seasons[0].announced_through, Some(4));
