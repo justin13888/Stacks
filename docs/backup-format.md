@@ -234,16 +234,23 @@ file again logs nothing twice.
 
 No row is ever dropped. `total` always equals applied + skipped + unmatched
 + failed + pending_retry, and a failed row records its reason. When the
-metadata provider is down or rate-limiting, the import stops asking it at
-the first refusal: that row and every row after it wait as `pending_retry`,
-and the import goes back to `pending`. A run that settled rows comes back
-after 30 s without spending one of the job's 30 attempts, so a long list
-that keeps advancing is never given up on. A run that settled none spends
-one and backs off (30 s, doubling, capped at an hour): about a day of an
-outage. When the attempts run out the import is `failed`, its waiting rows
-are kept, and an administrator retrying the job resumes it. A stored file
-that no longer parses fails the import at once, with no completion
-notification.
+import cannot go on, the rows it has not settled count as `pending_retry`,
+and it goes back to `pending`, its `error` saying why:
+
+- **A provider's rate limit.** Each request waits up to five minutes for it.
+  Past that, the import stops asking, comes back when the provider allows
+  (at most a day later), and spends none of the job's 30 attempts.
+- **Its turn is over.** After five minutes the import lets the other queued
+  jobs run, then goes on. That spends no attempt either.
+- **The provider is down.** A run that settled rows first comes back after
+  30 s and spends no attempt. One that settled none spends one and backs off
+  (30 s, doubling, capped at an hour): about a day of an outage.
+
+A run that settled rows also gives the job all its attempts back, whatever
+stopped it, so a long list that keeps advancing is never given up on. When
+the attempts run out the import is `failed`, its waiting rows are kept, and
+an administrator retrying the job resumes it. A stored file that no longer
+parses fails the import at once, with no completion notification.
 
 Importing from Trakt, Letterboxd, AniList or Simkl is future work.
 

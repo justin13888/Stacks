@@ -5,6 +5,8 @@
 //! and what an already-matched row becomes are in `import_rows.rs`.
 
 mod common;
+#[path = "imports/limits.rs"]
+mod limits;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -15,7 +17,7 @@ use stacks_core::entity::enums::{
     ConflictStrategy, DatePrecision, EntryEventKind, EntryStatus, ImportOutcome, ImportSource,
     ImportStatus, JobStatus, PlaySource, RefProvider,
 };
-use stacks_core::entity::{entry_event, import_item, job};
+use stacks_core::entity::{entry_event, import, import_item, job, media};
 use stacks_core::import_export::ImportExportError;
 use stacks_core::import_export::import::ImportPipeline;
 use stacks_core::import_export::import::apply::Unapplied;
@@ -56,10 +58,10 @@ struct Script {
     searches: HashMap<String, Vec<MediaId>>,
     /// Queries whose search the provider rejects outright.
     broken: HashSet<String>,
-    /// Every call fails with this, while set.
+    /// Every call fails with this, while set, once `budget` has run out.
     down: Option<MetadataErrorKind>,
-    /// When set, this many more calls answer; every one after is
-    /// rate-limited.
+    /// When set, this many more calls answer; every one after fails with
+    /// `down`, or else is rate-limited.
     budget: Option<usize>,
     /// Every call the provider was asked to make.
     calls: usize,
@@ -133,15 +135,14 @@ impl Mock {
     fn check(&self, provider: Provider, op: Operation) -> Result<(), MetadataError> {
         let mut s = self.script();
         s.calls += 1;
-        if let Some(left) = s.budget.as_mut() {
-            if *left == 0 {
-                return Err(MetadataError::new(
-                    provider,
-                    op,
-                    MetadataErrorKind::RateLimited { retry_after: None },
-                ));
+        if let Some(left) = s.budget {
+            if left == 0 {
+                let limited = MetadataErrorKind::RateLimited { retry_after: None };
+                let kind = s.down.clone().unwrap_or(limited);
+                return Err(MetadataError::new(provider, op, kind));
             }
-            *left -= 1;
+            s.budget = Some(left - 1);
+            return Ok(());
         }
         match &s.down {
             Some(kind) => Err(MetadataError::new(provider, op, kind.clone())),
@@ -541,10 +542,7 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
         [Applied, Applied, Applied, Unmatched, Applied, Failed]
     );
     assert_accounted(&t.db, ada.id, import_id).await;
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Completed);
 
     // Evangelion: by AniList's link, with everything MAL said.
@@ -633,10 +631,7 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
     assert_eq!(hellsing.entry.score, Some(60));
     assert_eq!(hellsing.media.id, media.id);
     assert_eq!(hellsing.progress.unwrap().current_run_episodes, 4);
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!((imp.applied_count, imp.unmatched_count), (5, 0));
     assert_accounted(&t.db, ada.id, import_id).await;
 
@@ -857,10 +852,7 @@ async fn a_low_confidence_match_is_re_pointed_and_an_unmatched_row_skipped() {
         unmatched
     );
     assert_eq!(pipe.skip_item(import_id, 2).await.unwrap(), skipped);
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(
         (imp.applied_count, imp.skipped_count, imp.unmatched_count),
         (1, 1, 0)
@@ -1307,10 +1299,7 @@ async fn an_import_during_an_outage_completes_later_without_losing_rows() {
             .all(|r| r.outcome == ImportOutcome::PendingRetry)
     );
     assert!(items.iter().all(|r| r.error.is_some()));
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Pending);
     assert!(imp.error.as_deref().unwrap().contains("waiting"));
     assert_accounted(&t.db, ada.id, import_id).await;
@@ -1336,19 +1325,14 @@ async fn an_import_during_an_outage_completes_later_without_losing_rows() {
 
     // The backoff passes; AniList is back.
     mock.set_down(None);
-    t.db.execute_unprepared("UPDATE jobs SET run_at = now()")
-        .await
-        .unwrap();
+    make_due(&t.db).await;
     assert_eq!(runner.run_once().await.unwrap(), 1);
     use ImportOutcome::*;
     assert_eq!(
         outcomes(&rows(&t.db, import_id).await),
         [Applied, Applied, Applied, Unmatched, Applied, Failed]
     );
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Completed);
     assert_eq!(imp.error, None);
     assert_accounted(&t.db, ada.id, import_id).await;
@@ -1462,6 +1446,19 @@ async fn a_completed_row_without_a_finish_date_leaves_it_empty() {
     assert_eq!(runs[0].completed_precision, None);
 }
 
+async fn find(db: &sea_orm::DatabaseConnection, user: Uuid, id: Uuid) -> import::Model {
+    pipeline::find_for_user(db, user, id)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn make_due(db: &sea_orm::DatabaseConnection) {
+    db.execute_unprepared("UPDATE jobs SET run_at = now()")
+        .await
+        .unwrap();
+}
+
 /// The import job of `import_id`.
 async fn import_job(db: &sea_orm::DatabaseConnection) -> job::Model {
     job::Entity::find()
@@ -1470,99 +1467,6 @@ async fn import_job(db: &sea_orm::DatabaseConnection) -> job::Model {
         .await
         .unwrap()
         .unwrap()
-}
-
-/// Under a rate limit the job stops asking at the first refusal, every row
-/// after it waits, and a run that settled rows does not spend an attempt;
-/// one that settled none does. When the attempts run out the import says
-/// it failed, and retrying the job resumes it.
-#[tokio::test]
-async fn a_rate_limited_import_keeps_its_attempts_while_it_progresses() {
-    let t = test_db!();
-    let ada = common::user(&t.db).await;
-    let mock = Mock::scripted();
-    let import_id = submit(
-        &t.db,
-        ada.id,
-        ImportSource::MalXml,
-        &fixture("mal-animelist.xml"),
-        ConflictStrategy::Skip,
-    )
-    .await;
-    let runner = JobRunner::new(JobContext {
-        db: t.db.clone(),
-        metadata: Arc::new(mock.clone()),
-    });
-
-    // Enough for the first row (its MAL lookup and its details), then 429s.
-    mock.script().budget = Some(2);
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    let items = rows(&t.db, import_id).await;
-    use ImportOutcome::*;
-    assert_eq!(
-        outcomes(&items),
-        [
-            Applied,
-            PendingRetry,
-            PendingRetry,
-            PendingRetry,
-            PendingRetry,
-            PendingRetry
-        ]
-    );
-    assert_eq!(
-        mock.script().calls,
-        3,
-        "nothing is asked after the first refusal"
-    );
-    assert_accounted(&t.db, ada.id, import_id).await;
-    let queued = import_job(&t.db).await;
-    assert_eq!(queued.status, JobStatus::Pending);
-    assert_eq!(
-        queued.attempts, 0,
-        "a run that progressed is not an attempt"
-    );
-    assert!(queued.run_at.to_utc() > chrono::Utc::now());
-
-    // Still refused: no progress, so that run is an attempt.
-    t.db.execute_unprepared("UPDATE jobs SET run_at = now()")
-        .await
-        .unwrap();
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    assert_eq!(import_job(&t.db).await.attempts, 1);
-
-    // The last attempt is spent without progress: the job fails, and so does
-    // the import, rather than sit pending saying it will retry.
-    t.db.execute_unprepared("UPDATE jobs SET run_at = now(), attempts = max_attempts - 1")
-        .await
-        .unwrap();
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    let failed = import_job(&t.db).await;
-    assert_eq!(failed.status, JobStatus::Failed);
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(imp.status, ImportStatus::Failed);
-    assert!(imp.error.as_deref().unwrap().contains("gave up"));
-    assert_accounted(&t.db, ada.id, import_id).await;
-
-    // Retrying the job resumes the waiting rows.
-    mock.script().budget = None;
-    stacks_core::jobs::repo::retry_job(&t.db, failed.id)
-        .await
-        .unwrap();
-    assert_eq!(runner.run_once().await.unwrap(), 1);
-    assert_eq!(
-        outcomes(&rows(&t.db, import_id).await),
-        [Applied, Applied, Applied, Unmatched, Applied, Failed]
-    );
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!((imp.status, imp.error), (ImportStatus::Completed, None));
-    assert_eq!(import_job(&t.db).await.status, JobStatus::Completed);
 }
 
 /// A stored file that no longer parses fails the import for good: the job
@@ -1588,10 +1492,7 @@ async fn an_import_whose_file_no_longer_parses_fails_without_a_completion_notice
         metadata: Arc::new(mock.clone()),
     });
     assert_eq!(runner.run_once().await.unwrap(), 1);
-    let imp = pipeline::find_for_user(&t.db, ada.id, import_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let imp = find(&t.db, ada.id, import_id).await;
     assert_eq!(imp.status, ImportStatus::Failed);
     assert!(imp.error.is_some());
     assert_eq!(import_job(&t.db).await.status, JobStatus::Completed);

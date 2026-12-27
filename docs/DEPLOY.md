@@ -463,6 +463,13 @@ secret. It is for trying Stacks and for the e2e suite only; never expose it.
   sign in again.
 - **Everyone is rate-limited together.** Raise `WW_TRUSTED_PROXY_HOPS` to the
   number of proxies in front of the API.
+- **An import is slow, or waits.** TMDB and AniList each limit how many
+  requests an address may make, and AniList's limit is often 30 a minute, so
+  a MyAnimeList list takes about eleven minutes per hundred titles. Stacks
+  sends every request to a provider through one limiter that follows what the
+  provider reports, lets searches and pages go before imports, and waits out
+  a refusal without failing the import. The import page says when it goes on.
+  Each API process keeps its own count, so run one per public address.
 - **Titles show "may be out of date".** A metadata provider is failing; see
   `stacks_metadata_errors_total` and the API log. The library keeps working.
 - **`stacks-api` stays unhealthy.** `docker compose logs stacks-api`; a

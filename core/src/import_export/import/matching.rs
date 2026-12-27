@@ -28,9 +28,11 @@
 //!
 //! A provider that is down or rate-limiting makes the row
 //! [`Resolution::Retry`], never unmatched or failed: the import job comes
-//! back to it.
+//! back to it. A title a row names outright is stored as a placeholder while
+//! the provider is down, but never because of its rate limit.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
@@ -47,6 +49,10 @@ use crate::media::{
     Provider, catalog,
 };
 use uuid::Uuid;
+
+mod score;
+
+pub use score::confidence;
 
 /// The confidence at or above which a title search matches on its own: an
 /// exact title needs at least one fact (kind, year, episode count) to agree
@@ -95,7 +101,12 @@ pub enum Resolution {
     /// No title is certain; the candidates are the best guesses, best first.
     Unmatched(Vec<Candidate>),
     /// The provider could not answer now; try the row again later.
-    Retry(String),
+    Retry {
+        why: String,
+        /// How long the provider asks to wait, when it is only its rate
+        /// limit; `None` when it is down.
+        limited: Option<Duration>,
+    },
     /// The row cannot be matched for a reason retrying will not change.
     Failed(String),
 }
@@ -107,6 +118,21 @@ fn transient(e: &MetadataError) -> bool {
         e.kind,
         MetadataErrorKind::Unavailable(_) | MetadataErrorKind::RateLimited { .. }
     )
+}
+
+/// How long to leave a rate limit that names no time.
+const UNNAMED_WAIT: Duration = Duration::from_secs(30);
+
+/// The row waits for a [`transient`] failure to pass.
+fn retry(e: &MetadataError) -> Resolution {
+    let limited = match e.kind {
+        MetadataErrorKind::RateLimited { retry_after } => Some(retry_after.unwrap_or(UNNAMED_WAIT)),
+        _ => None,
+    };
+    Resolution::Retry {
+        why: e.to_string(),
+        limited,
+    }
 }
 
 /// Matches the rows of one user's imports.
@@ -172,7 +198,7 @@ impl Matcher {
                 None => match self.probe_tmdb_kind(tmdb_id).await {
                     Ok(Some(k)) => k,
                     Ok(None) => return Ok(Resolution::Unmatched(Vec::new())),
-                    Err(e) if transient(&e) => return Ok(Resolution::Retry(e.to_string())),
+                    Err(e) if transient(&e) => return Ok(retry(&e)),
                     Err(e) => return Err(e.to_string()),
                 },
             };
@@ -191,7 +217,7 @@ impl Matcher {
                     }
                     return Ok(resolution);
                 }
-                Err(e) if transient(&e) => return Ok(Resolution::Retry(e.to_string())),
+                Err(e) if transient(&e) => return Ok(retry(&e)),
                 // Not linked, or the provider cannot look it up: try the title.
                 Err(e) => tracing::debug!(mal, error = %e, "no AniList link for a MAL id"),
             }
@@ -208,7 +234,7 @@ impl Matcher {
         };
         let page = match self.metadata.search(provider, title, 1).await {
             Ok(p) => p,
-            Err(e) if transient(&e) => return Ok(Resolution::Retry(e.to_string())),
+            Err(e) if transient(&e) => return Ok(retry(&e)),
             Err(e) => return Err(e.to_string()),
         };
         let mut scored: Vec<(f32, MediaWithUserState)> = page
@@ -241,8 +267,9 @@ impl Matcher {
             return Ok(Resolution::Unmatched(candidates(&scored)));
         }
         let id = MediaId::parse(&item.cameo_media_id).map_err(|e| e.to_string())?;
-        let row = match self.media().ensure_in_catalog(&id).await {
+        let row = match self.media().ensure_unless_limited(&id).await {
             Ok(row) => row,
+            Err(MediaError::Metadata(e)) if transient(&e) => return Ok(retry(&e)),
             Err(MediaError::NotFound(_)) => return Ok(Resolution::Unmatched(candidates(&scored))),
             Err(e) => return Err(e.to_string()),
         };
@@ -310,7 +337,8 @@ impl Matcher {
 
     /// The catalog row for an id the row names.
     async fn catalog(&self, id: &MediaId, confidence: f32) -> Result<Resolution, String> {
-        match self.media().ensure_in_catalog(id).await {
+        match self.media().ensure_unless_limited(id).await {
+            Err(MediaError::Metadata(e)) if transient(&e) => Ok(retry(&e)),
             Ok(row) => Ok(Resolution::Matched {
                 media: Box::new(row),
                 confidence,
@@ -362,174 +390,4 @@ pub fn stored_candidates(stored: Option<serde_json::Value>) -> Vec<Candidate> {
     stored
         .and_then(|c| serde_json::from_value(c).ok())
         .unwrap_or_default()
-}
-
-/// How sure a search result is the row's title, 0–1.
-///
-/// The title counts for 70% (the best normalised similarity against the
-/// result's title and original title); agreement on the year, the kind and
-/// the episode count for 10% each. What either side does not know counts
-/// half, so a perfect title with nothing else known is 0.85 and is not
-/// matched on its own.
-pub fn confidence(entry: &ImportEntry, item: &MediaWithUserState, episodes: Option<i32>) -> f32 {
-    let wanted = entry.title.as_deref().map(normalise).unwrap_or_default();
-    let title = [Some(item.title.as_str()), item.original_title.as_deref()]
-        .into_iter()
-        .flatten()
-        .map(|t| similarity(&wanted, &normalise(t)))
-        .fold(0.0_f32, f32::max);
-    let agree = |known: Option<bool>| match known {
-        Some(true) => 1.0,
-        Some(false) => 0.0,
-        None => 0.5,
-    };
-    let year = match (entry.year, item.year) {
-        (Some(a), Some(b)) if a == b => 1.0,
-        (Some(a), Some(b)) if (a - b).abs() == 1 => 0.5,
-        (Some(_), Some(_)) => 0.0,
-        _ => 0.5,
-    };
-    let kind = agree(entry.kind.map(|k| k == item.kind));
-    let eps = agree(
-        entry
-            .total_episodes
-            .zip(episodes.filter(|n| *n > 0))
-            .map(|(a, b)| a == b),
-    );
-    0.7 * title + 0.1 * year + 0.1 * kind + 0.1 * eps
-}
-
-/// Lower-case, every run of non-alphanumerics one space, trimmed.
-fn normalise(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut gap = false;
-    for c in s.chars().flat_map(char::to_lowercase) {
-        if c.is_alphanumeric() {
-            if gap && !out.is_empty() {
-                out.push(' ');
-            }
-            out.push(c);
-            gap = false;
-        } else {
-            gap = true;
-        }
-    }
-    out
-}
-
-/// 1 − the Levenshtein distance over the longer length, by characters.
-fn similarity(a: &str, b: &str) -> f32 {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let longest = a.len().max(b.len());
-    if longest == 0 {
-        return 0.0;
-    }
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0; b.len() + 1];
-    for (i, ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    1.0 - prev[b.len()] as f32 / longest as f32
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::entity::enums::Category;
-
-    fn item(title: &str, year: Option<i32>, kind: MediaKind) -> MediaWithUserState {
-        MediaWithUserState {
-            cameo_media_id: "anilist:show:1".into(),
-            title: title.into(),
-            original_title: None,
-            romaji_title: None,
-            kind,
-            category: Category::Anime,
-            year,
-            overview: None,
-            poster_url: None,
-            backdrop_url: None,
-            genres: Vec::new(),
-            rating: None,
-            episode_count: None,
-            watch_status: None,
-            rewatching: false,
-            score: None,
-            is_favorite: false,
-        }
-    }
-
-    fn row(
-        title: &str,
-        year: Option<i32>,
-        kind: Option<MediaKind>,
-        eps: Option<i32>,
-    ) -> ImportEntry {
-        ImportEntry {
-            source: "mal".into(),
-            title: Some(title.into()),
-            year,
-            kind,
-            total_episodes: eps,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn titles_compare_after_normalising() {
-        assert_eq!(
-            normalise("  Shingeki no Kyojin: Season 2!! "),
-            "shingeki no kyojin season 2"
-        );
-        assert!((similarity("cowboy bebop", "cowboy bebop") - 1.0).abs() < f32::EPSILON);
-        assert!(similarity("cowboy bebop", "cowboy bebop tengoku no tobira") < 0.5);
-        assert_eq!(similarity("", ""), 0.0);
-    }
-
-    #[test]
-    fn an_exact_title_with_agreeing_facts_auto_matches() {
-        let r = row("Cowboy Bebop", Some(1998), Some(MediaKind::Show), Some(26));
-        let c = confidence(
-            &r,
-            &item("Cowboy Bebop", Some(1998), MediaKind::Show),
-            Some(26),
-        );
-        assert!(c >= AUTO_MATCH, "{c}");
-        // Unknown year and episodes: still enough with the kind agreeing.
-        let r = row("Cowboy Bebop", None, Some(MediaKind::Show), None);
-        assert!(confidence(&r, &item("Cowboy Bebop", None, MediaKind::Show), None) >= AUTO_MATCH);
-    }
-
-    #[test]
-    fn disagreement_keeps_a_row_unmatched() {
-        let r = row("Cowboy Bebop", None, Some(MediaKind::Show), Some(26));
-        // The movie of the same name.
-        let c = confidence(
-            &r,
-            &item("Cowboy Bebop", Some(2001), MediaKind::Movie),
-            Some(1),
-        );
-        assert!(c < AUTO_MATCH, "{c}");
-        // A different title.
-        let c = confidence(&r, &item("Trigun", None, MediaKind::Show), Some(26));
-        assert!(c < 0.6, "{c}");
-        // Nothing but the title known.
-        let bare = row("Cowboy Bebop", None, None, None);
-        let c = confidence(&bare, &item("Cowboy Bebop", None, MediaKind::Show), None);
-        assert!(c < AUTO_MATCH, "{c}");
-    }
-
-    #[test]
-    fn the_original_title_counts_too() {
-        let r = row("Shingeki no Kyojin", None, Some(MediaKind::Show), None);
-        let mut i = item("Attack on Titan", None, MediaKind::Show);
-        i.original_title = Some("Shingeki no Kyojin".into());
-        assert!(confidence(&r, &i, None) >= AUTO_MATCH);
-    }
 }

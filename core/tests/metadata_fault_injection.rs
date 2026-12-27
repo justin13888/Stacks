@@ -119,6 +119,7 @@ fn settings(tmdb: &str, anilist: &str) -> ProviderSettings {
         connect_timeout: Duration::from_millis(300),
         request_timeout: Duration::from_millis(500),
         call_deadline: Duration::from_secs(5),
+        background_patience: Duration::from_secs(5),
         retry: RetrySettings {
             max_retries: 0,
             base_delay: Duration::from_millis(10),
@@ -126,7 +127,6 @@ fn settings(tmdb: &str, anilist: &str) -> ProviderSettings {
         },
         tmdb_rate: unlimited,
         anilist_rate: unlimited,
-        anilist_extras_rate: unlimited,
         breaker: BreakerConfig {
             failure_threshold: 1_000,
             cooldown: Duration::from_secs(60),
@@ -385,12 +385,12 @@ async fn every_operation_classifies_every_fault() {
             .respond_with(fault.response.clone())
             .mount(&anilist)
             .await;
-        let p = adapter(&settings(&tmdb.uri(), &anilist.uri()));
-
         for op in Op::all() {
             if fault.only.is_some_and(|only| !only(op)) {
                 continue;
             }
+            // Of its own, or one operation's refusal would hold up the next.
+            let p = adapter(&settings(&tmdb.uri(), &anilist.uri()));
             drain();
             let started = Instant::now();
             let result = op.run(&p).await;
@@ -681,14 +681,14 @@ async fn the_rate_limit_paces_requests() {
 }
 
 /// Stacks' own AniList queries (here the episode count a season read
-/// makes) are paced too, though cameo's limiter never sees them.
+/// makes) are paced too.
 #[tokio::test]
 async fn the_rate_limit_paces_stacks_own_anilist_queries() {
     let _serial = serial().await;
     let tmdb = MockServer::start().await;
     let anilist = MockServer::start().await;
     let mut s = settings(&tmdb.uri(), &anilist.uri());
-    s.anilist_extras_rate = RateSettings {
+    s.anilist_rate = RateSettings {
         max_requests: 2,
         per: Duration::from_secs(1),
     };
@@ -728,7 +728,7 @@ async fn waiting_for_an_anilist_slot_is_outside_the_deadline() {
     let anilist = MockServer::start().await;
     let mut s = settings(&tmdb.uri(), &anilist.uri());
     s.call_deadline = Duration::from_millis(900);
-    s.anilist_extras_rate = RateSettings {
+    s.anilist_rate = RateSettings {
         max_requests: 1,
         per: Duration::from_millis(700),
     };
@@ -761,7 +761,7 @@ async fn an_anilist_slot_beyond_the_deadline_is_refused_as_rate_limited() {
     let tmdb = MockServer::start().await;
     let anilist = MockServer::start().await;
     let mut s = settings(&tmdb.uri(), &anilist.uri());
-    s.anilist_extras_rate = RateSettings {
+    s.anilist_rate = RateSettings {
         max_requests: 1,
         per: Duration::from_secs(60),
     };

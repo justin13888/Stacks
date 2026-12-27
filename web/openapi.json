@@ -31623,7 +31623,7 @@
             "maximum": 2147483647.0,
             "minimum": -2147483648.0,
             "format": "int32",
-            "description": "Rows waiting for the metadata provider, which the import retries."
+            "description": "Rows the import has yet to settle."
           }
         },
         "type": "object",
@@ -31672,7 +31672,7 @@
               "string",
               "null"
             ],
-            "description": "Why the import failed, when it did."
+            "description": "Why the import failed, or why it is not done yet."
           },
           "created_at": {
             "type": "string",
@@ -31932,6 +31932,57 @@
         ],
         "description": "One page of a collection."
       },
+      "ImportWait": {
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/MetadataSource"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the import goes on."
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "until"
+        ],
+        "description": "A metadata provider's rate limit an import waits for."
+      },
+      "ImportProgress": {
+        "properties": {
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportWait"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rate limit the import waits for now; `null` when it is not held\nback."
+          },
+          "rows_per_minute": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Rows settled a minute lately; `null` until that can be told."
+          },
+          "seconds_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "About how long the rows left take at that pace."
+          }
+        },
+        "type": "object",
+        "description": "How an unfinished import is getting on."
+      },
       "ImportOutcome": {
         "type": "string",
         "enum": [
@@ -32108,6 +32159,17 @@
           }
         ],
         "properties": {
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it is getting on; `null` once it is done."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ImportItem"

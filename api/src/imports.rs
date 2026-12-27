@@ -22,8 +22,7 @@ use kynos::response::codec::multipart::IntoPart;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use stacks_core::entity::enums::{
-    ConflictStrategy as CoreStrategy, ImportOutcome as CoreOutcome, ImportSource as CoreSource,
-    ImportStatus as CoreStatus,
+    ImportOutcome as CoreOutcome, ImportSource as CoreSource, ImportStatus as CoreStatus,
 };
 use stacks_core::entity::{import, import_item};
 use stacks_core::import_export::backup::{self, restore};
@@ -41,6 +40,12 @@ use crate::ids::TitleRef;
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::{Internal, TitleNotFound};
 use crate::security::{Caller, Reader, Writer};
+
+mod progress;
+mod strategy;
+
+pub use progress::{ImportProgress, ImportWait};
+pub use strategy::ConflictStrategy;
 
 /// Imports into the caller's library.
 #[derive(Tag)]
@@ -79,40 +84,6 @@ impl From<CoreSource> for ImportSource {
             CoreSource::MalXml => Self::MalXml,
             CoreSource::MalJson => Self::MalJson,
             CoreSource::TmdbJson => Self::TmdbJson,
-        }
-    }
-}
-
-/// What an import does to a title already in the library.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Schema, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ConflictStrategy {
-    /// Leave it as it is.
-    #[default]
-    Skip,
-    /// Replace its status, score, notes, favourite flag and first run's
-    /// dates with the row's, where the row has them.
-    Overwrite,
-    /// Fill in only what the library lacks.
-    Merge,
-}
-
-impl From<ConflictStrategy> for CoreStrategy {
-    fn from(s: ConflictStrategy) -> Self {
-        match s {
-            ConflictStrategy::Skip => Self::Skip,
-            ConflictStrategy::Overwrite => Self::Overwrite,
-            ConflictStrategy::Merge => Self::Merge,
-        }
-    }
-}
-
-impl From<CoreStrategy> for ConflictStrategy {
-    fn from(s: CoreStrategy) -> Self {
-        match s {
-            CoreStrategy::Skip => Self::Skip,
-            CoreStrategy::Overwrite => Self::Overwrite,
-            CoreStrategy::Merge => Self::Merge,
         }
     }
 }
@@ -204,7 +175,7 @@ pub struct ImportCounts {
     pub skipped: i32,
     pub unmatched: i32,
     pub failed: i32,
-    /// Rows waiting for the metadata provider, which the import retries.
+    /// Rows the import has yet to settle.
     pub pending_retry: i32,
 }
 
@@ -220,7 +191,7 @@ pub struct Import {
     /// The uploaded file's size in bytes.
     pub size: i64,
     pub counts: ImportCounts,
-    /// Why the import failed, when it did.
+    /// Why the import failed, or why it is not done yet.
     pub error: Option<String>,
     pub created_at: jiff::Timestamp,
     pub started_at: Option<jiff::Timestamp>,
@@ -427,6 +398,8 @@ pub struct ResolvedImportItem {
 pub struct ImportDetail {
     #[serde(flatten)]
     pub import: Import,
+    /// How it is getting on; `null` once it is done.
+    pub progress: Option<ImportProgress>,
     /// Empty until the worker has read the file.
     pub items: Vec<ImportItem>,
 }
@@ -609,6 +582,7 @@ async fn get_import(
     Auth(caller): Reader,
     Path(path): Path<ImportPath>,
     Inject(db): Inject<DatabaseConnection>,
+    Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<ImportDetail>, ImportError> {
     let caller = Caller::from(caller);
     let found = own_import(&db, caller.id(), path.id).await?;
@@ -617,6 +591,8 @@ async fn get_import(
         .map_err(Internal::log)?;
     let matched: Vec<_> = rows.iter().filter_map(|(_, m)| m.clone()).collect();
     let summaries = snapshot_summaries(&db, caller.id(), &matched).await?;
+    let items_read = rows.iter().map(|(item, _)| item);
+    let progress = ImportProgress::of(&found, items_read, &*metadata, chrono::Utc::now());
     let items = rows
         .into_iter()
         .map(|(item, _): (import_item::Model, _)| {
@@ -628,6 +604,7 @@ async fn get_import(
         .collect();
     Ok(Json(ImportDetail {
         import: Import::from(&found),
+        progress,
         items,
     }))
 }

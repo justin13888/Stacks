@@ -16,8 +16,11 @@ use super::{JobContext, JobError};
 /// (so concurrent runners never share a job) and runs them sequentially.
 /// Failures are rescheduled with exponential backoff, or marked permanently
 /// failed once `max_attempts` is exhausted. A [`JobError::Deferred`] run that
-/// made progress comes back after the base backoff without spending an
-/// attempt.
+/// made progress, or that says when to come back, spends no attempt.
+///
+/// Jobs call the metadata provider through its background handle
+/// ([`MetadataProvider::background`](crate::media::MetadataProvider::background)),
+/// so they give way to the requests people wait for.
 pub struct JobRunner {
     ctx: JobContext,
     retention: JobsConfig,
@@ -37,14 +40,17 @@ const BATCH: u64 = 16;
 /// Cap on the per-failure backoff (1 hour).
 const MAX_BACKOFF_SECS: i64 = 3600;
 
+/// The furthest off a deferred job may put itself (1 day), whatever a
+/// provider asked for.
+const MAX_DEFERRAL_SECS: i64 = 24 * 3600;
+
 /// Base backoff in seconds — doubled on each subsequent attempt.
 const BASE_BACKOFF_SECS: i64 = 30;
 
 /// A job still `running` this long after it was claimed is presumed
 /// abandoned by a worker that stopped (a restart or crash mid-run) and is
-/// reclaimed. It is far above any legitimate run — a large import paced by
-/// the provider rate limits is the longest — so a live job is never run
-/// twice in practice.
+/// reclaimed. It is far above any legitimate run (a long import hands its
+/// turn on every few minutes), so a live job is never run twice in practice.
 pub const STALE_RUNNING_AFTER_SECS: i64 = 6 * 60 * 60;
 
 /// How often the runner queues a `metadata_refresh` batch.
@@ -56,7 +62,10 @@ pub const PRUNE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 impl JobRunner {
     /// A runner keeping finished jobs for [`JobsConfig::default`]'s
     /// retention; [`Self::with_retention`] sets the configured one.
-    pub fn new(ctx: JobContext) -> Self {
+    pub fn new(mut ctx: JobContext) -> Self {
+        if let Some(background) = ctx.metadata.background() {
+            ctx.metadata = background;
+        }
         Self {
             ctx,
             retention: JobsConfig::default(),
@@ -238,13 +247,28 @@ impl JobRunner {
                 repo::mark_completed(&self.ctx.db, job.id).await?;
                 Ok(())
             }
-            // Progress: back soon, and this run is not counted as an attempt.
+            // Handing on its turn, or waiting for a rate limit, is no failure.
+            Err(JobError::Deferred {
+                reason,
+                progressed,
+                resume_in: Some(resume_in),
+            }) => {
+                // Whole seconds, rounded up: never back before the limit is.
+                let secs = resume_in.as_millis().div_ceil(1000);
+                let secs = i64::try_from(secs)
+                    .unwrap_or(i64::MAX)
+                    .min(MAX_DEFERRAL_SECS);
+                tracing::info!(job_id = %job.id, %reason, resume_in_secs = secs, "job deferred");
+                repo::defer(&self.ctx.db, job.id, secs, reason, progressed).await?;
+                Ok(())
+            }
+            // Progress before an outage: back soon.
             Err(
                 e @ JobError::Deferred {
                     progressed: true, ..
                 },
             ) => {
-                repo::defer(&self.ctx.db, job.id, BASE_BACKOFF_SECS, e.to_string()).await?;
+                repo::defer(&self.ctx.db, job.id, BASE_BACKOFF_SECS, e.to_string(), true).await?;
                 Err(e)
             }
             Err(e) => {

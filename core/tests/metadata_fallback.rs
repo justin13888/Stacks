@@ -45,8 +45,8 @@ struct Script {
     titles: HashMap<MediaId, String>,
     /// Seasons of each show.
     seasons: HashMap<MediaId, Vec<Season>>,
-    /// Season fetches fail while title details still succeed.
-    seasons_down: bool,
+    /// Season fetches fail with this while title details still succeed.
+    seasons_down: Option<MetadataErrorKind>,
     calls: usize,
 }
 
@@ -186,11 +186,11 @@ impl MetadataProvider for MockProvider {
         Box::pin(async move {
             self.check(id.provider, Operation::Season)?;
             let s = self.script();
-            if s.seasons_down {
+            if let Some(kind) = &s.seasons_down {
                 return Err(MetadataError::new(
                     id.provider,
                     Operation::Season,
-                    unavailable(),
+                    kind.clone(),
                 ));
             }
             let eps = s
@@ -579,7 +579,7 @@ async fn stale_selection_backs_off_failing_titles() {
     ))
     .await
     .unwrap();
-    let due: Vec<_> = catalog::stale_snapshots(db, metadata_refresh::FRESH_FOR_SECS, 10)
+    let due: Vec<_> = catalog::stale_snapshots(db, metadata_refresh::FRESH_FOR_SECS, 10, &[])
         .await
         .unwrap()
         .into_iter()
@@ -597,7 +597,7 @@ async fn stale_selection_backs_off_failing_titles() {
     ))
     .await
     .unwrap();
-    let due = catalog::stale_snapshots(db, metadata_refresh::FRESH_FOR_SECS, 10)
+    let due = catalog::stale_snapshots(db, metadata_refresh::FRESH_FOR_SECS, 10, &[])
         .await
         .unwrap();
     assert_eq!(due.len(), 2);
