@@ -291,3 +291,24 @@ fn a_movie_is_watched_once_on_the_day_it_was_finished() {
     assert_eq!(undated.logs, 1);
     assert_eq!(undated.writes.watched_at, None);
 }
+
+#[test]
+fn a_file_whose_own_dates_are_reversed_has_neither_used() {
+    let entry = ImportEntry {
+        started: Some(told(2024, 3, 2)),
+        completed: Some(told(2024, 3, 1)),
+        ..file()
+    };
+    for choices in [Choices::new(), all(Side::File)] {
+        let plan = show(None, &entry, &choices);
+        assert_eq!((plan.result.started, plan.result.completed), (None, None));
+        assert_eq!(
+            field(&plan, PlanField::Started),
+            Some((Side::Library, true))
+        );
+    }
+    // Either one alone is a date like any other.
+    let finish = Choices::from([(PlanField::Started, Side::Library)]);
+    let plan = show(None, &entry, &finish);
+    assert_eq!(plan.result.completed, Some(on(2024, 3, 1)));
+}

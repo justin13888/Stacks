@@ -274,8 +274,8 @@ keeps its counters in memory, which suits one API process.
 ### Notifications
 
 Stacks can tell a user that a new episode is out or that their import
-finished. You choose how: over Matrix, by email, both, or neither. Users
-choose only which events they hear about, under Settings → Notifications;
+is ready to review. You choose how: over Matrix, by email, both, or neither.
+Users choose only which events they hear about, under Settings → Notifications;
 every event starts off. With neither channel configured, that page says so
 and offers nothing.
 
@@ -360,8 +360,7 @@ rooms and room aliases, which homeservers allow by default.
 
 **Messages are not end-to-end encrypted.** The homeservers taking part can
 read them: which show has a new episode, and how many titles an import
-brought in. This holds even on a
-homeserver that encrypts new rooms by default
+matched. This holds even on a homeserver that encrypts new rooms by default
 (`encryption_enabled_by_default_for_room_type` in Synapse): the bot does not
 encrypt what it writes.
 
@@ -541,6 +540,16 @@ docker compose pull && docker compose up -d
   switched on stay on. `WW_NOTIFICATION_ALLOWED_HOSTS` no longer does
   anything. Set up [Notifications](#notifications), then have users sign out
   and in once so Stacks learns their addresses.
+- **Imports.** The version that made an import a plan to adopt changes ones
+  already uploaded. A finished import counts as adopted, and what it did
+  stays; upload the file again to place a row it left unmatched. One still
+  pending or running, or that failed, had been changing the library row by
+  row: those changes stay too, its rows go into the plan, and nothing more
+  is applied until its owner adopts it. Titles it had already written show
+  no difference. A failed one can be adopted once an administrator has
+  retried its job; uploading the file again does as well. A row it had
+  skipped because the title was in the library is planned like the others,
+  and the choice between skip, overwrite and merge is gone.
 - Versions follow semantic versioning; read the release notes
   ([CHANGELOG.md](https://github.com/justin13888/Stacks/blob/master/CHANGELOG.md)) before a minor upgrade while Stacks is
   0.x.

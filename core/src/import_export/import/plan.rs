@@ -30,7 +30,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +38,10 @@ use crate::import_export::models::{ImportDate, ImportEntry};
 use crate::library::patch::check_run_order;
 use crate::library::{EntryPatch, RunDate, RunPatch};
 use crate::patch::Patch;
+
+mod held;
+
+pub use held::{Held, HeldRun, Snapshot};
 
 /// A part of a library entry a row can fill in or change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -87,46 +90,6 @@ pub enum Side {
 
 /// The fields the user decided. The others follow the rule.
 pub type Choices = BTreeMap<PlanField, Side>;
-
-/// A run the library holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HeldRun {
-    pub number: i32,
-    pub started: Option<RunDate>,
-    pub completed: Option<RunDate>,
-}
-
-/// Everything the library holds for a title that a plan depends on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Held {
-    pub trashed: bool,
-    pub status: EntryStatus,
-    pub score: Option<i16>,
-    pub favourite: bool,
-    pub notes: Option<String>,
-    /// In order; the last is the current one.
-    pub runs: Vec<HeldRun>,
-    /// The `(season, episode)`s with a live play in the current run.
-    pub watched: BTreeSet<(i32, i32)>,
-    /// Whether the current run has a live play.
-    pub played: bool,
-    /// Whether any run has one.
-    pub ever_played: bool,
-    pub tags: BTreeSet<String>,
-}
-
-/// What the library held for a row's title when its plan was worked out, as
-/// `import_items.snapshot` stores it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snapshot {
-    pub taken_at: DateTime<Utc>,
-    /// Whether it replaced one the library had moved on from, which stopped
-    /// an adoption.
-    #[serde(default)]
-    pub refreshed: bool,
-    /// `None` when the title was not in the library, nor in its trash.
-    pub held: Option<Held>,
-}
 
 /// A title's values on one side of a plan. `None` says nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -218,36 +181,6 @@ impl Plays {
     }
 }
 
-impl Held {
-    fn values(&self) -> Values {
-        let first = self.runs.first();
-        Values {
-            status: Some(self.status),
-            score: self.score,
-            favourite: Some(self.favourite),
-            notes: self.notes.clone(),
-            started: first.and_then(|r| r.started),
-            completed: first.and_then(|r| r.completed),
-            runs: Some(self.run_count()),
-            episodes: Some(self.episodes()),
-            tags: self.tags.clone(),
-        }
-    }
-
-    /// Runs are numbered from 1 and never removed.
-    fn run_count(&self) -> i32 {
-        self.runs.last().map_or(0, |r| r.number)
-    }
-
-    fn episodes(&self) -> i32 {
-        if self.watched.is_empty() {
-            i32::from(self.played)
-        } else {
-            i32::try_from(self.watched.len()).unwrap_or(i32::MAX)
-        }
-    }
-}
-
 fn run_date(d: ImportDate) -> RunDate {
     RunDate {
         date: d.date,
@@ -307,17 +240,17 @@ impl Decider<'_> {
     }
 
     /// The file's dates that were chosen, unless one of them does not fit
-    /// the library's other one: no change to a run may leave it finished
-    /// before it started, so the library then keeps both.
+    /// the library's other one, or the file's own: no change to a run may
+    /// leave it finished before it started, so the library then keeps both.
     fn in_order(
         &mut self,
         library: &Values,
         started: Option<RunDate>,
         completed: Option<RunDate>,
     ) -> (Option<RunDate>, Option<RunDate>) {
-        let mixed = started.is_some() != completed.is_some();
+        let taken = started.is_some() || completed.is_some();
         let run = (started.or(library.started), completed.or(library.completed));
-        if !mixed || check_run_order(run.0, run.1).is_ok() {
+        if !taken || check_run_order(run.0, run.1).is_ok() {
             return (started, completed);
         }
         for f in &mut self.fields {

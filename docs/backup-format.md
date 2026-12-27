@@ -165,9 +165,10 @@ between servers.
 ## Importing from MyAnimeList and TMDB
 
 `POST /api/v1/imports` (`createImport`) accepts other trackers' exports. It
-checks the file, keeps the original, and queues a background import. The
-import is followed with `getImport`. A file that is not a whole list of
-movies and shows is refused with the reason: one of an unknown shape, a manga
+checks the file, keeps the original, and queues a background job that matches
+its rows. The library does not change: the result is a plan, read with
+`getImport`, that its owner goes over and then adopts. A file that is not a whole
+list of movies and shows is refused with the reason: one of an unknown shape, a manga
 list (one holding a title with a manga's fields or media type), or one that
 says it has pages the file lacks. Several pages supplied together are fine.
 
@@ -200,7 +201,7 @@ Every part of the file ends in exactly one of three groups:
 with where each is and what it says, from the upload on. Nothing is defaulted
 or cut short: an unexpected value is left out of its row. A row whose status
 cannot be read, or a TMDB row whose media type cannot, is `failed` rather than
-applied with a guess, and cannot be matched by hand either; add that title to
+planned with a guess, and cannot be matched by hand either; add that title to
 the library yourself.
 
 Each row is matched to a title in this order:
@@ -215,25 +216,46 @@ Each row is matched to a title in this order:
    year, the kind and the episode count. A result matches when it scores at
    least 0.88 and no other result comes within 0.03 of it.
 
-A row that is not matched is kept as `unmatched`, together with its best
-candidates; a search match scoring below 0.95 keeps its candidates too.
-Resolve a row with `PATCH /api/v1/imports/{id}/items/{row}`
-(`resolveImportItem`): `{"action": "match", "title": …}` applies it to a
-title, and `{"action": "skip"}` sets a row with no title aside as
-`skipped`. Matching a row that already has another title re-points it: the
-plays it logged on the old title are voided, and no other play. An entry it
-added to the library (or brought back from the trash) goes to the trash only
-when nothing else is on it: no other live play (the user's own, or another
-row's), no change recorded since the row was applied, and no tag but the ones
-the row brought. Otherwise
-the entry stays, and the answer's `previous_entry` (`trashed`, `kept` or
-`absent`) says which. What the row changed on an entry that was already
-there stays, in that entry's history. A row
-matched by search or resolved by hand is remembered for that user only,
-so their next import of that title matches on its own; another account's
-rows are never matched by it. A row the
-import job is working on can be resolved at the same time: it is applied
-once, by whichever comes first.
+Each row says how its title was found (`match_method`) and how certain that
+is. One without a title is kept as `unmatched`, together with its best
+candidates; a search match scoring below 0.95 keeps its candidates too. A row
+matched by search or by hand is remembered for that user only, so their next
+import of that title matches on its own; another account's rows are never
+matched by it.
+
+### The plan
+
+Once every row is read the import is `planned`, and each matched row has a
+`plan`: the library's values, the file's, the `result`, and in `fields` each
+field they differ on with whose value is used.
+
+- What the library lacks, the file fills in.
+- Where both say something, that is a conflict and the library wins. A file
+  that is only further along (12 episodes to the library's 5) is one too.
+- A title in the trash stays there, untouched, unless its `trash` field is set
+  to `file`.
+- A date that would leave the first run finished before it started is never
+  used, whichever side was chosen.
+
+These change the plan, and nothing else. Every choice is stored:
+
+| Request | Effect |
+| --- | --- |
+| `PATCH /api/v1/imports/{id}/items/{row}` | Matches the row to `title`, whatever it was before. |
+| `PATCH /api/v1/imports/{id}/items` | Decides about `rows`, or every row that applies: `set_aside`, `include`, `use` a `side` for some `fields`, or `reset`. |
+| `PATCH /api/v1/imports/{id}/findings` | Acknowledges unexpected parts: `numbers`, or all. |
+| `DELETE /api/v1/imports/{id}` | Discards the import. It stays listed. |
+
+`POST /api/v1/imports/{id}/adoptions` (`adoptImport`) applies the plan in one
+transaction. `readiness` says what it still waits for: every row needs a title
+or to be set aside, rows of one title have to be reduced to one, and every
+unexpected part has to be acknowledged. The plan was worked out from the
+library as it was at `planned_at`. If a title in it changed since, nothing is
+applied (409 `import-plan-outdated`), those rows are planned again, and
+adopting has to be asked for again. Otherwise the library ends up exactly as
+the plan's `result`. Adopting twice changes nothing the second time.
+
+### What a row becomes
 
 A matched row becomes the entry's status, score, notes and favourite flag.
 Its tags are added to the entry, each as the user's tag of that name, made if
@@ -243,9 +265,9 @@ run gets a play for each watched episode, or for a watched movie. These
 plays have `source = import` and point at the import. Importing the same
 file again logs nothing twice.
 
-No row is ever dropped. `total` always equals applied + skipped + unmatched
-+ failed + pending_retry, and a failed row records its reason. When the
-import cannot go on, the rows it has not settled count as `pending_retry`,
+No row is ever dropped. `total` always equals matched + applied + set_aside +
+unmatched + failed + pending_retry, and a failed row records its reason. When
+the import cannot go on, the rows it has not settled count as `pending_retry`,
 and it goes back to `pending`, its `error` saying why:
 
 - **A provider's rate limit.** Each request waits up to five minutes for it.
