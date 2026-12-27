@@ -100,10 +100,10 @@ to fix the configuration (`WW_TMDB_API_KEY`).
 403. The credential is genuine, but an administrator deactivated the
 account. Signing in again will not help.
 
-### insufficient-scope
+### administrator-required
 
-403. The API token lacks the scope the operation needs (`read`, `write`,
-`admin`), or the account is not an administrator.
+403. The operation administers the deployment, and the caller's account is
+not an administrator's.
 
 ### credential-store-unavailable
 
@@ -116,13 +116,18 @@ it is not yet done, see ADR 0004.)
 ### sign-in-failed
 
 400. The sign-in could not be completed: the `state` is unknown, expired or
-already used, the identity provider refused the code, or the id_token failed
-verification. Start a new sign-in.
+already used, the callback's `iss` names another issuer, the identity provider
+refused the code, or the id_token failed verification. With a client key
+(ADR 0004), also: the callback has no `iss`, or the provider issued a token
+not bound with DPoP. Start a new sign-in.
 
 ### identity-provider-unavailable
 
 502. The identity provider could not be reached or answered unusably
-(discovery, key set or token endpoint).
+(discovery, key set or token endpoint). With a client key (ADR 0004), also:
+the provider refused the pushed authorization request, or its metadata lacks
+something the strict sign-in needs. The API log says which; the last two need
+an operator to fix the client's registration or the configuration.
 
 ### session-not-found
 
@@ -131,19 +136,6 @@ verification. Start a new sign-in.
 ### invalid-display-name
 
 422. A display name must not be blank.
-
-### api-token-not-found
-
-404. The caller has no live API token with that id.
-
-### invalid-api-token
-
-422. A token needs a non-blank name, at least one scope, and an expiry in
-the future (when it has one).
-
-### scope-not-permitted
-
-422. Only an administrator can create a token with the `admin` scope.
 
 ### database-unavailable
 
@@ -261,14 +253,37 @@ after it.
 
 ### import-item-not-resolvable
 
-409. The row cannot take that resolution in its current outcome: a match
-needs a row the import has read (not one still `pending`), and a skip needs
-an unmatched, failed or retrying row. `detail` names the row's outcome.
+409. The row cannot take that decision as it stands: a match, or setting it
+aside, needs a row the import has read; including it needs one that was set
+aside; and choosing a side needs one with a title. `detail` names the row
+and what it is. A row whose status or media type Stacks cannot read takes no
+match at all, and `detail` says what the file gives.
+
+### import-finding-not-found
+
+404. The import has no unexpected part with that number.
+
+### import-closed
+
+409. The import is adopted or discarded, so nothing in it can change.
+
+### import-not-adoptable
+
+409. The import has no plan to adopt (it is not read yet, it failed, or it
+was discarded), or its `readiness` still lists something to decide. `detail`
+says which.
+
+### import-plan-outdated
+
+409. The caller's library changed on a title after the import's plan was made.
+Nothing was applied; those rows are planned again, with `refreshed` set, and
+adopting can be asked for again.
 
 ### unreadable-import
 
-422. The file is not what its `source` says: that source's parser refused
-it.
+422. The file is not what its `source` says, or not the whole of it: that
+source's parser refused it. A manga list, and a list with pages missing, are
+refused too. `detail` says why.
 
 ### unreadable-backup
 
@@ -284,43 +299,6 @@ server cannot read. Restore it on that version or later.
 
 422. The backup reads, but contradicts itself: a reference to a title it
 does not hold, or a value out of range (such as a score).
-
-### secrets-need-session
-
-403. `exportBackup` was asked for `include_secrets=true` with an API token.
-Notification channel credentials leave Stacks only through a signed-in
-session (ADR 0004).
-
-### notification-channel-not-found
-
-404. The caller has no notification channel with that id.
-
-### invalid-notification-channel
-
-422. The channel's configuration cannot be delivered: a URL that is not
-absolute http(s), a URL whose host is an address Stacks does not deliver to
-(loopback, link-local, multicast and the like always; a private network
-unless `WW_NOTIFICATION_ALLOWED_HOSTS` allow-lists it), a header Stacks sets
-itself, a blank name or tag, or a patch meant for another channel type.
-
-### notification-delivery-failed
-
-502. A test delivery did not reach the receiver, or the receiver refused
-it. The `category` member says which, and nothing more: `refused-address`
-(the host resolves only to addresses Stacks does not deliver to),
-`timeout` (no answer within ten seconds), `http-error` (a status other
-than 2xx; redirects are not followed) or `unreachable`. The `detail` is a
-fixed sentence per category; the receiver's status and the transport error
-go to the server's log, so the answer cannot be used to probe what is
-listening on the server's network.
-
-### notification-subscription-not-found
-
-404. The caller has no notification subscription with that id.
-
-### subscription-exists
-
-409. The channel is already subscribed to that event.
 
 ### user-not-found
 

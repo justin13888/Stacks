@@ -1,4 +1,4 @@
-//! The Stacks backup document, format version 2.
+//! The Stacks backup document, format version 3.
 //!
 //! These types are the format's definition: `docs/backup-format.schema.json`
 //! is generated from them (`mise run gen:backup-schema`) and a test fails when
@@ -8,9 +8,8 @@
 //! A backup is lossless for everything a user owns: every library entry
 //! (soft-deleted ones included), every watch run, every play (voided ones
 //! included), the whole event log, lists with their order, tags and their
-//! assignments, the blocklist, notification channels and their
-//! subscriptions, and the user's settings. Every row keeps its id and its
-//! timestamps. Catalog snapshots are not included: each title carries its
+//! assignments, the blocklist, the notification switches, and the user's
+//! settings. Every row keeps its id and its timestamps. Catalog snapshots are not included: each title carries its
 //! external references, which are enough to find or re-fetch it.
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -20,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::entity::enums::{
-    ChannelType, DatePrecision, EntryEventKind, EntryStatus, MediaKind, NotificationEventType,
-    PlaySource, RefProvider,
+    DatePrecision, EntryEventKind, EntryStatus, MediaKind, NotificationEventType, PlaySource,
+    RefProvider,
 };
 use crate::media::filter::FilterQuery;
 
@@ -29,7 +28,7 @@ use crate::media::filter::FilterQuery;
 pub const FORMAT: &str = "stacks-backup";
 
 /// The format version this release writes, and the newest it reads.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// A whole-account backup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -38,17 +37,13 @@ pub struct Backup {
     /// Always `stacks-backup`.
     #[schemars(extend("const" = FORMAT))]
     pub format: String,
-    /// The format version; this document describes version 2. A reader
+    /// The format version; this document describes version 3. A reader
     /// refuses a newer version and upgrades an older one.
     #[schemars(extend("const" = FORMAT_VERSION))]
     pub format_version: u32,
     pub exported_at: DateTime<Utc>,
     /// The Stacks release that wrote the backup, e.g. `stacks 0.1.0`.
     pub generator: String,
-    /// Whether notification channel configurations are included. They hold
-    /// credentials (webhook URLs, signing secrets, header values), so they
-    /// are left out unless the export asked for them.
-    pub secrets_included: bool,
     /// The account the backup was taken from. Absent only in a document
     /// upgraded from version 0, which did not record it.
     pub user: Option<Profile>,
@@ -62,7 +57,9 @@ pub struct Backup {
     pub lists: Vec<List>,
     pub tags: Vec<Tag>,
     pub blocklist: Vec<Blocked>,
-    pub notification_channels: Vec<Channel>,
+    /// Which events the user wants to hear about. Where they are reached is
+    /// not theirs to say, so it is not in here.
+    pub notifications: Vec<NotificationSwitch>,
 }
 
 /// Who the backup belongs to. Informational: a restore applies the backup to
@@ -236,27 +233,12 @@ pub struct Blocked {
     pub updated_at: DateTimeWithTimeZone,
 }
 
-/// A notification channel with its subscriptions.
+/// One event, switched on or off.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Channel {
-    pub id: Uuid,
-    pub channel_type: ChannelType,
-    pub name: String,
-    pub enabled: bool,
-    /// The channel's configuration; `null` when the backup was taken
-    /// without secrets. A restore skips a channel without one.
-    pub config: Option<serde_json::Map<String, serde_json::Value>>,
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: DateTimeWithTimeZone,
-    pub subscriptions: Vec<Subscription>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Subscription {
+pub struct NotificationSwitch {
     pub id: Uuid,
     pub event_type: NotificationEventType,
     pub enabled: bool,
-    pub config: Option<serde_json::Map<String, serde_json::Value>>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

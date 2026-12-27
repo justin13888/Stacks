@@ -50,7 +50,7 @@ async fn create(client: &TestClient<App>, user: &TestUser, body: Value) -> Tag {
 async fn read(client: &TestClient<App>, user: &TestUser, tag: &Tag) -> Tag {
     client
         .get(&format!("/api/v1/tags/{}", tag.id))
-        .bearer(&user.read)
+        .session(user)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -75,7 +75,7 @@ async fn tag_lifecycle(env: &Env) {
     assert_eq!(read(&client, &ada, &red).await, red);
     let plain: Tag = client
         .post("/api/v1/tags")
-        .bearer(&ada.write)
+        .session(&ada)
         .json(&json!({ "name": "plain" }))
         .send()
         .await
@@ -181,7 +181,7 @@ async fn tag_lifecycle(env: &Env) {
     let next = first.next_cursor.clone().expect("a second page");
     let second: Page<Tag> = client
         .get(&format!("/api/v1/tags?limit=1&cursor={next}"))
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -284,7 +284,7 @@ async fn tagging(env: &Env) {
         .unwrap();
     client
         .put(&on(FIGHT_CLUB))
-        .bearer(&ada.write)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND)

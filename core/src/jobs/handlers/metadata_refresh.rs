@@ -17,6 +17,7 @@
 //! [`anilist::aired`]).
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use sea_orm::sea_query::LockType;
@@ -27,14 +28,13 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entity::enums::{EntryStatus, JobType};
+use crate::entity::enums::EntryStatus;
 use crate::entity::{episode, library_entry, media, season, user};
-use crate::jobs::handlers::notification::NotificationPayload;
-use crate::jobs::repo as jobs_repo;
+use crate::jobs::runner::REFRESH_EVERY;
 use crate::jobs::{JobContext, JobError};
 use crate::media::id::{EpisodeId, MediaId, MediaKind, Provider};
-use crate::media::{anilist, catalog};
-use crate::notifications::service::NotificationEvent;
+use crate::media::{MetadataError, MetadataErrorKind, anilist, catalog};
+use crate::notifications::{NotificationEvent, outbox};
 
 /// Titles refreshed per run when the payload does not say.
 pub const DEFAULT_BATCH: u64 = 50;
@@ -46,8 +46,8 @@ pub const FRESH_FOR_SECS: i64 = 24 * 60 * 60;
 /// provider that suddenly lists a whole back catalogue cannot flood anyone.
 const MAX_ANNOUNCED_PER_TITLE: usize = 20;
 
-/// Attempts for each queued notification job.
-const NOTIFICATION_ATTEMPTS: i32 = 3;
+/// How long to leave a rate limit that names no time.
+const UNNAMED_WAIT: Duration = Duration::from_secs(30);
 
 /// Payload for a `metadata_refresh` job. Every field is optional, so the
 /// periodic job carries none.
@@ -70,7 +70,7 @@ pub struct RefreshReport {
     pub failed: u32,
     /// Episodes stored that the catalog did not have.
     pub new_episodes: u32,
-    /// Notification jobs queued.
+    /// Notifications queued.
     pub notifications: u32,
 }
 
@@ -87,56 +87,120 @@ pub async fn handle(ctx: &JobContext, payload: MetadataRefreshPayload) -> Result
     Ok(())
 }
 
-/// Refresh one batch. Only a database failure fails the run; a provider
-/// failure is recorded on its title and the batch goes on.
+/// Refresh one batch. A provider failure is recorded on its title and the
+/// batch goes on; only a database failure fails the run. A rate limit too
+/// long to wait out is nothing the title did: the run leaves that provider's
+/// titles, gives their places in the batch to the other provider's, and is
+/// then deferred until the limit has passed.
 pub async fn run(
     ctx: &JobContext,
     payload: MetadataRefreshPayload,
 ) -> Result<RefreshReport, JobError> {
-    let rows = if payload.media_ids.is_empty() {
-        catalog::stale_snapshots(
-            &ctx.db,
-            FRESH_FOR_SECS,
-            payload.batch_size.unwrap_or(DEFAULT_BATCH).max(1),
-        )
-        .await?
+    let mut report = RefreshReport::default();
+    let mut limits = Vec::new();
+    if payload.media_ids.is_empty() {
+        let mut left = payload.batch_size.unwrap_or(DEFAULT_BATCH).max(1);
+        loop {
+            let except: Vec<Provider> = limits.iter().map(|l: &Limit| l.provider).collect();
+            let rows = catalog::stale_snapshots(&ctx.db, FRESH_FOR_SECS, left, &except).await?;
+            let taken = refresh_rows(ctx, &rows, &mut report, &mut limits).await?;
+            left = left.saturating_sub(taken);
+            // Selected again only when a provider was limited on the way.
+            if left == 0 || limits.len() == except.len() {
+                break;
+            }
+        }
     } else {
-        media::Entity::find()
+        let rows = media::Entity::find()
             .filter(media::Column::Id.is_in(payload.media_ids.clone()))
             .all(&ctx.db)
-            .await?
-    };
-    let ids: Vec<Uuid> = rows.iter().map(|m| m.id).collect();
-    let refs = catalog::primary_refs(&ctx.db, &ids).await?;
-
-    let mut report = RefreshReport::default();
-    for row in &rows {
-        match refs.get(&row.id) {
-            Some(id) => refresh_one(ctx, row, id, &mut report).await?,
-            None => tracing::warn!(media_id = %row.id, "snapshot has no fetchable primary ref"),
-        }
+            .await?;
+        refresh_rows(ctx, &rows, &mut report, &mut limits).await?;
     }
-    Ok(report)
+    match limits.into_iter().min_by_key(|l| l.until) {
+        Some(limit) => Err(limit.deferred(&report)),
+        None => Ok(report),
+    }
 }
 
+/// A provider that refused to go on, and until when.
+struct Limit {
+    provider: Provider,
+    until: Instant,
+    reason: String,
+}
+
+impl Limit {
+    /// The limit `e` reports, when it is a rate limit.
+    fn of(e: &MetadataError, provider: Provider) -> Option<Self> {
+        matches!(e.kind, MetadataErrorKind::RateLimited { .. }).then(|| Self {
+            provider,
+            until: Instant::now() + e.retry_after().unwrap_or(UNNAMED_WAIT).min(REFRESH_EVERY),
+            reason: e.to_string(),
+        })
+    }
+
+    /// The run comes back when the limit has passed, and no later than the
+    /// next periodic refresh would have run: while this job waits none is
+    /// queued, and the other provider's titles still fall due.
+    fn deferred(self, report: &RefreshReport) -> JobError {
+        JobError::Deferred {
+            reason: self.reason,
+            progressed: report.refreshed > 0,
+            resume_in: Some(self.until.saturating_duration_since(Instant::now())),
+        }
+    }
+}
+
+/// Refresh `rows`, passing over the titles of a provider in `limits` and
+/// adding one that turns out to be limited. Returns how many were dealt with.
+async fn refresh_rows(
+    ctx: &JobContext,
+    rows: &[media::Model],
+    report: &mut RefreshReport,
+    limits: &mut Vec<Limit>,
+) -> Result<u64, JobError> {
+    let ids: Vec<Uuid> = rows.iter().map(|m| m.id).collect();
+    let refs = catalog::primary_refs(&ctx.db, &ids).await?;
+    let mut taken = 0;
+    for row in rows {
+        let Some(id) = refs.get(&row.id) else {
+            tracing::warn!(media_id = %row.id, "snapshot has no fetchable primary ref");
+            continue;
+        };
+        if limits.iter().any(|l| l.provider == id.provider) {
+            continue;
+        }
+        match refresh_one(ctx, row, id, report).await? {
+            Some(limit) => limits.push(limit),
+            None => taken += 1,
+        }
+    }
+    Ok(taken)
+}
+
+/// Refresh one title. Returns the rate limit that stopped it, if one did.
 async fn refresh_one(
     ctx: &JobContext,
     row: &media::Model,
     id: &MediaId,
     report: &mut RefreshReport,
-) -> Result<(), JobError> {
+) -> Result<Option<Limit>, JobError> {
     let title = match ctx.metadata.details(id).await {
         Ok(title) => title,
         Err(e) => {
+            if let Some(limit) = Limit::of(&e, id.provider) {
+                return Ok(Some(limit));
+            }
             catalog::record_refresh_failure(&ctx.db, row.id, &e.to_string()).await?;
             report.failed += 1;
-            return Ok(());
+            return Ok(None);
         }
     };
     let stored = catalog::upsert_snapshot(&ctx.db, &title.snapshot).await?;
     report.refreshed += 1;
     if id.kind != MediaKind::Show {
-        return Ok(());
+        return Ok(None);
     }
 
     catalog::upsert_seasons(&ctx.db, stored.id, &title.seasons).await?;
@@ -148,7 +212,7 @@ async fn refresh_one(
         if stored.episodes_checked_at.is_some() {
             catalog::set_episodes_checked(&ctx.db, stored.id, None).await?;
         }
-        return Ok(());
+        return Ok(None);
     }
 
     // Detection reads only state this job writes (`announced_through`,
@@ -212,7 +276,12 @@ async fn refresh_one(
             // count is AniList's total, which runs ahead of what has aired,
             // so its baseline is retried by the next refresh instead: a
             // mark at the total would never announce the rest of the cour.
-            Err(_) => {
+            Err(e) => {
+                // The title stays unchecked, so the deferred run takes it
+                // again.
+                if let Some(limit) = Limit::of(&e, id.provider) {
+                    return Ok(Some(limit));
+                }
                 if first_scan && mark.is_none() {
                     if synthesised {
                         rebaseline = true;
@@ -277,32 +346,22 @@ async fn refresh_one(
     if !rebaseline {
         catalog::set_episodes_checked(&txn, stored.id, Some(Utc::now().into())).await?;
     }
-    let watchers = if announce.is_empty() {
+    let channels = ctx.channels.configured();
+    let watchers = if announce.is_empty() || channels.is_empty() {
         Vec::new()
     } else {
         lock_watchers(&txn, stored.id).await?
     };
     for episode in &announce {
-        for user_id in &watchers {
-            let payload = NotificationPayload {
-                user_id: *user_id,
-                event: NotificationEvent::NewEpisode {
-                    cameo_media_id: id.to_string(),
-                    episode_id: episode.to_string(),
-                },
-            };
-            let payload = serde_json::to_value(&payload)
-                .map_err(|e| JobError::ExecutionFailed(format!("notification payload: {e}")))?;
-            jobs_repo::enqueue_job(
-                &txn,
-                jobs_repo::build_job(JobType::Notification, Some(payload), NOTIFICATION_ATTEMPTS),
-            )
-            .await?;
-            report.notifications += 1;
-        }
+        let event = NotificationEvent::NewEpisode {
+            title: stored.title.clone(),
+            episode: episode.clone(),
+        };
+        let queued = outbox::enqueue(&txn, &channels, &watchers, &event).await?;
+        report.notifications += u32::try_from(queued).unwrap_or(u32::MAX);
     }
     txn.commit().await?;
-    Ok(())
+    Ok(None)
 }
 
 /// Users with a live `watching` entry for the title. Only decides whether
@@ -325,8 +384,8 @@ async fn watching_users(ctx: &JobContext, media_id: Uuid) -> Result<Vec<Uuid>, J
 ///
 /// A purge locks the user's row `FOR UPDATE` before deleting anything, so
 /// the two serialize: a purge that holds the row makes this wait and then
-/// skip the deleted user, and one that comes later waits for these jobs to
-/// commit, then deletes them with the rest of the user's queued jobs.
+/// skip the deleted user, and one that comes later waits for these rows to
+/// commit, then deletes them with the rest of the user's data.
 async fn lock_watchers(txn: &DatabaseTransaction, media_id: Uuid) -> Result<Vec<Uuid>, JobError> {
     let watching = library_entry::Entity::find()
         .select_only()

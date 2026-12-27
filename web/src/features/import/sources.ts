@@ -1,7 +1,6 @@
 // The files the import wizard reads, and how an import's state reads in words.
 
 import type {
-  ConflictStrategy,
   ImportItem,
   ImportSource,
   ImportStatus,
@@ -43,6 +42,12 @@ export const SOURCES: Record<WizardSource, SourceInfo> = {
       "Your TMDB ratings, watchlist and favourites, as the TMDB account API returns them.",
     accept: ".json,application/json",
   },
+  mdl_paste: {
+    label: "MyDramaList",
+    description:
+      "MyDramaList has no export, so copy your list's page and paste it here.",
+    accept: ".txt,text/plain",
+  },
 };
 
 export const WIZARD_SOURCES = Object.keys(SOURCES) as WizardSource[];
@@ -51,16 +56,8 @@ export const SOURCE_LABELS: Record<ImportSource, string> = {
   mal_xml: SOURCES.mal_xml.label,
   mal_json: SOURCES.mal_json.label,
   tmdb_json: SOURCES.tmdb_json.label,
+  mdl_paste: SOURCES.mdl_paste.label,
 };
-
-export const STRATEGY_OPTIONS: readonly {
-  value: ConflictStrategy;
-  label: string;
-}[] = [
-  { value: "skip", label: "Skip titles already in my library" },
-  { value: "merge", label: "Merge: fill in what my library lacks" },
-  { value: "overwrite", label: "Overwrite with the file's values" },
-];
 
 export const MODE_OPTIONS: readonly { value: RestoreMode; label: string }[] = [
   { value: "merge", label: "Merge: add what's missing, keep what I have" },
@@ -83,8 +80,10 @@ export const MODE_EFFECTS: Record<RestoreMode, string> = {
 
 export const STATUS_LABELS: Record<ImportStatus, string> = {
   pending: "Queued",
-  running: "Importing",
-  completed: "Finished",
+  running: "Matching",
+  planned: "Ready to review",
+  adopted: "Adopted",
+  discarded: "Discarded",
   failed: "Failed",
 };
 
@@ -93,34 +92,40 @@ export function isActive(status: ImportStatus): boolean {
   return status === "pending" || status === "running";
 }
 
+/** What the file calls a row. */
+export function rowLabel(item: ImportItem): string {
+  return item.source?.title ?? `Row ${item.row}`;
+}
+
 /**
- * Below this, a matched row is shown for checking. The server applies a row
- * matched by id or by hand at confidence 1, and one matched by a title search
- * only at its auto-match score or above (`AUTO_MATCH`, 0.88, in
- * `core/src/import_export/import/matching.rs`), so every applied row under 1
- * is a title-search match: the ones worth a check. One under 0.95
- * (`REVIEW_BELOW`) also carries the candidates it was chosen from.
+ * Where a row is in the file, by the numbers the file itself gives its rows
+ * when it does: "Row 3", or "Rows 16 and 17" for one it lists twice.
  */
-export const LOW_CONFIDENCE = 1;
-
-/** Rows with no title, waiting for the user to choose one. */
-export function unmatchedRows(items: readonly ImportItem[]): ImportItem[] {
-  return items.filter((item) => item.outcome === "unmatched");
+export function rowPlace(item: ImportItem): string {
+  const numbers = item.source?.numbers ?? [];
+  if (numbers.length < 2) return `Row ${numbers[0] ?? item.row}`;
+  return `Rows ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`;
 }
 
-/** Rows set aside by hand: skipped, with no title. */
-export function skippedRows(items: readonly ImportItem[]): ImportItem[] {
-  return items.filter((item) => item.outcome === "skipped" && !item.title);
-}
-
-/** Rows applied to a title the matcher was unsure of. */
-export function lowConfidenceRows(items: readonly ImportItem[]): ImportItem[] {
+/** Rows with no title: to be given one, or set aside. */
+export function undecidedRows(items: readonly ImportItem[]): ImportItem[] {
   return items.filter(
-    (item) =>
-      item.outcome === "applied" &&
-      item.confidence != null &&
-      item.confidence < LOW_CONFIDENCE,
+    (item) => item.outcome === "unmatched" || item.outcome === "failed",
   );
+}
+
+export function setAsideRows(items: readonly ImportItem[]): ImportItem[] {
+  return items.filter((item) => item.outcome === "set_aside");
+}
+
+/**
+ * Rows whose title is a judgement: found by its name rather than by an id.
+ * The server only takes one at its auto-match score or above (`AUTO_MATCH`,
+ * 0.88, in `core/src/import_export/import/matching.rs`), and gives a match
+ * by id or by hand a confidence of 1.
+ */
+export function unsureRows(items: readonly ImportItem[]): ImportItem[] {
+  return items.filter((item) => item.confidence != null && item.confidence < 1);
 }
 
 export function percent(confidence: number): string {

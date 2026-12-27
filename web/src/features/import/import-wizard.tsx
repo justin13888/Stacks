@@ -6,25 +6,29 @@ import {
   useCreateImport,
   useRestoreBackup,
 } from "@/api/imports/imports";
-import type { ConflictStrategy, RestoreMode } from "@/api/schemas";
+import type { RestoreMode } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { reportFailure } from "@/components/ui/error-state";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { PasteList } from "./paste-list";
 import { RestoreReportView } from "./restore-report";
 import {
   MODE_EFFECTS,
   MODE_OPTIONS,
   SOURCES,
-  STRATEGY_OPTIONS,
   WIZARD_SOURCES,
   type WizardSource,
 } from "./sources";
 
 export const BACKUP_STEPS = ["Choose a file", "Preview", "Restore"] as const;
-export const IMPORT_STEPS = ["Choose a file", "Import", "Resolve"] as const;
+export const IMPORT_STEPS = [
+  "Choose a file",
+  "Match",
+  "Review and adopt",
+] as const;
 
 /** The wizard's place, for its step indicator. */
 export function Steps({
@@ -65,7 +69,7 @@ export function Steps({
 
 /**
  * Step 1 (and, for a backup, step 2): the source and its file. Another
- * tracker's export is queued as an import, which `onStarted` opens; a
+ * tracker's export is queued to be matched, and `onStarted` opens it; a
  * backup is previewed with a dry run and restored only once confirmed.
  */
 export function ImportWizard({
@@ -76,7 +80,8 @@ export function ImportWizard({
   const fileId = useId();
   const [source, setSource] = useState<WizardSource>("backup");
   const [file, setFile] = useState<File | null>(null);
-  const [strategy, setStrategy] = useState<ConflictStrategy>("skip");
+  const [picked, setPicked] = useState(0);
+  const [chosen, setChosen] = useState(0);
   const [backupStep, setBackupStep] = useState(0);
 
   function choose(next: WizardSource) {
@@ -123,18 +128,30 @@ export function ImportWizard({
           </label>
         ))}
       </fieldset>
+      {source === "mdl_paste" && (
+        <PasteList
+          // A chosen file replaces what was pasted before it.
+          key={chosen}
+          onChange={(pasted) => {
+            setFile(pasted);
+            // What is in the box replaces a file chosen before it.
+            setPicked((n) => n + 1);
+          }}
+        />
+      )}
       <div className="flex flex-col gap-1.5">
         <label htmlFor={fileId} className="text-sm font-medium text-fg">
           File
         </label>
         <input
-          // A new source clears the picked file.
-          key={source}
+          // A new source or a paste clears the picked file.
+          key={`${source}:${picked}`}
           id={fileId}
           type="file"
           accept={SOURCES[source].accept}
           onChange={(event) => {
             setFile(event.target.files?.[0] ?? null);
+            setChosen((n) => n + 1);
             setBackupStep(0);
           }}
           className="text-sm file:mr-3 file:rounded-md file:border file:border-line file:bg-surface file:px-3 file:py-2 file:text-sm file:text-fg"
@@ -147,13 +164,7 @@ export function ImportWizard({
           onStep={setBackupStep}
         />
       ) : (
-        <StartImport
-          source={source}
-          file={file}
-          strategy={strategy}
-          onStrategyChange={setStrategy}
-          onStarted={onStarted}
-        />
+        <StartImport source={source} file={file} onStarted={onStarted} />
       )}
     </div>
   );
@@ -162,14 +173,10 @@ export function ImportWizard({
 function StartImport({
   source,
   file,
-  strategy,
-  onStrategyChange,
   onStarted,
 }: {
   source: Exclude<WizardSource, "backup">;
   file: File | null;
-  strategy: ConflictStrategy;
-  onStrategyChange: (strategy: ConflictStrategy) => void;
   onStarted: (importId: string) => void;
 }) {
   const queryClient = useQueryClient();
@@ -188,18 +195,16 @@ function StartImport({
     event.preventDefault();
     if (file) {
       create.mutate({
-        data: { source, conflict_strategy: strategy, file },
+        data: { source, file },
       });
     }
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
-      <Select
-        label="Titles already in your library"
-        value={strategy}
-        options={STRATEGY_OPTIONS}
-        onValueChange={onStrategyChange}
-      />
+      <p className="text-sm text-fg-muted">
+        Your library doesn't change yet. Stacks matches the file, then shows you
+        what importing it would do.
+      </p>
       <Button
         type="submit"
         className="self-start"
@@ -207,7 +212,7 @@ function StartImport({
         loading={create.isPending}
       >
         <Upload aria-hidden className="size-4" />
-        Start import
+        Upload and match
       </Button>
     </form>
   );

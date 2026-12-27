@@ -53,8 +53,9 @@ frontend never talks to `core` directly — it generates a typed client from
 
 [`mise.toml`](mise.toml) is the single source of truth for every dev / CI /
 hook command. CI (`.github/workflows/`) and `lefthook.yml` both call into the
-same tasks — don't inline `cargo` / `bun` invocations elsewhere, add or
-extend a task instead. `mise tasks` shows everything.
+same tasks, except that CI's `vibe-check` job runs the checks `vibe-check.toml`
+lists with its own commands — don't inline `cargo` / `bun` invocations
+elsewhere, add or extend a task instead. `mise tasks` shows everything.
 
 ```bash
 mise run check              # full gate: format-check + lint + typecheck + test + contract + check:openapi + check:env-docs + check:compose + check:file-length (same as CI / pre-push)
@@ -107,9 +108,11 @@ mise task so the hooks, CI, and local invocations stay in lockstep.
   convco, from `mise install`).
 - **pre-push (parallel):** every task `mise run check` runs:
   `format-check:*`, `lint:*`, `typecheck:*`, `test:*`, `contract`,
-  `check:openapi`, `check:env-docs` and `check:file-length`. A failing push
-  means something broke; do not bypass with `--no-verify` without good reason
-  and a follow-up fix.
+  `check:openapi`, `check:env-docs`, `check:compose` and
+  `check:file-length`. `typecheck:web` and `test:web` share one `mise run`,
+  so the `codegen` they both depend on runs once. A failing push means
+  something broke; do not bypass with `--no-verify` without good reason and a
+  follow-up fix.
 
 ## Conventional commits
 

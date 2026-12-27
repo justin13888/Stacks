@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use crate::media::breaker::BreakerConfig;
 
-/// Retry tuning, applied to both providers through cameo's `RetryPolicy`.
+/// Retry tuning, applied by the call envelope to both providers. The delays
+/// are for a 5xx or a transport failure; after a refusal for the rate, the
+/// provider's limiter says when to go on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetrySettings {
     /// Retries after the first attempt (0 disables retrying).
@@ -28,16 +30,20 @@ pub struct ProviderSettings {
     pub connect_timeout: Duration,
     /// Whole-request timeout (connect through body), per attempt.
     pub request_timeout: Duration,
-    /// Deadline over one call including every retry and cameo's rate-limit
-    /// wait. Stacks' own AniList queries wait for their `anilist_extras_rate`
-    /// slot outside it, and refuse a slot further away than it.
+    /// Deadline over one call including every retry. Waiting for the
+    /// provider's limiter is outside it; a call a person waits for spends at
+    /// most this long on that too.
     pub call_deadline: Duration,
+    /// How long a background call waits for the provider's limiter, however
+    /// many times it is refused, before it is given back to its job.
+    pub background_patience: Duration,
     pub retry: RetrySettings,
+    /// TMDB's whole budget, until its answers say otherwise.
     pub tmdb_rate: RateSettings,
+    /// AniList's whole budget, for cameo's calls and Stacks' own queries,
+    /// until its answers say otherwise: the limit they report is read as
+    /// requests per this `per`.
     pub anilist_rate: RateSettings,
-    /// Stacks' own AniList queries (a detail call's extras, a show's episode
-    /// count), which cameo's limiter does not see.
-    pub anilist_extras_rate: RateSettings,
     pub breaker: BreakerConfig,
     /// TMDB base-URL override (tests point it at a mock server).
     pub tmdb_base_url: Option<String>,
@@ -56,6 +62,7 @@ impl Default for ProviderSettings {
             connect_timeout: Duration::from_secs(3),
             request_timeout: Duration::from_secs(10),
             call_deadline: Duration::from_secs(25),
+            background_patience: Duration::from_secs(300),
             retry: RetrySettings {
                 max_retries: 2,
                 base_delay: Duration::from_millis(250),
@@ -66,14 +73,10 @@ impl Default for ProviderSettings {
                 max_requests: 40,
                 per: Duration::from_secs(10),
             },
-            // AniList allows 90 per minute. cameo gets 60 of them; Stacks' own
-            // queries, which cameo's limiter cannot see, get the other 30.
+            // AniList documents 90 per minute and has long answered
+            // `X-RateLimit-Limit: 30`. Starting low costs nothing: its first
+            // answer to one of Stacks' own queries raises it.
             anilist_rate: RateSettings {
-                max_requests: 60,
-                per: Duration::from_secs(60),
-            },
-            // The rest of AniList's 90 a minute.
-            anilist_extras_rate: RateSettings {
                 max_requests: 30,
                 per: Duration::from_secs(60),
             },

@@ -7,15 +7,12 @@ use proptest::prelude::*;
 use serde_json::json;
 use stacks_core::Patch;
 use stacks_core::blocklist::BlocklistService;
-use stacks_core::entity::enums::{
-    ChannelType, DatePrecision, EntryStatus, NotificationEventType, PlaySource,
-};
+use stacks_core::entity::enums::{DatePrecision, EntryStatus, NotificationEventType, PlaySource};
 use stacks_core::entity::media;
 use stacks_core::library::{EntryPatch, LibraryService, PlayBatch, RunDate, RunPatch};
 use stacks_core::lists::ListService;
 use stacks_core::lists::service::CreateListRequest;
-use stacks_core::notifications::NotificationService;
-use stacks_core::notifications::service::NewChannel;
+use stacks_core::notifications::preferences;
 use stacks_core::tags::TagService;
 use stacks_core::user::UserService;
 use uuid::Uuid;
@@ -80,7 +77,8 @@ pub enum Op {
         title: usize,
     },
     Block(usize),
-    Channel,
+    /// Switch new-episode notifications on or off.
+    Hear(bool),
     Settings(&'static str),
 }
 
@@ -136,7 +134,7 @@ pub fn op() -> impl Strategy<Value = Op> {
         1 => "[a-z]{1,8}".prop_map(Op::Tag),
         2 => (0usize..4, title.clone()).prop_map(|(tag, title)| Op::Assign { tag, title }),
         1 => title.clone().prop_map(Op::Block),
-        1 => Just(Op::Channel),
+        1 => any::<bool>().prop_map(Op::Hear),
         1 => prop_oneof![Just("point_10"), Just("point_5"), Just("point_100")].prop_map(Op::Settings),
     ]
 }
@@ -333,24 +331,10 @@ pub async fn apply(
                     .block(user, titles[*t].id)
                     .await;
             }
-            Op::Channel => {
-                let n = NotificationService::new(db.clone());
-                if let Ok(c) = n
-                    .create_channel(
-                        user,
-                        NewChannel {
-                            channel_type: ChannelType::Webhook,
-                            name: "hook".into(),
-                            enabled: true,
-                            config: json!({"url": "https://hooks.example.com/stacks", "secret": "s3cret"}),
-                        },
-                    )
+            Op::Hear(on) => {
+                preferences::switch(db, user, NotificationEventType::NewEpisode, *on)
                     .await
-                {
-                    let _ = n
-                        .create_subscription(user, c.id, NotificationEventType::NewEpisode, true)
-                        .await;
-                }
+                    .expect("switch an event");
             }
             Op::Settings(format) => {
                 let _ = UserService::new(db.clone())

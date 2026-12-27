@@ -28,7 +28,7 @@ use crate::app::App;
 use crate::ids::TitleRef;
 use crate::page::{self, InvalidCursor};
 use crate::problem::{CatalogError, Internal, TitleNotFound, Upstream};
-use crate::security::{Caller, Reader};
+use crate::security::{Caller, SignedIn};
 
 /// Browsing titles.
 #[derive(Tag)]
@@ -688,12 +688,11 @@ async fn without_blocked(
 /// Searches every provider at once. Blocked titles are left out.
 #[kynos::get("/search", operation_id = "searchTitles")]
 async fn search_titles(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<SearchParams>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<TitlePage>, ListingError> {
-    let caller = Caller::from(caller);
     let page = page_number(params.cursor.as_deref())?;
     let listing = MediaService::new(db.clone(), metadata)
         .search(caller.id(), params.q.trim(), page)
@@ -711,12 +710,11 @@ async fn search_titles(
 /// the provider is failing.
 #[kynos::get("/titles/{ref}", operation_id = "getTitle")]
 async fn get_title(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<TitlePath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<TitleDetail>, CatalogError> {
-    let caller = Caller::from(caller);
     let detail = MediaService::new(db, metadata)
         .get_detail(caller.id(), path.reference.media_id())
         .await?;
@@ -728,7 +726,7 @@ async fn get_title(
 /// List a show's seasons.
 #[kynos::get("/titles/{ref}/seasons", operation_id = "listSeasons")]
 async fn list_seasons(
-    _caller: Reader,
+    _caller: SignedIn,
     Path(path): Path<TitlePath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
@@ -745,7 +743,7 @@ async fn list_seasons(
 /// Read one season of a show, with its episodes.
 #[kynos::get("/titles/{ref}/seasons/{number}", operation_id = "getSeason")]
 async fn get_season(
-    _caller: Reader,
+    _caller: SignedIn,
     Path(path): Path<SeasonPath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
@@ -763,13 +761,12 @@ async fn get_season(
 /// List titles like this one.
 #[kynos::get("/titles/{ref}/recommendations", operation_id = "listRecommendations")]
 async fn list_recommendations(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<TitlePath>,
     Query(params): Query<CursorParams>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<TitlePage>, RecommendationsError> {
-    let caller = Caller::from(caller);
     let page = page_number(params.cursor.as_deref())?;
     let listing = MediaService::new(db.clone(), metadata)
         .get_recommendations(caller.id(), path.reference.media_id(), page)
@@ -786,13 +783,12 @@ async fn list_recommendations(
 /// Blocked titles are left out.
 #[kynos::get("/feeds/{feed}", operation_id = "getFeed")]
 async fn get_feed(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<FeedPath>,
     Query(params): Query<FeedParams>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<TitlePage>, ListingError> {
-    let caller = Caller::from(caller);
     let page = page_number(params.cursor.as_deref())?;
     let (provider, category) = path.feed.source();
     let kind = params

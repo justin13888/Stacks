@@ -1,10 +1,12 @@
 use std::time::Duration;
 
+use chrono::Utc;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::models::JobsConfig;
 use crate::entity::enums::JobStatus;
 use crate::entity::job;
+use crate::notifications::Dispatcher;
 
 use super::handlers;
 use super::repo::{self, JobType};
@@ -16,10 +18,17 @@ use super::{JobContext, JobError};
 /// (so concurrent runners never share a job) and runs them sequentially.
 /// Failures are rescheduled with exponential backoff, or marked permanently
 /// failed once `max_attempts` is exhausted. A [`JobError::Deferred`] run that
-/// made progress comes back after the base backoff without spending an
-/// attempt.
+/// made progress, or that says when to come back, spends no attempt.
+///
+/// Jobs call the metadata provider through its background handle
+/// ([`MetadataProvider::background`](crate::media::MetadataProvider::background)),
+/// so they give way to the requests people wait for.
+///
+/// Each tick also makes one pass over the notification outbox
+/// ([`Dispatcher`]), which is not a job: it has nothing to reclaim or prune.
 pub struct JobRunner {
     ctx: JobContext,
+    notifications: Dispatcher,
     retention: JobsConfig,
 }
 
@@ -37,14 +46,17 @@ const BATCH: u64 = 16;
 /// Cap on the per-failure backoff (1 hour).
 const MAX_BACKOFF_SECS: i64 = 3600;
 
+/// The furthest off a deferred job may put itself (1 day), whatever a
+/// provider asked for.
+const MAX_DEFERRAL_SECS: i64 = 24 * 3600;
+
 /// Base backoff in seconds — doubled on each subsequent attempt.
 const BASE_BACKOFF_SECS: i64 = 30;
 
 /// A job still `running` this long after it was claimed is presumed
 /// abandoned by a worker that stopped (a restart or crash mid-run) and is
-/// reclaimed. It is far above any legitimate run — a large import paced by
-/// the provider rate limits is the longest — so a live job is never run
-/// twice in practice.
+/// reclaimed. It is far above any legitimate run (a long import hands its
+/// turn on every few minutes), so a live job is never run twice in practice.
 pub const STALE_RUNNING_AFTER_SECS: i64 = 6 * 60 * 60;
 
 /// How often the runner queues a `metadata_refresh` batch.
@@ -56,8 +68,12 @@ pub const PRUNE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 impl JobRunner {
     /// A runner keeping finished jobs for [`JobsConfig::default`]'s
     /// retention; [`Self::with_retention`] sets the configured one.
-    pub fn new(ctx: JobContext) -> Self {
+    pub fn new(mut ctx: JobContext) -> Self {
+        if let Some(background) = ctx.metadata.background() {
+            ctx.metadata = background;
+        }
         Self {
+            notifications: Dispatcher::new(ctx.db.clone(), ctx.channels.clone()),
             ctx,
             retention: JobsConfig::default(),
         }
@@ -70,8 +86,10 @@ impl JobRunner {
     }
 
     /// Run until `shutdown` is cancelled: poll for due jobs every `interval`,
-    /// execute each, queue a `metadata_refresh` every [`REFRESH_EVERY`], and
-    /// [`Self::prune`] finished jobs at start and every [`PRUNE_EVERY`].
+    /// execute each, send the notifications that are due, queue a
+    /// `metadata_refresh` every [`REFRESH_EVERY`], and [`Self::prune`]
+    /// finished jobs at start and every [`PRUNE_EVERY`]. The notification
+    /// channels are checked first.
     ///
     /// Cancelling `shutdown` stops claiming, abandons the job in flight, and
     /// [`repo::release`]s it and every other job this tick claimed back to
@@ -80,12 +98,19 @@ impl JobRunner {
     pub async fn run(self, interval: Duration, shutdown: CancellationToken) {
         let mut next_refresh = tokio::time::Instant::now();
         let mut next_prune = next_refresh;
+        tokio::select! {
+            () = self.notifications.check_all(Utc::now()) => {}
+            () = shutdown.cancelled() => {}
+        }
         while !shutdown.is_cancelled() {
             // The tick runs first: once a refresh a crashed process left
             // `running` is stale, the tick reclaims it, so the schedule
             // below is not blocked by it from then on.
             if let Err(e) = self.tick(&shutdown).await {
                 tracing::error!(error = %e, "job runner tick failed");
+            }
+            if let Err(e) = self.notifications.pass(Utc::now(), &shutdown).await {
+                tracing::error!(error = %e, "notification delivery pass failed");
             }
             if shutdown.is_cancelled() {
                 break;
@@ -211,7 +236,6 @@ impl JobRunner {
         let dispatch = async {
             match job.job_type {
                 JobType::Import => dispatch_import(&self.ctx, payload).await,
-                JobType::Notification => dispatch_notification(&self.ctx, payload).await,
                 JobType::MetadataRefresh => dispatch_metadata_refresh(&self.ctx, payload).await,
             }
         };
@@ -238,13 +262,28 @@ impl JobRunner {
                 repo::mark_completed(&self.ctx.db, job.id).await?;
                 Ok(())
             }
-            // Progress: back soon, and this run is not counted as an attempt.
+            // Handing on its turn, or waiting for a rate limit, is no failure.
+            Err(JobError::Deferred {
+                reason,
+                progressed,
+                resume_in: Some(resume_in),
+            }) => {
+                // Whole seconds, rounded up: never back before the limit is.
+                let secs = resume_in.as_millis().div_ceil(1000);
+                let secs = i64::try_from(secs)
+                    .unwrap_or(i64::MAX)
+                    .min(MAX_DEFERRAL_SECS);
+                tracing::info!(job_id = %job.id, %reason, resume_in_secs = secs, "job deferred");
+                repo::defer(&self.ctx.db, job.id, secs, reason, progressed).await?;
+                Ok(())
+            }
+            // Progress before an outage: back soon.
             Err(
                 e @ JobError::Deferred {
                     progressed: true, ..
                 },
             ) => {
-                repo::defer(&self.ctx.db, job.id, BASE_BACKOFF_SECS, e.to_string()).await?;
+                repo::defer(&self.ctx.db, job.id, BASE_BACKOFF_SECS, e.to_string(), true).await?;
                 Err(e)
             }
             Err(e) => {
@@ -265,7 +304,7 @@ impl JobRunner {
 }
 
 /// Exponential backoff capped at [`MAX_BACKOFF_SECS`]: 30s, 60s, 120s, …
-fn backoff_for(attempts: i32) -> i64 {
+pub(crate) fn backoff_for(attempts: i32) -> i64 {
     let exp = attempts.saturating_sub(1).clamp(0, 7) as u32;
     (BASE_BACKOFF_SECS.saturating_mul(1i64 << exp)).min(MAX_BACKOFF_SECS)
 }
@@ -274,15 +313,6 @@ async fn dispatch_import(ctx: &JobContext, payload: serde_json::Value) -> Result
     let p: handlers::import::ImportPayload = serde_json::from_value(payload)
         .map_err(|e| JobError::ExecutionFailed(format!("import payload: {e}")))?;
     handlers::import::handle(ctx, p).await
-}
-
-async fn dispatch_notification(
-    ctx: &JobContext,
-    payload: serde_json::Value,
-) -> Result<(), JobError> {
-    let p: handlers::notification::NotificationPayload = serde_json::from_value(payload)
-        .map_err(|e| JobError::ExecutionFailed(format!("notification payload: {e}")))?;
-    handlers::notification::handle(ctx, p).await
 }
 
 async fn dispatch_metadata_refresh(

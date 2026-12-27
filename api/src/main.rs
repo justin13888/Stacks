@@ -11,8 +11,10 @@ use kynos::server::Server;
 use kynos::server::shutdown::Shutdown;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use migration::MigratorTrait;
-use stacks_core::auth::AuthService;
+use stacks_core::auth::oidc::OidcProvider;
+use stacks_core::auth::{AuthError, AuthService};
 use stacks_core::jobs::{JobContext, JobRunner};
+use stacks_core::notifications::Channels;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 use tracing_subscriber::{EnvFilter, fmt};
@@ -33,12 +35,6 @@ async fn main() -> Result<()> {
 
     info!(bind = %config.server.bind, "starting stacks-api");
 
-    // Before anything can deliver a notification or save a channel.
-    stacks_core::notifications::channels::install_address_policy(
-        config.notifications.address_policy(),
-    )
-    .map_err(|_| eyre!("the notification address policy was already in force"))?;
-
     let (prometheus, metadata) = with_metrics(|| {
         stacks_core::media::build_metadata_provider(&config)
             .map_err(|e| eyre!("metadata provider: {e}"))
@@ -49,8 +45,14 @@ async fn main() -> Result<()> {
         .await
         .wrap_err("database migration failed")?;
 
-    let oidc = stacks_core::auth::service::oidc_provider(&config.oidc)
+    let channels =
+        Channels::new(&config.notifications).map_err(|e| eyre!("notification channels: {e}"))?;
+    let channels = Arc::new(channels);
+    let matrix = config.notifications.matrix.as_ref();
+    let matrix_id_claim = matrix.map(|m| m.id_claim.clone());
+    let oidc = stacks_core::auth::service::oidc_provider(&config.oidc, matrix_id_claim)
         .map_err(|e| eyre!("OIDC provider: {e}"))?;
+    check_sign_in(&oidc).await?;
     let auth = Arc::new(AuthService::new(
         db.clone(),
         config.auth.clone(),
@@ -62,10 +64,9 @@ async fn main() -> Result<()> {
     let stop_jobs = CancellationToken::new();
     tokio::spawn(cancel_on_signal(stop_jobs.clone()));
     let runner = tokio::spawn(
-        JobRunner::new(JobContext {
-            db: db.clone(),
-            metadata: metadata.clone(),
-        })
+        JobRunner::new(
+            JobContext::new(db.clone(), metadata.clone()).with_channels(channels.clone()),
+        )
         .with_retention(config.jobs)
         .run(Duration::from_secs(10), stop_jobs.clone()),
     );
@@ -100,6 +101,7 @@ async fn main() -> Result<()> {
         db,
         metadata,
         auth,
+        channels,
         settings: Arc::new(settings),
     })?;
     let server = Server::new(service)
@@ -125,6 +127,27 @@ async fn main() -> Result<()> {
             Ok(())
         }
         outcome => Ok(outcome?),
+    }
+}
+
+/// With a client key, show its public half and refuse a provider that cannot
+/// do the strict sign-in. A provider that does not answer stops nothing: it
+/// may start after Stacks, and every sign-in checks again.
+async fn check_sign_in(oidc: &OidcProvider) -> Result<()> {
+    let Some(jwk) = oidc.public_jwk() else {
+        return Ok(());
+    };
+    info!("signing in with a client key; register its public half, the next line, at the provider");
+    // On a line of its own rather than in the log event, whose JSON would
+    // escape the quotes: this line is copied into the provider as it is.
+    println!("{jwk}");
+    match oidc.check_support().await {
+        Err(e @ AuthError::UnsupportedProvider(_)) => Err(eyre!("{e}")),
+        Err(e) => {
+            tracing::warn!(reason = %e, "could not check the identity provider; sign-ins will");
+            Ok(())
+        }
+        Ok(()) => Ok(()),
     }
 }
 
@@ -189,7 +212,9 @@ async fn cancel_on_signal(token: CancellationToken) {
 
 #[cfg(test)]
 mod tests {
-    use super::{log_filter, with_metrics};
+    use super::{check_sign_in, log_filter, with_metrics};
+    use stacks_core::auth::oidc::{OidcHttp, OidcProvider};
+    use stacks_core::config::models::{ClientCredential, OidcConfig};
     use stacks_core::media::{CameoProvider, ProviderSettings};
 
     /// The only test in this binary that installs a recorder.
@@ -207,6 +232,52 @@ mod tests {
             let series = format!("stacks_metadata_circuit_state{{provider=\"{provider}\"}} 0");
             assert!(scraped.lines().any(|l| l == series), "{scraped}");
         }
+    }
+
+    /// A client of `issuer` with an Ed25519 key (32 zero bytes).
+    fn keyed(issuer: &str) -> OidcProvider {
+        let key = format!("MC4CAQAwBQYDK2VwBCIEI{}", "A".repeat(43));
+        let config = OidcConfig {
+            issuer: issuer.to_owned(),
+            client_id: "stacks".to_owned(),
+            credential: ClientCredential::Key(format!(
+                "-----BEGIN PRIVATE KEY-----\n{key}\n-----END PRIVATE KEY-----"
+            )),
+            redirect_uri: "http://localhost:3000/auth/callback".to_owned(),
+            internal_issuer: None,
+        };
+        let http = OidcHttp::new(std::time::Duration::from_secs(5)).expect("an HTTP client");
+        OidcProvider::new(config, http).expect("a usable key")
+    }
+
+    #[tokio::test]
+    async fn a_client_key_the_provider_cannot_use_stops_the_start() {
+        let idp = wiremock::MockServer::start().await;
+        let issuer = idp.uri();
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "issuer": issuer,
+                    "authorization_endpoint": format!("{issuer}/auth"),
+                    "token_endpoint": format!("{issuer}/token"),
+                    "jwks_uri": format!("{issuer}/keys"),
+                    "response_types_supported": ["code"],
+                    "subject_types_supported": ["public"],
+                    "id_token_signing_alg_values_supported": ["ES256"],
+                    "token_endpoint_auth_signing_alg_values_supported": ["ES256"],
+                })),
+            )
+            .mount(&idp)
+            .await;
+        let refused = check_sign_in(&keyed(&issuer)).await.unwrap_err();
+        assert!(refused.to_string().contains("EdDSA"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_is_down_does_not_stop_the_start() {
+        check_sign_in(&keyed("http://127.0.0.1:9"))
+            .await
+            .expect("Stacks starts");
     }
 
     #[test]

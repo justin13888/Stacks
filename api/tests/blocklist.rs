@@ -28,7 +28,7 @@ async fn titles(client: &TestClient<App>, user: &TestUser, url: &str) -> Vec<Str
 async fn blocked(client: &TestClient<App>, user: &TestUser, url: &str) -> Page<BlockedTitle> {
     client
         .get(url)
-        .bearer(&user.read)
+        .session(user)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -66,7 +66,7 @@ async fn blocking(env: &Env) {
     }
     client
         .put(&format!("/api/v1/blocklist/{ONE_PIECE}"))
-        .bearer(&ada.write)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);

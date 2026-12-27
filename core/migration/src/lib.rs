@@ -3,12 +3,24 @@ pub use sea_orm_migration::prelude::*;
 // Append-only after v0.1.0: add new migrations after the baseline, never edit
 // one that has shipped. See the header of `m20261101_000001_baseline`.
 mod m20261101_000001_baseline;
+mod m20261227_000001_import_source;
+mod m20261228_000001_notification_outbox;
+mod m20261229_000001_import_plans;
+mod m20261230_000001_mdl_import;
+mod m20261231_000001_drop_api_tokens;
 
 pub struct Migrator;
 
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m20261101_000001_baseline::Migration)]
+        vec![
+            Box::new(m20261101_000001_baseline::Migration),
+            Box::new(m20261227_000001_import_source::Migration),
+            Box::new(m20261228_000001_notification_outbox::Migration),
+            Box::new(m20261229_000001_import_plans::Migration),
+            Box::new(m20261230_000001_mdl_import::Migration),
+            Box::new(m20261231_000001_drop_api_tokens::Migration),
+        ]
     }
 }

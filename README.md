@@ -28,12 +28,12 @@ backup gives all of it back, row for row.
   TMDB or AniList is down.
 - **Organise.** Lists you reorder by dragging, tags, a blocklist that keeps
   titles out of suggestions, and Discover rails for every category.
-- **Bring your history.** Import MyAnimeList (XML or JSON) and TMDB exports,
-  with a screen to resolve low-confidence matches. Export a lossless Stacks
+- **Bring your history.** Import MyAnimeList (XML or JSON) and TMDB exports
+  or a MyDramaList list copied off its page, with a screen to resolve low-confidence matches. Export a lossless Stacks
   backup (JSON) or CSV.
-- **Yours to run.** OpenID Connect sign-in with your own provider, API tokens
-  with scopes for scripts, webhook and Apprise notifications, Prometheus
-  metrics, signed and attested release images.
+- **Yours to run.** OpenID Connect sign-in with your own provider,
+  notifications over Matrix and email, Prometheus metrics, signed and attested
+  release images.
 
 ## Quick start (release bundle)
 
@@ -132,7 +132,7 @@ docs/        deployment, QA, the backup format, decision records (docs/adr)
 The web container's nginx serves the app and proxies `/api` to the API, so
 the browser talks to one origin. The API runs migrations on start, serves
 `/api/v1` and the probes on `:8095`, `/metrics` on `:9095`, and runs the
-background jobs (imports, notifications, the hourly metadata refresh). The
+background jobs (imports, the hourly metadata refresh) and notifications. The
 tech-stack choices and the alternatives rejected are recorded in
 [`docs/adr/`](docs/adr).
 
@@ -151,7 +151,8 @@ The API reads environment variables, layered over an optional TOML file
 | `WW_TMDB_API_KEY` | yes | — | TMDB credential: a v3 API key or a v4 read access token. |
 | `WW_OIDC_ISSUER` | yes | — | Your provider's issuer URL, as the browser reaches it. |
 | `WW_OIDC_CLIENT_ID` | yes | — | The client id registered for Stacks. |
-| `WW_OIDC_CLIENT_SECRET` | yes | — | That client's secret. |
+| `WW_OIDC_CLIENT_SECRET` | this or the key | — | That client's secret. |
+| `WW_OIDC_CLIENT_KEY` | this or the secret | — | An Ed25519 private key (PKCS #8 PEM) in place of the secret, for providers that enforce FAPI 2.0; see [A client key](docs/DEPLOY.md#a-client-key-fapi-20). |
 | `WW_OIDC_REDIRECT_URI` | yes | `http://localhost:3000/auth/callback` in compose | The web app's `/auth/callback`. An `https://` value makes the session cookie `Secure`. |
 | `WW_OIDC_INTERNAL_ISSUER` | no | — | The issuer as the API reaches it, when that differs from the browser's address (containers, proxies). |
 | `WW_ADMIN_EMAILS` | no | — | Comma-separated verified emails provisioned (or promoted) as admins at sign-in. |
@@ -163,7 +164,15 @@ The API reads environment variables, layered over an optional TOML file
 | `WW_RATE_LIMIT_PER_MINUTE` | no | `600` | Requests per client per minute on `/api/v1`. |
 | `WW_CORS_ALLOWED_ORIGINS` | no | — | Origins allowed to call the API with credentials; `*` is refused. Empty for the compose topology. |
 | `WW_IMPORT_MAX_BYTES` | no | `10485760` | Largest import upload (10 MiB). |
-| `WW_NOTIFICATION_ALLOWED_HOSTS` | no | — | Host names and CIDRs, comma-separated, whose private-network addresses notification channels may deliver to (a LAN Apprise or ntfy, e.g. `apprise.lan,192.168.1.0/24`). Unset delivers to public addresses only; loopback, link-local and cloud metadata addresses are always refused. |
+| `WW_MATRIX_HOMESERVER_URL` | no | — | The homeserver Stacks' Matrix bot is on, as the API reaches it. Set with the two below to send notifications over Matrix; see [Notifications](docs/DEPLOY.md#notifications). |
+| `WW_MATRIX_ACCESS_TOKEN` | no | — | The bot account's access token. |
+| `WW_MATRIX_ID_CLAIM` | no | — | The id_token claim holding each user's Matrix ID (`@ada:example.org`). |
+| `WW_SMTP_HOST` | no | — | The mail server. Set with `WW_SMTP_FROM` to send notifications by email. |
+| `WW_SMTP_PORT` | no | `587`, `465` for `tls`, `25` for `none` | Its port. |
+| `WW_SMTP_SECURITY` | no | `starttls` | `starttls` (required, never skipped), `tls` (from the first byte), or `none` (a server on a network you trust). |
+| `WW_SMTP_USERNAME` | no | — | The account to sign in with; needs the password too. Unset sends without signing in. |
+| `WW_SMTP_PASSWORD` | no | — | That account's password. |
+| `WW_SMTP_FROM` | no | — | The sender, `stacks@example.com` or `Stacks <stacks@example.com>`. |
 | `WW_JOB_RETENTION_DAYS` | no | `30` | Days a completed background job is kept before the daily prune deletes it; `0` keeps them forever. |
 | `WW_FAILED_JOB_RETENTION_DAYS` | no | `90` | Days a failed background job is kept; `0` keeps them forever. |
 | `WW_METADATA_CONNECT_TIMEOUT_SECS` | no | `3` | Connect timeout per TMDB / AniList attempt. |
@@ -184,13 +193,9 @@ committed as [`web/openapi.json`](web/openapi.json). Errors are RFC 9457
 problem documents ([ADR 0006](docs/adr/0006-error-model.md)). Titles are
 named by refs such as `tmdb:movie:550` or `anilist:show:21`.
 
-Scripts authenticate with an API token created under Settings (or
-`POST /api/v1/me/api-tokens`), with `read`, `write` or `admin` scope:
-
-```bash
-curl -H "Authorization: Bearer stk_…" "https://stacks.example.com/api/v1/library?status=watching"
-curl -H "Authorization: Bearer stk_…" -o backup.json https://stacks.example.com/api/v1/exports/backup
-```
+The session cookie a sign-in sets is the only credential. There are no API
+tokens, so nothing outside a signed-in browser is given access
+([ADR 0004](docs/adr/0004-auth-sessions.md)).
 
 ## License
 

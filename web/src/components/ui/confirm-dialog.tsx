@@ -8,7 +8,7 @@ export interface ConfirmDialogProps {
   title: string;
   /** What happens, in words the user can weigh before agreeing. */
   description: string;
-  /** The confirming button's label, e.g. "Revoke token". */
+  /** The confirming button's label, e.g. "Revoke session". */
   confirmLabel: string;
   /** `danger` for anything that takes something away. */
   tone?: "danger" | "primary";

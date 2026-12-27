@@ -15,6 +15,33 @@ pub async fn insert_tag<C: ConnectionTrait>(
     model.insert(db).await
 }
 
+/// The user's tag of that name, made if there is none. The name is trimmed
+/// and not blank.
+pub async fn ensure_tag<C: ConnectionTrait>(
+    db: &C,
+    user_id: Uuid,
+    name: &str,
+) -> Result<tag::Model, DbErr> {
+    use sea_orm::ActiveValue::{NotSet, Set};
+    tag::Entity::insert(tag::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        user_id: Set(user_id),
+        name: Set(name.to_owned()),
+        color: Set(None),
+        created_at: NotSet,
+        updated_at: NotSet,
+    })
+    .on_conflict_do_nothing_on([tag::Column::UserId, tag::Column::Name])
+    .exec(db)
+    .await?;
+    tag::Entity::find()
+        .filter(tag::Column::UserId.eq(user_id))
+        .filter(tag::Column::Name.eq(name))
+        .one(db)
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound(format!("tag {name:?}")))
+}
+
 pub async fn find_tag<C: ConnectionTrait>(db: &C, id: Uuid) -> Result<Option<tag::Model>, DbErr> {
     tag::Entity::find_by_id(id).one(db).await
 }

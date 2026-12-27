@@ -42,7 +42,7 @@ const FAILED: Job = {
 const DONE: Job = {
   ...FAILED,
   id: "0190a8e0-0000-7000-8000-0000000000j2",
-  type: "notification",
+  type: "metadata_refresh",
   status: "completed",
   attempts: 1,
   error: null,
@@ -218,7 +218,7 @@ describe("admin", () => {
       await screen.findByRole("tab", { name: "Jobs" }, { timeout: 5000 }),
     );
     expect(await screen.findByText("TMDB answered 503")).toBeInTheDocument();
-    expect(screen.getByText("Notification")).toBeInTheDocument();
+    expect(screen.getByText("Metadata refresh")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("combobox", { name: "Type" }));
     await userEvent.click(
@@ -231,7 +231,7 @@ describe("admin", () => {
       ),
     );
     await waitFor(() =>
-      expect(screen.queryByText("Notification")).not.toBeInTheDocument(),
+      expect(screen.queryByText("Metadata refresh")).not.toBeInTheDocument(),
     );
 
     await userEvent.click(screen.getByRole("combobox", { name: "Status" }));

@@ -142,7 +142,7 @@ orval 8's output and the TanStack Router generator both compile under
 - Every page uses the generated hooks (#9, #10, #11); the browser suite in
   `e2e/` drives them against the composed stack (ADR 0012).
 - Every design-system component has a Vitest test, and new ones are expected
-  to: `mise run test:web` runs in CI.
+  to: CI's `vibe-check` job runs the suite (`mise run test:web` locally).
 - `recharts` and `@dnd-kit` are dependencies for the stats and list pages
   (#10); `recharts` 3 supports React 19.
 - kynos#992 shipped in kynos 0.5: the generated parameter types have
