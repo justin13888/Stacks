@@ -21,9 +21,7 @@ use kynos::prelude::*;
 use kynos::response::codec::multipart::IntoPart;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use stacks_core::entity::enums::{
-    ImportOutcome as CoreOutcome, ImportSource as CoreSource, ImportStatus as CoreStatus,
-};
+use stacks_core::entity::enums::{ImportOutcome as CoreOutcome, ImportStatus as CoreStatus};
 use stacks_core::entity::{import, import_item};
 use stacks_core::import_export::backup::{self, restore};
 use stacks_core::import_export::import::ImportPipeline;
@@ -41,10 +39,14 @@ use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::{Internal, TitleNotFound};
 use crate::security::{Caller, Reader, Writer};
 
+mod findings;
 mod progress;
+mod source;
 mod strategy;
 
+pub use findings::{FindingCounts, FindingGroup, ImportFinding};
 pub use progress::{ImportProgress, ImportWait};
+pub use source::ImportSource;
 pub use strategy::ConflictStrategy;
 
 /// Imports into the caller's library.
@@ -54,39 +56,6 @@ pub use strategy::ConflictStrategy;
     description = "Uploading a MyAnimeList or TMDB export, and following its import row by row."
 )]
 pub struct Imports;
-
-/// Where an upload came from, which says how it is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ImportSource {
-    /// MyAnimeList's own XML export (decompressed).
-    MalXml,
-    /// MyAnimeList API v2's anime list (one page, or an array of pages).
-    MalJson,
-    /// TMDB account lists: the rated, watchlist and favourite endpoints'
-    /// responses, keyed by endpoint or on their own.
-    TmdbJson,
-}
-
-impl From<ImportSource> for CoreSource {
-    fn from(s: ImportSource) -> Self {
-        match s {
-            ImportSource::MalXml => Self::MalXml,
-            ImportSource::MalJson => Self::MalJson,
-            ImportSource::TmdbJson => Self::TmdbJson,
-        }
-    }
-}
-
-impl From<CoreSource> for ImportSource {
-    fn from(s: CoreSource) -> Self {
-        match s {
-            CoreSource::MalXml => Self::MalXml,
-            CoreSource::MalJson => Self::MalJson,
-            CoreSource::TmdbJson => Self::TmdbJson,
-        }
-    }
-}
 
 /// A text part holding one of an enum's serialized names.
 fn enum_part<T: DeserializeOwned>(part: Part) -> Result<T, BodyRejection> {
@@ -191,6 +160,9 @@ pub struct Import {
     /// The uploaded file's size in bytes.
     pub size: i64,
     pub counts: ImportCounts,
+    /// How much of the file Stacks did not keep, which `listImportFindings`
+    /// lists; `null` for an import read before Stacks recorded it.
+    pub findings: Option<FindingCounts>,
     /// Why the import failed, or why it is not done yet.
     pub error: Option<String>,
     pub created_at: jiff::Timestamp,
@@ -220,6 +192,7 @@ impl From<&import::Model> for Import {
                     - i.failed_count)
                     .max(0),
             },
+            findings: FindingCounts::of(i),
             error: i.error.clone(),
             created_at: crate::temporal::timestamp(i.created_at),
             started_at: i.started_at.map(crate::temporal::timestamp),
@@ -500,8 +473,9 @@ pub enum ResolveImportItemError {
     #[error(transparent)]
     #[problem(transparent)]
     TitleNotFound(#[from] TitleNotFound),
-    /// The import has not read the row yet, or a row to skip already has a
-    /// title.
+    /// The import has not read the row yet, a row to skip already has a
+    /// title, or a row to match says something Stacks cannot read and would
+    /// have to make up, such as an unknown status.
     #[error("{0}")]
     #[problem(status = 409, title = "Import item not resolvable")]
     ImportItemNotResolvable(String),
@@ -513,8 +487,11 @@ pub enum ResolveImportItemError {
 /// Upload an export to import into the caller's library.
 ///
 /// The file is checked against its source's parser and queued; the answer
-/// is the queued import, which `Location` names. Uploads are capped at the
-/// deployment's import size limit.
+/// is the queued import, which `Location` names. A file that is not a whole
+/// list of movies and shows (a manga list, one page of several) is refused.
+/// What Stacks does not keep of one it takes is listed by
+/// `listImportFindings`. Uploads are capped at the deployment's import size
+/// limit.
 #[kynos::post("/imports", operation_id = "createImport")]
 async fn create_import(
     Auth(caller): Writer,
@@ -613,7 +590,9 @@ impl From<ResolveError> for ResolveImportItemError {
     fn from(e: ResolveError) -> Self {
         match e {
             ResolveError::NoSuchRow => Self::ImportItemNotFound,
-            e @ ResolveError::NotResolvable { .. } => Self::ImportItemNotResolvable(e.to_string()),
+            e @ (ResolveError::NotResolvable { .. } | ResolveError::NotApplicable(_)) => {
+                Self::ImportItemNotResolvable(e.to_string())
+            }
             ResolveError::TitleNotFound(why) => TitleNotFound(why).into(),
             ResolveError::Other(e) => Internal::log(e).into(),
         }
@@ -628,7 +607,8 @@ impl From<ResolveError> for ResolveImportItemError {
 /// (a low-confidence match, say) is re-pointed: what it did to the old
 /// title's entry is taken back first: its plays are voided, and no other
 /// play. An entry it added goes back to the trash only when nothing else is
-/// on it (no other live play, no change since the row was applied, no tag);
+/// on it (no other live play, no change since the row was applied, no tag
+/// but the row's own);
 /// otherwise it stays in the library, and `previous_entry` says which.
 /// Changes it made to an entry already in the library stay in that entry's
 /// history. `{"action": "skip"}` sets a row no title was applied for aside
@@ -912,6 +892,7 @@ pub(crate) fn group(
         restore_backup.intercept(BodySize::new(settings.import_max_bytes)),
         list_imports,
         get_import,
+        findings::list_import_findings,
         resolve_import_item,
     ])
 }

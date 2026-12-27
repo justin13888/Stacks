@@ -268,12 +268,15 @@ after it.
 
 409. The row cannot take that resolution in its current outcome: a match
 needs a row the import has read (not one still `pending`), and a skip needs
-an unmatched, failed or retrying row. `detail` names the row's outcome.
+an unmatched, failed or retrying row. `detail` names the row's outcome. A
+row whose status or media type Stacks cannot read takes no match at all, and
+`detail` says what the file gives.
 
 ### unreadable-import
 
-422. The file is not what its `source` says: that source's parser refused
-it.
+422. The file is not what its `source` says, or not the whole of it: that
+source's parser refused it. A manga list, and a list with pages missing, are
+refused too. `detail` says why.
 
 ### unreadable-backup
 

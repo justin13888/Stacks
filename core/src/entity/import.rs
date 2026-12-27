@@ -23,6 +23,15 @@ pub struct Model {
     pub skipped_count: i32,
     pub unmatched_count: i32,
     pub failed_count: i32,
+    /// The parts of the file Stacks did not keep, as
+    /// [`crate::import_export::import::report::Finding`]s in the order they
+    /// were read;
+    /// `None` for an import read before they were recorded.
+    pub findings: Option<Json>,
+    /// How many of `findings` Stacks has no place for.
+    pub no_place_count: Option<i32>,
+    /// How many of `findings` are unexpected.
+    pub unexpected_count: Option<i32>,
     pub error: Option<String>,
     pub started_at: Option<DateTimeWithTimeZone>,
     pub completed_at: Option<DateTimeWithTimeZone>,

@@ -4,6 +4,8 @@
 //! other library change. The row's facts become:
 //!
 //! - the entry's status, score, notes and favourite flag;
+//! - the user's tags of the same names on the entry, made where there are
+//!   none yet; tags are only ever added;
 //! - run 1, carrying the row's start and finish dates at the precision the
 //!   source gave them, and one further run per rewatch (MAL's "times
 //!   rewatched", plus one when a rewatch is under way);
@@ -17,7 +19,9 @@
 //! [`ConflictStrategy::Overwrite`] the row's values replace the entry's; an
 //! existing entry under [`ConflictStrategy::Skip`] is left alone. Plays are
 //! only ever added: an episode already watched in the current run is not
-//! logged twice, so importing the same file again adds nothing.
+//! logged twice, so importing the same file again adds nothing. A row that
+//! says something Stacks could only guess at ([`ImportEntry::refusal`]) is
+//! not applied at all.
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,10 +38,7 @@ use crate::import_export::models::{ImportDate, ImportEntry};
 use crate::library::{EntryPatch, RunDate, RunPatch, events, plays, repo};
 use crate::media::catalog;
 use crate::patch::Patch;
-
-/// The most episodes one row may log, so a corrupt count cannot write
-/// millions of plays.
-pub const MAX_EPISODES: i32 = 10_000;
+use crate::tags;
 
 /// What applying a row did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,9 @@ pub async fn apply<C: TransactionTrait<Transaction = DatabaseTransaction>>(
     strategy: ConflictStrategy,
     import_id: Uuid,
 ) -> Result<Applied, String> {
+    if let Some(why) = entry.refusal() {
+        return Err(why);
+    }
     let txn = db.begin().await.map_err(|e| e.to_string())?;
     let applied = Row {
         txn: &txn,
@@ -90,7 +94,7 @@ pub enum Unapplied {
     /// The entry stays in the library with only the row's own plays voided,
     /// because it was there before the row, or because it carries something
     /// else: a live play the user or another row logged, a change made
-    /// after the row was applied, or a tag.
+    /// after the row was applied, or a tag the row did not bring.
     Kept,
     /// There is no live entry for the old title (the user trashed it
     /// already); the row's plays on it are voided all the same.
@@ -103,8 +107,8 @@ pub enum Unapplied {
 /// back from the trash, goes to the trash only when nothing else is on it
 /// ([`Unapplied::Trashed`]); otherwise it stays ([`Unapplied::Kept`]).
 /// Changes the row made to an entry that was already in the library (its
-/// status, score, notes, dates, extra runs) stay, each in the entry's
-/// history. Nothing is deleted, so all of it can be undone.
+/// status, score, notes, dates, extra runs, tags) stay, all but the tags in
+/// the entry's history. Nothing is deleted, so all of it can be undone.
 ///
 /// The application is recognised by its events. A row's outcome is written
 /// in the transaction that applied it ([`super::pipeline`]), and Postgres's
@@ -165,7 +169,7 @@ pub async fn unapply(
             EntryEventKind::EntryCreated | EntryEventKind::EntryRestored
         )
     });
-    if !brought_in || changed_since || carries_more(txn, entry.id).await? {
+    if !brought_in || changed_since || carries_more(txn, entry.id, applied_at).await? {
         return Ok(Unapplied::Kept);
     }
     let after = repo::set_deleted(txn, entry.id, true).await?;
@@ -181,10 +185,14 @@ pub async fn unapply(
     Ok(Unapplied::Trashed)
 }
 
-/// Whether an entry still holds a live play or a tag: something the row
-/// being taken back did not put there, since its own plays are voided by
-/// now and an import assigns no tags.
-async fn carries_more(txn: &DatabaseTransaction, entry_id: Uuid) -> Result<bool, sea_orm::DbErr> {
+/// Whether an entry still holds a live play or a tag the row being taken
+/// back did not put there: its own plays are voided by now, and the tags it
+/// assigned carry `applied_at`, like its events.
+async fn carries_more(
+    txn: &DatabaseTransaction,
+    entry_id: Uuid,
+    applied_at: DateTimeWithTimeZone,
+) -> Result<bool, sea_orm::DbErr> {
     let runs: Vec<Uuid> = repo::runs_for_entry(txn, entry_id)
         .await?
         .into_iter()
@@ -195,6 +203,7 @@ async fn carries_more(txn: &DatabaseTransaction, entry_id: Uuid) -> Result<bool,
     }
     Ok(entry_tag::Entity::find()
         .filter(entry_tag::Column::EntryId.eq(entry_id))
+        .filter(entry_tag::Column::CreatedAt.ne(applied_at))
         .one(txn)
         .await?
         .is_some())
@@ -221,10 +230,7 @@ impl Row<'_> {
     }
 
     fn score(&self) -> Option<i16> {
-        self.entry
-            .score
-            .filter(|s| (0..=100).contains(s))
-            .and_then(|s| i16::try_from(s).ok())
+        self.entry.score.and_then(|s| i16::try_from(s).ok())
     }
 
     fn notes(&self) -> Option<String> {
@@ -232,7 +238,7 @@ impl Row<'_> {
     }
 
     fn watched(&self) -> i32 {
-        self.entry.progress.unwrap_or(0).clamp(0, MAX_EPISODES)
+        self.entry.progress.unwrap_or(0)
     }
 
     /// Whether the row says the title was watched at all, which is what
@@ -273,6 +279,7 @@ impl Row<'_> {
         };
         self.runs(&entry, strategy).await?;
         self.plays(&entry).await?;
+        self.tags(&entry).await?;
         Ok(Applied::Applied)
     }
 
@@ -350,6 +357,15 @@ impl Row<'_> {
         Ok(after)
     }
 
+    /// The row's tags on the entry, beside any it has.
+    async fn tags(&self, entry: &library_entry::Model) -> Result<(), sea_orm::DbErr> {
+        for name in &self.entry.tags {
+            let tag = tags::repo::ensure_tag(self.txn, self.user_id, name).await?;
+            tags::repo::assign(self.txn, entry.id, tag.id).await?;
+        }
+        Ok(())
+    }
+
     /// Run 1 with the row's dates, and a run per rewatch.
     async fn runs(
         &self,
@@ -391,9 +407,7 @@ impl Row<'_> {
                 }
             }
         }
-        let wanted = 1
-            + self.entry.rewatch_count.unwrap_or(0).clamp(0, 1000)
-            + i32::from(self.entry.rewatching);
+        let wanted = 1 + self.entry.rewatch_count.unwrap_or(0) + i32::from(self.entry.rewatching);
         let mut next = runs.iter().map(|r| r.run_number).max().unwrap_or(0) + 1;
         while next <= wanted {
             self.insert_run(entry.id, next, None, None).await?;

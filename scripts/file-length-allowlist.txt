@@ -14,13 +14,13 @@ threshold web 317
 
 api/examples/contract.rs 897
 api/src/catalog.rs 829
-api/src/imports.rs 917
+api/src/imports.rs 898
 api/src/lists.rs 858
 api/tests/library.rs 1325
 
 core/migration/src/m20261101_000001_baseline.rs 579
 core/src/import_export/backup/restore.rs 1236
-core/src/import_export/import/pipeline.rs 810
+core/src/import_export/import/pipeline.rs 689
 core/src/library/service.rs 734
 core/src/media/catalog.rs 632
 core/src/media/mapping.rs 573
