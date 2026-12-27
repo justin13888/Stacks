@@ -26,8 +26,11 @@ Router/Query stack with an orval-generated typed client.
 - **Auth:** `openidconnect` (authorization code + PKCE, full id_token
   verification), opaque server-side sessions in an httpOnly cookie, and
   scoped `stk_` API tokens stored as SHA-256
-  ([ADR 0004](docs/adr/0004-auth-sessions.md)). `hmac` + `sha2` sign
-  outbound notification webhooks.
+  ([ADR 0004](docs/adr/0004-auth-sessions.md)).
+- **Notifications:** Matrix (its client-server API through `reqwest`) and
+  email (`lettre`), both configured by the administrator. Addresses come only
+  from the identity provider: no user-supplied address or URL may reach a
+  delivery.
 - **Metadata SDK:** [cameo](https://github.com/justin13888/cameo) 0.5,
   pinned by git `rev` to its release commit until 0.5.0 is on crates.io,
   `default-features = false, features = ["tmdb", "anilist"]`. The `cache`
@@ -114,13 +117,16 @@ core/                 stacks-core domain library (no HTTP)
                       typed smart-list filters
     tags/             per-user tags + entry tags
     blocklist/        suppress from search, feeds and recommendations
-    notifications/    NotificationService + webhook / Apprise channels
+    notifications/    event (what is said), outbox (durable, one row per
+                      user, event and channel), dispatcher (folds, sends,
+                      retries), channels/{matrix,email}, address,
+                      preferences (a switch per event)
     stats/            counts, activity, genre breakdown
     import_export/    backup/ (the lossless stacks-backup format: export,
                       versioned upgrade, restore), import/ (MAL XML, MAL
                       JSON, TMDB JSON parsers, matching, apply, the import
                       pipeline), export/ (the flat CSV)
-    jobs/             JobRunner, repo, handlers/{import,notification,metadata_refresh}
+    jobs/             JobRunner, repo, handlers/{import,metadata_refresh}
   migration/          The baseline migration (append-only after v0.1.0)
 tests/e2e/            spargen client of web/openapi.json + black-box journeys
 web/                  Bun + Vite + React 19 SPA
@@ -370,30 +376,43 @@ Per-package shortcuts (`format:api`, `lint:core`, `test:web`, …) exist in
    job). The runner polls every 10s (`api/src/main.rs`); a failure backs off
    `30s × 2^(attempts-1)` (30s, 60s, 120s, …), capped at 1h.
 
+### Adding a new notification event
+
+1. Add a variant to the `NotificationEventType` `text_enum!` in
+   [`core/src/entity/enums.rs`](core/src/entity/enums.rs), and its token to
+   the `event_type` CHECK constraints of `notification_preferences` and
+   `notification_outbox` in a new migration; `core/tests/schema.rs` tries
+   every variant.
+2. Add the event to `NotificationEvent` in
+   [`core/src/notifications/event.rs`](core/src/notifications/event.rs): what
+   it carries, its `key()` (the same for the same happening, or it is sent
+   twice) and its text.
+3. Call `outbox::enqueue` in the transaction of the change that causes it.
+4. Add its switch to `NotificationEvents` and `NotificationEventsPatch` in
+   [`api/src/notifications.rs`](api/src/notifications.rs), run
+   `mise run gen:openapi`, and add its label in
+   `web/src/features/settings/notifications.tsx`.
+
 ### Adding a new notification channel
 
 1. Add a variant to the `ChannelType` `text_enum!` in
    [`core/src/entity/enums.rs`](core/src/entity/enums.rs), and its token to
-   the `notification_channels.channel_type` CHECK constraint in a new
-   migration; `core/tests/schema.rs` inserts every variant.
-2. Add a channel type in a new file under `channels/`, with a
-   `FooChannelConfig` struct (and its own `validate`) that the channel
-   `serde_json::from_value`s from the stored config JSON, as
-   `WebhookChannelConfig` and `AppriseChannelConfig` do, and an async `send`
-   method that gets the rendered notification and that JSON. Send through
-   the shared `DeliveryClient`, so a delivery is bounded by
-   `DELIVERY_TIMEOUT`.
-3. Re-export the channel and its config from `channels/mod.rs`, and add the
-   variant's arm to `deliver` there
-   ([`core/src/notifications/channels/mod.rs`](core/src/notifications/channels/mod.rs)),
-   the one path both dispatch and test deliveries take.
-4. Add the variant's arm to `validate_config` in
-   [`core/src/notifications/service.rs`](core/src/notifications/service.rs).
-5. Describe the config to clients: add the variant to `NewChannelConfig`
-   (as written), `ChannelConfig` (as read back, secrets hidden) and
-   `ChannelConfigPatch` in
+   the `channel` CHECK constraints of `notification_batches` and
+   `notification_outbox` in a new migration.
+2. Say where the identity provider names a user's address on it, in both
+   `address_on` and `reachable`
+   ([`core/src/notifications/address.rs`](core/src/notifications/address.rs)).
+   An address never comes from the user.
+3. Add the channel under `core/src/notifications/channels/`: a `check` of its
+   credentials that sends nothing, and a `send` that a repeat with the same
+   batch id does not show twice where the protocol allows. Its failures are
+   `DeliveryFailure`s, whose text holds no secret, address or message. Bound
+   every request by `DELIVERY_TIMEOUT`.
+4. Hold it in `Channels` and add its arm to `Dispatcher`; configure it in
+   `NotificationsConfig` (see "New env var").
+5. Add it to `NotificationChannelKind` in
    [`api/src/notifications.rs`](api/src/notifications.rs), then
-   `mise run gen:openapi`.
+   `mise run gen:openapi`, and to `docs/DEPLOY.md`.
 
 ### Other common edits
 

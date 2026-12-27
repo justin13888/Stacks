@@ -290,43 +290,6 @@ server cannot read. Restore it on that version or later.
 422. The backup reads, but contradicts itself: a reference to a title it
 does not hold, or a value out of range (such as a score).
 
-### secrets-need-session
-
-403. `exportBackup` was asked for `include_secrets=true` with an API token.
-Notification channel credentials leave Stacks only through a signed-in
-session (ADR 0004).
-
-### notification-channel-not-found
-
-404. The caller has no notification channel with that id.
-
-### invalid-notification-channel
-
-422. The channel's configuration cannot be delivered: a URL that is not
-absolute http(s), a URL whose host is an address Stacks does not deliver to
-(loopback, link-local, multicast and the like always; a private network
-unless `WW_NOTIFICATION_ALLOWED_HOSTS` allow-lists it), a header Stacks sets
-itself, a blank name or tag, or a patch meant for another channel type.
-
-### notification-delivery-failed
-
-502. A test delivery did not reach the receiver, or the receiver refused
-it. The `category` member says which, and nothing more: `refused-address`
-(the host resolves only to addresses Stacks does not deliver to),
-`timeout` (no answer within ten seconds), `http-error` (a status other
-than 2xx; redirects are not followed) or `unreachable`. The `detail` is a
-fixed sentence per category; the receiver's status and the transport error
-go to the server's log, so the answer cannot be used to probe what is
-listening on the server's network.
-
-### notification-subscription-not-found
-
-404. The caller has no notification subscription with that id.
-
-### subscription-exists
-
-409. The channel is already subscribed to that event.
-
 ### user-not-found
 
 404. No account has that id.
