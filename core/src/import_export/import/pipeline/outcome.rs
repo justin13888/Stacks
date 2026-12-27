@@ -9,16 +9,14 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::db::now;
-use crate::entity::enums::{ImportOutcome, ImportStatus};
+use crate::entity::enums::{ImportOutcome, ImportStatus, MatchMethod};
 use crate::entity::{import, import_item};
 use crate::import_export::error::ImportExportError;
-use crate::import_export::import::apply::Applied;
 use crate::import_export::models::ImportReport;
 
 /// Count the rows' outcomes onto the import.
-pub(super) async fn tally(
-    db: &DatabaseConnection,
+pub(super) async fn tally<C: ConnectionTrait>(
+    db: &C,
     import_id: Uuid,
 ) -> Result<ImportReport, ImportExportError> {
     let rows: Vec<(ImportOutcome, i64)> = import_item::Entity::find()
@@ -38,19 +36,25 @@ pub(super) async fn tally(
     };
     let mut report = ImportReport {
         total: 0,
+        matched: count(ImportOutcome::Matched),
         applied: count(ImportOutcome::Applied),
-        skipped: count(ImportOutcome::Skipped),
+        set_aside: count(ImportOutcome::SetAside),
         unmatched: count(ImportOutcome::Unmatched),
         failed: count(ImportOutcome::Failed),
         pending_retry: count(ImportOutcome::PendingRetry) + count(ImportOutcome::Pending),
     };
-    report.total =
-        report.applied + report.skipped + report.unmatched + report.failed + report.pending_retry;
+    report.total = report.matched
+        + report.applied
+        + report.set_aside
+        + report.unmatched
+        + report.failed
+        + report.pending_retry;
     import::ActiveModel {
         id: Unchanged(import_id),
         total_count: Set(report.total as i32),
+        matched_count: Set(report.matched as i32),
         applied_count: Set(report.applied as i32),
-        skipped_count: Set(report.skipped as i32),
+        set_aside_count: Set(report.set_aside as i32),
         unmatched_count: Set(report.unmatched as i32),
         failed_count: Set(report.failed as i32),
         ..Default::default()
@@ -85,22 +89,18 @@ pub(super) async fn write_outcome(
     item: &import_item::Model,
     o: Outcome,
 ) -> Result<import_item::Model, ImportExportError> {
-    let mut am = import_item::ActiveModel {
+    Ok(import_item::ActiveModel {
         id: Unchanged(item.id),
         outcome: Set(o.outcome),
         matched_media_id: Set(o.media_id),
         confidence: Set(o.confidence),
+        matched_by: Set(o.by),
         error: Set(o.error),
+        candidates: Set(o.candidates),
         ..Default::default()
-    };
-    // A matched row keeps the candidates it was shown, if it was resolved
-    // by hand from them, unless its match brings its own.
-    if o.candidates.is_some()
-        || !matches!(o.outcome, ImportOutcome::Applied | ImportOutcome::Skipped)
-    {
-        am.candidates = Set(o.candidates);
     }
-    Ok(am.update(txn).await?)
+    .update(txn)
+    .await?)
 }
 
 /// What one row came to, as it is stored.
@@ -109,6 +109,7 @@ pub(super) struct Outcome {
     pub outcome: ImportOutcome,
     pub media_id: Option<Uuid>,
     pub confidence: Option<f32>,
+    pub by: Option<MatchMethod>,
     pub candidates: Option<serde_json::Value>,
     pub error: Option<String>,
 }
@@ -119,6 +120,7 @@ impl Outcome {
             outcome,
             media_id: None,
             confidence: None,
+            by: None,
             candidates: None,
             error: None,
         }
@@ -138,48 +140,80 @@ impl Outcome {
         }
     }
 
-    pub fn applied(applied: Result<Applied, String>, media_id: Uuid, confidence: f32) -> Self {
-        let (outcome, error) = match applied {
-            Ok(Applied::Applied) => (ImportOutcome::Applied, None),
-            Ok(Applied::Skipped) => (ImportOutcome::Skipped, None),
-            Err(why) => (ImportOutcome::Failed, Some(why)),
-        };
+    pub fn matched(media_id: Uuid, confidence: f32, by: MatchMethod) -> Self {
         Self {
             media_id: Some(media_id),
             confidence: Some(confidence),
-            error,
-            ..Self::new(outcome)
+            by: Some(by),
+            ..Self::new(ImportOutcome::Matched)
         }
     }
 }
 
-/// Move an import on to `status`.
-pub(super) async fn set_status<C: ConnectionTrait>(
+/// Whether the import is still being matched, rather than discarded
+/// meanwhile.
+pub(super) async fn is_running(
+    db: &DatabaseConnection,
+    import_id: Uuid,
+) -> Result<bool, ImportExportError> {
+    let status: Option<ImportStatus> = import::Entity::find_by_id(import_id)
+        .select_only()
+        .column(import::Column::Status)
+        .into_tuple()
+        .one(db)
+        .await?;
+    Ok(status == Some(ImportStatus::Running))
+}
+
+/// Move an import on to `status`, if it is in one that leads there; whether
+/// it was. One that is planned, adopted or discarded is never matched again.
+pub(super) async fn move_on<C: ConnectionTrait>(
     db: &C,
     import_id: Uuid,
     status: ImportStatus,
     error: Option<String>,
-) -> Result<(), ImportExportError> {
-    let mut am = import::ActiveModel {
-        id: Unchanged(import_id),
-        status: Set(status),
-        error: Set(error),
-        ..Default::default()
+) -> Result<bool, ImportExportError> {
+    use ImportStatus::{Adopted, Discarded, Failed, Pending, Planned, Running};
+    let from: &[ImportStatus] = match status {
+        // A failed one runs again when its job is retried.
+        Running => &[Pending, Running, Failed],
+        Pending | Planned => &[Running],
+        Failed => &[Pending, Running],
+        Adopted => &[Planned],
+        Discarded => &[Pending, Running, Planned, Failed],
     };
-    match status {
-        // Kept from the first run: an import that comes back is still
-        // the one that began then.
-        ImportStatus::Running => {
-            import::Entity::update_many()
-                .col_expr(import::Column::StartedAt, Expr::current_timestamp())
-                .filter(import::Column::Id.eq(import_id))
-                .filter(import::Column::StartedAt.is_null())
-                .exec(db)
-                .await?;
+    let mut update = import::Entity::update_many()
+        .set(import::ActiveModel {
+            status: Set(status),
+            error: Set(error),
+            ..Default::default()
+        })
+        .filter(import::Column::Id.eq(import_id))
+        .filter(import::Column::Status.is_in(from.iter().copied()));
+    update = match status {
+        // Kept from the first run: an import that comes back is still the one
+        // that began then.
+        Running => update.col_expr(
+            import::Column::StartedAt,
+            Expr::cust("coalesce(started_at, now())"),
+        ),
+        Adopted | Discarded | Failed => {
+            update.col_expr(import::Column::CompletedAt, Expr::current_timestamp())
         }
-        ImportStatus::Completed | ImportStatus::Failed => am.completed_at = Set(Some(now())),
-        ImportStatus::Pending => {}
-    }
-    am.update(db).await?;
+        Pending | Planned => update,
+    };
+    Ok(update.exec(db).await?.rows_affected > 0)
+}
+
+/// Mark an import failed because its job gave up on it (its attempts are
+/// spent), unless it is done with. Its waiting rows keep their outcome, so
+/// retrying the job resumes it.
+pub async fn give_up(
+    db: &DatabaseConnection,
+    import_id: Uuid,
+    why: &str,
+) -> Result<(), ImportExportError> {
+    let why = format!("the import job gave up ({why}); retry the job to resume the waiting rows");
+    move_on(db, import_id, ImportStatus::Failed, Some(why)).await?;
     Ok(())
 }

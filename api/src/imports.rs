@@ -2,9 +2,9 @@
 //!
 //! An upload (MyAnimeList XML or JSON, a TMDB JSON export) is checked
 //! against its source's parser, kept, and queued: a background job matches
-//! each row to a title and applies it under the chosen conflict strategy.
-//! The import and its rows can be watched while it runs, and a row no title
-//! matched with certainty keeps its candidates and is resolved by hand.
+//! each row to a title. The result is a plan of what the import would change,
+//! which the caller goes over (`decisions`) and then adopts or discards.
+//! Until it is adopted the library does not change.
 //!
 //! A Stacks backup is restored synchronously, in one transaction, by
 //! `restoreBackup` (`docs/backup-format.md`).
@@ -23,10 +23,8 @@ use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use stacks_core::entity::enums::{ImportOutcome as CoreOutcome, ImportStatus as CoreStatus};
 use stacks_core::entity::{import, import_item};
-use stacks_core::import_export::import::ImportPipeline;
-use stacks_core::import_export::import::apply::Unapplied;
 use stacks_core::import_export::import::matching;
-use stacks_core::import_export::import::pipeline::{self, ResolveError};
+use stacks_core::import_export::import::pipeline::{self, Readiness};
 use stacks_core::import_export::{ImportEntry, ImportExportError};
 use stacks_core::media::MetadataProvider;
 use uuid::Uuid;
@@ -35,23 +33,32 @@ use crate::app::{App, Settings};
 use crate::catalog::{Kind, TitleSummary, snapshot_summaries};
 use crate::ids::TitleRef;
 use crate::page::{self, InvalidCursor, Page, PageParams};
-use crate::problem::{Internal, TitleNotFound};
+use crate::problem::Internal;
 use crate::security::{Caller, Reader, Writer};
 
+mod decisions;
 mod findings;
+mod plan;
 mod progress;
 mod restore;
 mod source;
-mod strategy;
 
+pub use decisions::{
+    AcknowledgeImportFindingsError, AdoptImportError, DecideImportItemsError, DiscardImportError,
+    ImportAcknowledgement, ImportClosed, ImportDecision, ImportItemMatch, ImportItemNotFound,
+    ImportItemNotResolvable, MatchImportItemError,
+};
 pub use findings::{FindingCounts, FindingGroup, ImportFinding};
+pub use plan::{
+    ImportEffect, ImportField, ImportFieldPlan, ImportPlan, ImportReadiness, ImportSide,
+    ImportValues, MatchMethod,
+};
 pub use progress::{ImportProgress, ImportWait};
 pub use restore::{
     BackupUpload, LeftOutChannel, RestoreAction, RestoreBackupError, RestoreMode, RestoreParams,
     RestoreReport, RestoreTally, RestoredEntry, RestoredTitles,
 };
 pub use source::ImportSource;
-pub use strategy::ConflictStrategy;
 
 /// Imports into the caller's library.
 #[derive(Tag)]
@@ -93,24 +100,10 @@ impl IntoPart for ImportSource {
     }
 }
 
-impl FromPart for ConflictStrategy {
-    fn from_part(part: Part) -> Result<Self, BodyRejection> {
-        enum_part(part)
-    }
-}
-
-impl IntoPart for ConflictStrategy {
-    fn into_part(self, name: &str) -> Part {
-        text_part(&self, name)
-    }
-}
-
 /// An upload to import.
 #[derive(Debug, Schema, kynos::MultipartForm)]
 pub struct NewImport {
     pub source: ImportSource,
-    /// `skip` when left out.
-    pub conflict_strategy: Option<ConflictStrategy>,
     /// The export file itself.
     pub file: FilePart,
 }
@@ -121,9 +114,14 @@ pub struct NewImport {
 pub enum ImportStatus {
     /// Queued for the background worker.
     Pending,
+    /// Its rows are being matched to titles.
     Running,
-    /// Every row has an outcome.
-    Completed,
+    /// Every row is read, and the plan waits for `adoptImport`.
+    Planned,
+    /// The plan was applied to the library.
+    Adopted,
+    /// The caller turned the plan down.
+    Discarded,
     /// The import stopped; `error` says why.
     Failed,
 }
@@ -133,19 +131,25 @@ impl From<CoreStatus> for ImportStatus {
         match s {
             CoreStatus::Pending => Self::Pending,
             CoreStatus::Running => Self::Running,
-            CoreStatus::Completed => Self::Completed,
+            CoreStatus::Planned => Self::Planned,
+            CoreStatus::Adopted => Self::Adopted,
+            CoreStatus::Discarded => Self::Discarded,
             CoreStatus::Failed => Self::Failed,
         }
     }
 }
 
-/// How an import's rows turned out, filled in as the worker reads them.
+/// Where an import's rows stand, filled in as the worker reads them.
 /// `total` is always the sum of the others: no row is dropped.
 #[derive(Clone, Debug, PartialEq, Schema, Serialize, Deserialize)]
 pub struct ImportCounts {
     pub total: i32,
+    /// Rows with a title, to be adopted.
+    pub matched: i32,
+    /// Rows whose plan was applied to the library.
     pub applied: i32,
-    pub skipped: i32,
+    /// Rows the caller left out.
+    pub set_aside: i32,
     pub unmatched: i32,
     pub failed: i32,
     /// Rows the import has yet to settle.
@@ -158,7 +162,6 @@ pub struct Import {
     pub id: Uuid,
     pub source: ImportSource,
     pub status: ImportStatus,
-    pub conflict_strategy: ConflictStrategy,
     /// The uploaded file's name, when the upload gave one.
     pub filename: Option<String>,
     /// The uploaded file's size in bytes.
@@ -171,6 +174,7 @@ pub struct Import {
     pub error: Option<String>,
     pub created_at: jiff::Timestamp,
     pub started_at: Option<jiff::Timestamp>,
+    /// When it was adopted or discarded, or failed.
     pub completed_at: Option<jiff::Timestamp>,
 }
 
@@ -180,18 +184,19 @@ impl From<&import::Model> for Import {
             id: i.id,
             source: i.source.into(),
             status: i.status.into(),
-            conflict_strategy: i.conflict_strategy.into(),
             filename: i.original_filename.clone(),
             size: i.original_size,
             counts: ImportCounts {
                 total: i.total_count,
+                matched: i.matched_count,
                 applied: i.applied_count,
-                skipped: i.skipped_count,
+                set_aside: i.set_aside_count,
                 unmatched: i.unmatched_count,
                 failed: i.failed_count,
                 pending_retry: (i.total_count
+                    - i.matched_count
                     - i.applied_count
-                    - i.skipped_count
+                    - i.set_aside_count
                     - i.unmatched_count
                     - i.failed_count)
                     .max(0),
@@ -205,7 +210,7 @@ impl From<&import::Model> for Import {
     }
 }
 
-/// What became of one row.
+/// Where one row stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportOutcome {
@@ -213,14 +218,16 @@ pub enum ImportOutcome {
     Pending,
     /// Waiting for the metadata provider, which was unavailable; the import retries it.
     PendingRetry,
-    /// Applied to the library.
-    Applied,
-    /// Matched, and left alone by the conflict strategy.
-    Skipped,
+    /// It has a title, and `plan` says what adopting it does.
+    Matched,
     /// No title matched.
     Unmatched,
-    /// Processing the row failed; `error` says why.
+    /// Left out by the caller.
+    SetAside,
+    /// The row could not be read or matched; `error` says why.
     Failed,
+    /// Its plan was applied to the library.
+    Applied,
 }
 
 impl From<CoreOutcome> for ImportOutcome {
@@ -228,10 +235,11 @@ impl From<CoreOutcome> for ImportOutcome {
         match o {
             CoreOutcome::Pending => Self::Pending,
             CoreOutcome::PendingRetry => Self::PendingRetry,
-            CoreOutcome::Applied => Self::Applied,
-            CoreOutcome::Skipped => Self::Skipped,
+            CoreOutcome::Matched => Self::Matched,
             CoreOutcome::Unmatched => Self::Unmatched,
+            CoreOutcome::SetAside => Self::SetAside,
             CoreOutcome::Failed => Self::Failed,
+            CoreOutcome::Applied => Self::Applied,
         }
     }
 }
@@ -297,17 +305,26 @@ pub struct ImportItem {
     pub title: Option<TitleSummary>,
     /// How sure the match is, 0–1.
     pub confidence: Option<f32>,
+    /// How the title was found; `null` when none was, or for an import from
+    /// before this was kept.
+    pub match_method: Option<MatchMethod>,
+    /// What adopting the row does to the library, or did; `null` for a row
+    /// with nothing to adopt, or while the import is still being read.
+    pub plan: Option<ImportPlan>,
     /// The titles the row might be, best first: for an unmatched row, and
     /// for a row the title search matched with a confidence below 0.95,
-    /// which may be the wrong one. Resolve or re-point it with
-    /// `resolveImportItem`.
+    /// which may be the wrong one. `matchImportItem` picks another.
     pub candidates: Vec<ImportCandidate>,
     /// Why the row failed, or what a retrying row waits for.
     pub error: Option<String>,
 }
 
 impl ImportItem {
-    fn new(item: import_item::Model, title: Option<TitleSummary>) -> Self {
+    fn new(
+        item: import_item::Model,
+        title: Option<TitleSummary>,
+        plan: Option<ImportPlan>,
+    ) -> Self {
         let candidates = matching::stored_candidates(item.candidates.clone());
         Self {
             row: item.row_number,
@@ -317,6 +334,8 @@ impl ImportItem {
                 .map(|e| ImportRow::from_entry(&e)),
             title,
             confidence: item.confidence,
+            match_method: item.matched_by.map(MatchMethod::from),
+            plan,
             candidates: candidates
                 .into_iter()
                 .filter_map(|c| {
@@ -335,41 +354,6 @@ impl ImportItem {
     }
 }
 
-/// What re-pointing a row did to the entry of the title it had before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PreviousEntry {
-    /// The row had added the entry, and nothing else was on it: it went
-    /// back to the trash, its plays voided.
-    Trashed,
-    /// The entry stays in the library with only the row's plays voided: it
-    /// was there before the import, or it carries something else (another
-    /// play, a later change, a tag).
-    Kept,
-    /// The entry was already in the trash; the row's plays on it are voided.
-    Absent,
-}
-
-impl From<Unapplied> for PreviousEntry {
-    fn from(u: Unapplied) -> Self {
-        match u {
-            Unapplied::Trashed => Self::Trashed,
-            Unapplied::Kept => Self::Kept,
-            Unapplied::Absent => Self::Absent,
-        }
-    }
-}
-
-/// A row resolved by hand, as it now stands.
-#[derive(Clone, Debug, PartialEq, Schema, Serialize, Deserialize)]
-pub struct ResolvedImportItem {
-    #[serde(flatten)]
-    pub item: ImportItem,
-    /// What became of the old title's entry when the row was re-pointed;
-    /// `null` when the row had no other title.
-    pub previous_entry: Option<PreviousEntry>,
-}
-
 /// An import with its rows, in file order.
 #[derive(Clone, Debug, PartialEq, Schema, Serialize, Deserialize)]
 pub struct ImportDetail {
@@ -377,6 +361,8 @@ pub struct ImportDetail {
     pub import: Import,
     /// How it is getting on; `null` once it is done.
     pub progress: Option<ImportProgress>,
+    /// What is left to decide before it can be adopted.
+    pub readiness: ImportReadiness,
     /// Empty until the worker has read the file.
     pub items: Vec<ImportItem>,
 }
@@ -402,24 +388,6 @@ pub struct ImportItemPath {
     /// The row's position in the file, from 1.
     #[schema(minimum = 1)]
     pub row: i32,
-}
-
-/// What to do with a row, chosen by hand.
-#[derive(Debug, Schema, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ImportItemResolution {
-    /// Match the row to `title`. A row that already has another title is
-    /// re-pointed: the plays it logged on the old title are voided, and an
-    /// entry it added to the library goes to the trash unless something
-    /// else is on it.
-    Match {
-        /// The title the row is.
-        title: TitleRef,
-    },
-    /// Set the row aside: it becomes `skipped`, with no title, and keeps its
-    /// candidates. Only a row with no title applied can be skipped.
-    // A struct variant, so `deny_unknown_fields` refuses a stray `title`.
-    Skip {},
 }
 
 /// No import of the caller's has that id.
@@ -463,32 +431,10 @@ pub enum ImportError {
     Internal(#[from] Internal),
 }
 
-/// What resolving a row can fail with.
-#[derive(Debug, thiserror::Error, ApiError)]
-#[problem(base = crate::problem::BASE)]
-pub enum ResolveImportItemError {
-    #[error(transparent)]
-    #[problem(transparent)]
-    ImportNotFound(#[from] ImportNotFound),
-    /// The import has no row with that number.
-    #[error("the import has no row with that number")]
-    #[problem(status = 404, title = "Import item not found")]
-    ImportItemNotFound,
-    #[error(transparent)]
-    #[problem(transparent)]
-    TitleNotFound(#[from] TitleNotFound),
-    /// The import has not read the row yet, a row to skip already has a
-    /// title, or a row to match says something Stacks cannot read and would
-    /// have to make up, such as an unknown status.
-    #[error("{0}")]
-    #[problem(status = 409, title = "Import item not resolvable")]
-    ImportItemNotResolvable(String),
-    #[error(transparent)]
-    #[problem(transparent)]
-    Internal(#[from] Internal),
-}
-
 /// Upload an export to import into the caller's library.
+///
+/// The library does not change yet: the import becomes a plan to look over,
+/// and `adoptImport` applies it.
 ///
 /// The file is checked against its source's parser and queued; the answer
 /// is the queued import, which `Location` names. A file that is not a whole
@@ -511,7 +457,6 @@ async fn create_import(
         upload.source.into(),
         upload.file.file_name,
         upload.file.bytes.to_vec(),
-        upload.conflict_strategy.unwrap_or_default().into(),
         settings.import_max_bytes,
     )
     .await
@@ -557,7 +502,7 @@ async fn own_import(
         .ok_or_else(|| ImportNotFound.into())
 }
 
-/// Read one of the caller's imports, with every row and what became of it.
+/// Read one of the caller's imports, with every row and its plan.
 #[kynos::get("/imports/{id}", operation_id = "getImport")]
 async fn get_import(
     Auth(caller): Reader,
@@ -565,97 +510,45 @@ async fn get_import(
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<ImportDetail>, ImportError> {
-    let caller = Caller::from(caller);
-    let found = own_import(&db, caller.id(), path.id).await?;
-    let rows = pipeline::items_with_matches(&db, found.id)
-        .await
-        .map_err(Internal::log)?;
-    let matched: Vec<_> = rows.iter().filter_map(|(_, m)| m.clone()).collect();
-    let summaries = snapshot_summaries(&db, caller.id(), &matched).await?;
-    let items_read = rows.iter().map(|(item, _)| item);
-    let progress = ImportProgress::of(&found, items_read, &*metadata, chrono::Utc::now());
-    let items = rows
-        .into_iter()
-        .map(|(item, _): (import_item::Model, _)| {
-            let title = item
-                .matched_media_id
-                .and_then(|id| summaries.get(&id).cloned());
-            ImportItem::new(item, title)
+    let user = Caller::from(caller).id();
+    Ok(Json(
+        ImportDetail::read(&db, user, path.id, &*metadata).await?,
+    ))
+}
+
+impl ImportDetail {
+    /// One of the user's imports, as it now stands.
+    async fn read(
+        db: &DatabaseConnection,
+        user_id: Uuid,
+        import_id: Uuid,
+        metadata: &dyn MetadataProvider,
+    ) -> Result<Self, ImportError> {
+        let found = own_import(db, user_id, import_id).await?;
+        let rows = pipeline::items_with_matches(db, found.id)
+            .await
+            .map_err(Internal::log)?;
+        let matched: Vec<_> = rows.iter().filter_map(|(_, m)| m.clone()).collect();
+        let summaries = snapshot_summaries(db, user_id, &matched).await?;
+        let (items, titles): (Vec<import_item::Model>, Vec<_>) = rows.into_iter().unzip();
+        let progress = ImportProgress::of(&found, items.iter(), metadata, chrono::Utc::now());
+        let readiness = Readiness::of(&found, &items).into();
+        let items = items
+            .into_iter()
+            .zip(titles)
+            .map(|(item, media)| {
+                let title = media.as_ref().and_then(|m| summaries.get(&m.id).cloned());
+                let plan = media.and_then(|m| ImportPlan::of(&item, m.kind));
+                ImportItem::new(item, title, plan)
+            })
+            .collect();
+        Ok(Self {
+            import: Import::from(&found),
+            progress,
+            readiness,
+            items,
         })
-        .collect();
-    Ok(Json(ImportDetail {
-        import: Import::from(&found),
-        progress,
-        items,
-    }))
-}
-
-impl From<ResolveError> for ResolveImportItemError {
-    fn from(e: ResolveError) -> Self {
-        match e {
-            ResolveError::NoSuchRow => Self::ImportItemNotFound,
-            e @ (ResolveError::NotResolvable { .. } | ResolveError::NotApplicable(_)) => {
-                Self::ImportItemNotResolvable(e.to_string())
-            }
-            ResolveError::TitleNotFound(why) => TitleNotFound(why).into(),
-            ResolveError::Other(e) => Internal::log(e).into(),
-        }
     }
-}
-
-/// Resolve an import row by hand: match it to a title, or skip it.
-///
-/// `{"action": "match", "title": …}` applies the row to the library under the import's
-/// conflict strategy, and the title is remembered for the caller's next
-/// import of the same MyAnimeList id. A row that already has another title
-/// (a low-confidence match, say) is re-pointed: what it did to the old
-/// title's entry is taken back first: its plays are voided, and no other
-/// play. An entry it added goes back to the trash only when nothing else is
-/// on it (no other live play, no change since the row was applied, no tag
-/// but the row's own);
-/// otherwise it stays in the library, and `previous_entry` says which.
-/// Changes it made to an entry already in the library stay in that entry's
-/// history. `{"action": "skip"}` sets a row no title was applied for aside
-/// as `skipped`. Either way the import's counts move with the row, and the
-/// answer is the row as it now stands.
-#[kynos::patch("/imports/{id}/items/{row}", operation_id = "resolveImportItem")]
-async fn resolve_import_item(
-    Auth(caller): Writer,
-    Path(path): Path<ImportItemPath>,
-    Inject(db): Inject<DatabaseConnection>,
-    Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
-    Json(resolution): Json<ImportItemResolution>,
-) -> Result<Json<ResolvedImportItem>, ResolveImportItemError> {
-    let caller = Caller::from(caller);
-    let found = own_import(&db, caller.id(), path.id)
-        .await
-        .map_err(|e| match e {
-            ImportError::NotFound(e) => ResolveImportItemError::from(e),
-            ImportError::Internal(e) => e.into(),
-        })?;
-    let pipeline = ImportPipeline::new(db.clone(), metadata);
-    let (item, media, previous) = match resolution {
-        ImportItemResolution::Match { title } => {
-            let resolved = pipeline
-                .resolve_item(found.id, path.row, title.media_id())
-                .await?;
-            (resolved.item, Some(resolved.media), resolved.previous)
-        }
-        ImportItemResolution::Skip {} => {
-            (pipeline.skip_item(found.id, path.row).await?, None, None)
-        }
-    };
-    let title = match media {
-        Some(media) => snapshot_summaries(&db, caller.id(), std::slice::from_ref(&media))
-            .await?
-            .get(&media.id)
-            .cloned(),
-        None => None,
-    };
-    Ok(Json(ResolvedImportItem {
-        item: ImportItem::new(item, title),
-        previous_entry: previous.map(PreviousEntry::from),
-    }))
 }
 
 /// The group, with the uploads' body limit on `createImport` and
@@ -669,6 +562,10 @@ pub(crate) fn group(
         list_imports,
         get_import,
         findings::list_import_findings,
-        resolve_import_item,
+        decisions::match_import_item,
+        decisions::decide_import_items,
+        decisions::acknowledge_import_findings,
+        decisions::adopt_import,
+        decisions::discard_import,
     ])
 }

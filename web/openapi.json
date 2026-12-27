@@ -20274,7 +20274,7 @@
           "imports"
         ],
         "summary": "Upload an export to import into the caller's library.",
-        "description": "The file is checked against its source's parser and queued; the answer\nis the queued import, which `Location` names. A file that is not a whole\nlist of movies and shows (a manga list, one page of several) is refused.\nWhat Stacks does not keep of one it takes is listed by\n`listImportFindings`. Uploads are capped at the deployment's import size\nlimit.",
+        "description": "The library does not change yet: the import becomes a plan to look over,\nand `adoptImport` applies it.\n\nThe file is checked against its source's parser and queued; the answer\nis the queued import, which `Location` names. A file that is not a whole\nlist of movies and shows (a manga list, one page of several) is refused.\nWhat Stacks does not keep of one it takes is listed by\n`listImportFindings`. Uploads are capped at the deployment's import size\nlimit.",
         "operationId": "createImport",
         "requestBody": {
           "content": {
@@ -21172,7 +21172,7 @@
         "tags": [
           "imports"
         ],
-        "summary": "Read one of the caller's imports, with every row and what became of it.",
+        "summary": "Read one of the caller's imports, with every row and its plan.",
         "operationId": "getImport",
         "parameters": [
           {
@@ -21487,6 +21487,342 @@
             ]
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Discard an import, leaving the library as it is.",
+        "description": "The import and its rows stay listed, as `discarded`. An adopted import\ncannot be discarded.",
+        "operationId": "discardImport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "Bearer error=\"insufficient_scope\""
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "the request succeeded and there is no content to send",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Import not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-not-found"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Import closed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-closed"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": [
+              "write"
+            ]
+          }
+        ]
       }
     },
     "/api/v1/imports/{id}/findings": {
@@ -21495,7 +21831,7 @@
           "imports"
         ],
         "summary": "List the parts of an import's file that Stacks did not keep.",
-        "description": "Every part of the file is either used or listed here, in the order it was\nread. The list is complete from the upload on, and never changes. It is\nempty for an import read before Stacks recorded findings, whose\n`findings` is `null`.",
+        "description": "Every part of the file is either used or listed here, in the order it was\nread. The list is complete from the upload on, and only what is\nacknowledged ever changes. It is empty for an import read before Stacks recorded findings, whose\n`findings` is `null`.",
         "operationId": "listImportFindings",
         "parameters": [
           {
@@ -21859,16 +22195,14 @@
             ]
           }
         ]
-      }
-    },
-    "/api/v1/imports/{id}/items/{row}": {
+      },
       "patch": {
         "tags": [
           "imports"
         ],
-        "summary": "Resolve an import row by hand: match it to a title, or skip it.",
-        "description": "`{\"action\": \"match\", \"title\": …}` applies the row to the library under the import's\nconflict strategy, and the title is remembered for the caller's next\nimport of the same MyAnimeList id. A row that already has another title\n(a low-confidence match, say) is re-pointed: what it did to the old\ntitle's entry is taken back first: its plays are voided, and no other\nplay. An entry it added goes back to the trash only when nothing else is\non it (no other live play, no change since the row was applied, no tag\nbut the row's own);\notherwise it stays in the library, and `previous_entry` says which.\nChanges it made to an entry already in the library stay in that entry's\nhistory. `{\"action\": \"skip\"}` sets a row no title was applied for aside\nas `skipped`. Either way the import's counts move with the row, and the\nanswer is the row as it now stands.",
-        "operationId": "resolveImportItem",
+        "summary": "Acknowledge the unexpected parts of an import's file.",
+        "description": "An import with unexpected parts can be adopted once all of them are\nacknowledged. Parts with no place in Stacks need no acknowledgement.",
+        "operationId": "acknowledgeImportFindings",
         "parameters": [
           {
             "name": "id",
@@ -21878,25 +22212,13 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "row",
-            "in": "path",
-            "description": "The row's position in the file, from 1.",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "maximum": 2147483647.0,
-              "minimum": 1.0,
-              "format": "int32"
-            }
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ImportItemResolution"
+                "$ref": "#/components/schemas/ImportAcknowledgement"
               }
             }
           },
@@ -22184,13 +22506,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResolvedImportItem"
+                  "$ref": "#/components/schemas/ImportDetail"
                 }
               }
             }
           },
           "404": {
-            "description": "Import item not found; Import not found; Title not found",
+            "description": "Import finding not found; Import not found",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22204,7 +22526,7 @@
                           "properties": {
                             "type": {
                               "type": "string",
-                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-item-not-found"
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-finding-not-found"
                             }
                           }
                         }
@@ -22220,6 +22542,502 @@
                             "type": {
                               "type": "string",
                               "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-not-found"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Import closed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-closed"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": [
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/imports/{id}/items/{row}": {
+      "patch": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Match an import row to a title by hand.",
+        "description": "Any row the import has read can be matched, one that has another title or\nwas set aside included; what was chosen for the other title is dropped.\nThe title is remembered for the caller's next import of the same\nMyAnimeList id. The library does not change until the import is adopted.",
+        "operationId": "matchImportItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "row",
+            "in": "path",
+            "description": "The row's position in the file, from 1.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647.0,
+              "minimum": 1.0,
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportItemMatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "Bearer error=\"insufficient_scope\""
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Import not found; Import item not found; Title not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-not-found"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-item-not-found"
                             }
                           }
                         }
@@ -22246,7 +23064,48 @@
             }
           },
           "409": {
-            "description": "Import item not resolvable",
+            "description": "Import item not resolvable; Import closed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-item-not-resolvable"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-closed"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22258,7 +23117,854 @@
                       "properties": {
                         "type": {
                           "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-item-not-resolvable"
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": [
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/imports/{id}/items": {
+      "patch": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Decide about many rows of an import at once.",
+        "description": "Rows can be set aside or included again, and each field the file and the\nlibrary differ on given either one's value. The choices are kept with the\nimport. The library does not change until the import is adopted.",
+        "operationId": "decideImportItems",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "Bearer error=\"insufficient_scope\""
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Import not found; Import item not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-not-found"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-item-not-found"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Import item not resolvable; Import closed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-item-not-resolvable"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-closed"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": [
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/imports/{id}/adoptions": {
+      "post": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Adopt an import: apply its plan to the caller's library.",
+        "description": "Every row needs a title or to be set aside, no two rows may have the same\ntitle, and every unexpected part of the file has to be acknowledged. The\nwhole plan is applied in one transaction, and the result is what the plan\nsays. When the library changed on a title since it was planned, nothing\nis applied: those rows are planned again, for the caller to look at.\nAdopting an adopted import changes nothing.",
+        "operationId": "adoptImport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "Bearer error=\"insufficient_scope\""
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Import not adoptable; Import plan outdated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-not-adoptable"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Import not adoptable"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-plan-outdated"
+                            }
+                          }
+                        }
+                      ],
+                      "title": "Import plan outdated"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Import not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-not-found"
                         }
                       }
                     }
@@ -29046,30 +30752,10 @@
         ],
         "description": "Where an upload came from, which says how it is read."
       },
-      "ConflictStrategy": {
-        "type": "string",
-        "enum": [
-          "skip",
-          "overwrite",
-          "merge"
-        ],
-        "description": "What an import does to a title already in the library."
-      },
       "NewImport": {
         "properties": {
           "source": {
             "$ref": "#/components/schemas/ImportSource"
-          },
-          "conflict_strategy": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ConflictStrategy"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "`skip` when left out."
           },
           "file": {
             "description": "The export file itself."
@@ -29087,7 +30773,9 @@
         "enum": [
           "pending",
           "running",
-          "completed",
+          "planned",
+          "adopted",
+          "discarded",
           "failed"
         ],
         "description": "Where an import stands."
@@ -29100,17 +30788,26 @@
             "minimum": -2147483648.0,
             "format": "int32"
           },
+          "matched": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "Rows with a title, to be adopted."
+          },
           "applied": {
             "type": "integer",
             "maximum": 2147483647.0,
             "minimum": -2147483648.0,
-            "format": "int32"
+            "format": "int32",
+            "description": "Rows whose plan was applied to the library."
           },
-          "skipped": {
+          "set_aside": {
             "type": "integer",
             "maximum": 2147483647.0,
             "minimum": -2147483648.0,
-            "format": "int32"
+            "format": "int32",
+            "description": "Rows the caller left out."
           },
           "unmatched": {
             "type": "integer",
@@ -29135,13 +30832,14 @@
         "type": "object",
         "required": [
           "total",
+          "matched",
           "applied",
-          "skipped",
+          "set_aside",
           "unmatched",
           "failed",
           "pending_retry"
         ],
-        "description": "How an import's rows turned out, filled in as the worker reads them.\n`total` is always the sum of the others: no row is dropped."
+        "description": "Where an import's rows stand, filled in as the worker reads them.\n`total` is always the sum of the others: no row is dropped."
       },
       "FindingCounts": {
         "properties": {
@@ -29178,9 +30876,6 @@
           },
           "status": {
             "$ref": "#/components/schemas/ImportStatus"
-          },
-          "conflict_strategy": {
-            "$ref": "#/components/schemas/ConflictStrategy"
           },
           "filename": {
             "type": [
@@ -29231,7 +30926,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When it was adopted or discarded, or failed."
           }
         },
         "type": "object",
@@ -29239,7 +30935,6 @@
           "id",
           "source",
           "status",
-          "conflict_strategy",
           "size",
           "counts",
           "created_at"
@@ -29546,17 +31241,64 @@
         "type": "object",
         "description": "How an unfinished import is getting on."
       },
+      "ImportReadiness": {
+        "properties": {
+          "ready": {
+            "type": "boolean",
+            "description": "Nothing is left: `adoptImport` applies a `planned` import."
+          },
+          "undecided": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483647.0,
+              "minimum": -2147483648.0,
+              "format": "int32"
+            },
+            "type": "array",
+            "description": "Rows that need a title, or to be set aside."
+          },
+          "same_title": {
+            "items": {
+              "items": {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0,
+                "format": "int32"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "description": "Rows matched to the same title, together. All but one of each has to\nbe set aside or matched to another title."
+          },
+          "unacknowledged": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "Unexpected parts of the file not acknowledged yet."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ready",
+          "undecided",
+          "same_title",
+          "unacknowledged"
+        ],
+        "description": "What is left to decide before an import can be adopted."
+      },
       "ImportOutcome": {
         "type": "string",
         "enum": [
           "pending",
           "pending_retry",
-          "applied",
-          "skipped",
+          "matched",
           "unmatched",
-          "failed"
+          "set_aside",
+          "failed",
+          "applied"
         ],
-        "description": "What became of one row."
+        "description": "Where one row stands."
       },
       "ImportRow": {
         "properties": {
@@ -29605,6 +31347,220 @@
         },
         "type": "object",
         "description": "What the file says about a row, for telling which title it is."
+      },
+      "MatchMethod": {
+        "type": "string",
+        "enum": [
+          "catalog_link",
+          "earlier_import",
+          "tmdb_id",
+          "mal_link",
+          "title",
+          "hand"
+        ],
+        "description": "How a row's title was found."
+      },
+      "ImportEffect": {
+        "type": "string",
+        "enum": [
+          "added",
+          "restored",
+          "changed",
+          "unchanged",
+          "left_in_trash"
+        ],
+        "description": "What adopting a row does to the title as a whole."
+      },
+      "ImportValues": {
+        "properties": {
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Status"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "0–100."
+          },
+          "favourite": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunDate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunDate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32"
+          },
+          "episodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "Episodes watched in the current run; 1 for a watched movie."
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tags"
+        ],
+        "description": "What a title's entry holds, or what the file says of it. `null` is\nnothing."
+      },
+      "ImportField": {
+        "type": "string",
+        "enum": [
+          "trash",
+          "status",
+          "score",
+          "favourite",
+          "notes",
+          "started",
+          "completed",
+          "runs",
+          "episodes",
+          "tags"
+        ],
+        "description": "A part of a library entry an import can fill in or change."
+      },
+      "ImportSide": {
+        "type": "string",
+        "enum": [
+          "library",
+          "file"
+        ],
+        "description": "Whose value a field gets."
+      },
+      "ImportFieldPlan": {
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/ImportField"
+          },
+          "using": {
+            "$ref": "#/components/schemas/ImportSide",
+            "description": "Whose value is used: as `decideImportItems` last chose, or else the\nfile's where the library has nothing, and the library's in a\nconflict. A date that would leave the run finished before it started\nis never used."
+          },
+          "conflict": {
+            "type": "boolean",
+            "description": "The library says otherwise, rather than nothing."
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "using",
+          "conflict"
+        ],
+        "description": "A field on which the file offers something the library does not have."
+      },
+      "ImportPlan": {
+        "properties": {
+          "effect": {
+            "$ref": "#/components/schemas/ImportEffect"
+          },
+          "library": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportValues"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The library's side when the plan was worked out; `null` when the\ntitle was in neither the library nor the trash."
+          },
+          "file": {
+            "$ref": "#/components/schemas/ImportValues"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ImportValues",
+            "description": "What the title holds once the plan is adopted."
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFieldPlan"
+            },
+            "type": "array",
+            "description": "The fields there is something to choose on."
+          },
+          "plays": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "Episodes (or the movie) adopting it logs as watched."
+          },
+          "planned_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the library was read for this plan."
+          },
+          "refreshed": {
+            "type": "boolean",
+            "description": "The library changed after the plan was first made, which stopped an\nadoption, so it was worked out again."
+          }
+        },
+        "type": "object",
+        "required": [
+          "effect",
+          "file",
+          "result",
+          "fields",
+          "plays",
+          "planned_at",
+          "refreshed"
+        ],
+        "description": "What adopting a row does; for an adopted import, what it did."
       },
       "ImportCandidate": {
         "properties": {
@@ -29692,12 +31648,34 @@
             "format": "float",
             "description": "How sure the match is, 0–1."
           },
+          "match_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchMethod"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the title was found; `null` when none was, or for an import from\nbefore this was kept."
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportPlan"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What adopting the row does to the library, or did; `null` for a row\nwith nothing to adopt, or while the import is still being read."
+          },
           "candidates": {
             "items": {
               "$ref": "#/components/schemas/ImportCandidate"
             },
             "type": "array",
-            "description": "The titles the row might be, best first: for an unmatched row, and\nfor a row the title search matched with a confidence below 0.95,\nwhich may be the wrong one. Resolve or re-point it with\n`resolveImportItem`."
+            "description": "The titles the row might be, best first: for an unmatched row, and\nfor a row the title search matched with a confidence below 0.95,\nwhich may be the wrong one. `matchImportItem` picks another."
           },
           "error": {
             "type": [
@@ -29733,6 +31711,10 @@
             ],
             "description": "How it is getting on; `null` once it is done."
           },
+          "readiness": {
+            "$ref": "#/components/schemas/ImportReadiness",
+            "description": "What is left to decide before it can be adopted."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ImportItem"
@@ -29743,6 +31725,7 @@
         },
         "type": "object",
         "required": [
+          "readiness",
           "items"
         ],
         "description": "An import with its rows, in file order."
@@ -29757,6 +31740,13 @@
       },
       "ImportFinding": {
         "properties": {
+          "number": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "Its place among the import's findings, from 1."
+          },
           "group": {
             "$ref": "#/components/schemas/FindingGroup"
           },
@@ -29784,13 +31774,19 @@
               "null"
             ],
             "description": "Why it is unexpected; `null` for a part with no place."
+          },
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Whether the caller has acknowledged it, with\n`acknowledgeImportFindings`. Only an unexpected part needs it."
           }
         },
         "type": "object",
         "required": [
+          "number",
           "group",
           "path",
-          "value"
+          "value",
+          "acknowledged"
         ],
         "description": "A part of an imported file Stacks did not keep."
       },
@@ -29816,32 +31812,38 @@
         ],
         "description": "One page of a collection."
       },
-      "ImportItemResolution": {
+      "ImportItemMatch": {
+        "properties": {
+          "title": {
+            "$ref": "#/components/schemas/TitleRef"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "description": "The title a row is, chosen by hand."
+      },
+      "ImportDecision": {
         "oneOf": [
           {
             "properties": {
               "action": {
                 "type": "string",
-                "const": "match"
+                "const": "set_aside"
               },
-              "title": {
-                "$ref": "#/components/schemas/TitleRef",
-                "description": "The title the row is."
-              }
-            },
-            "additionalProperties": false,
-            "type": "object",
-            "required": [
-              "action",
-              "title"
-            ],
-            "description": "Match the row to `title`. A row that already has another title is\nre-pointed: the plays it logged on the old title are voided, and an\nentry it added to the library goes to the trash unless something\nelse is on it."
-          },
-          {
-            "properties": {
-              "action": {
-                "type": "string",
-                "const": "skip"
+              "rows": {
+                "items": {
+                  "type": "integer",
+                  "maximum": 2147483647.0,
+                  "minimum": -2147483648.0,
+                  "format": "int32"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
               }
             },
             "additionalProperties": false,
@@ -29849,44 +31851,133 @@
             "required": [
               "action"
             ],
-            "description": "Set the row aside: it becomes `skipped`, with no title, and keeps its\ncandidates. Only a row with no title applied can be skipped."
+            "description": "Leave the rows out. They stay listed as `set_aside`, with the title\nthey had. Without `rows`, every row that has no title."
+          },
+          {
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "include"
+              },
+              "rows": {
+                "items": {
+                  "type": "integer",
+                  "maximum": 2147483647.0,
+                  "minimum": -2147483648.0,
+                  "format": "int32"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "description": "Take rows that were set aside back in, as they were."
+          },
+          {
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "use"
+              },
+              "rows": {
+                "items": {
+                  "type": "integer",
+                  "maximum": 2147483647.0,
+                  "minimum": -2147483648.0,
+                  "format": "int32"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "side": {
+                "$ref": "#/components/schemas/ImportSide"
+              },
+              "fields": {
+                "items": {
+                  "$ref": "#/components/schemas/ImportField"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "action",
+              "side"
+            ],
+            "description": "Use one side's value for these fields. No `fields` are all of them\nbut `trash`, which has to be named."
+          },
+          {
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "reset"
+              },
+              "rows": {
+                "items": {
+                  "type": "integer",
+                  "maximum": 2147483647.0,
+                  "minimum": -2147483648.0,
+                  "format": "int32"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "fields": {
+                "items": {
+                  "$ref": "#/components/schemas/ImportField"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "description": "Forget what was chosen for these fields, or for all of them: the\nlibrary wins a conflict, and the file fills what is empty."
           }
         ],
-        "description": "What to do with a row, chosen by hand.",
+        "description": "A decision about rows of an import: those numbered in `rows`, or without\n`rows` every one it can be about. It is taken for all of them or none.",
         "discriminator": {
           "propertyName": "action"
         }
       },
-      "PreviousEntry": {
-        "type": "string",
-        "enum": [
-          "trashed",
-          "kept",
-          "absent"
-        ],
-        "description": "What re-pointing a row did to the entry of the title it had before."
-      },
-      "ResolvedImportItem": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ImportItem"
-          }
-        ],
+      "ImportAcknowledgement": {
         "properties": {
-          "previous_entry": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PreviousEntry"
-              },
-              {
-                "type": "null"
-              }
+          "numbers": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483647.0,
+              "minimum": -2147483648.0,
+              "format": "int32"
+            },
+            "type": [
+              "array",
+              "null"
             ],
-            "description": "What became of the old title's entry when the row was re-pointed;\n`null` when the row had no other title."
+            "description": "The `number`s of the findings; every unexpected one when `null` or\nleft out."
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "description": "A row resolved by hand, as it now stands."
+        "description": "Unexpected parts of a file the caller has seen."
       },
       "StatusCount": {
         "properties": {

@@ -157,23 +157,19 @@ text_enum! {
 }
 
 text_enum! {
-    /// Lifecycle of an import (and, with the same vocabulary, of a job).
+    /// Lifecycle of an import. Only adopting one changes the library.
     ImportStatus {
+        /// Queued for the import job, or waiting for its next run.
         Pending = "pending",
+        /// Its rows are being matched.
         Running = "running",
-        Completed = "completed",
+        /// Every row is read; the plan waits for its owner.
+        Planned = "planned",
+        /// The plan was applied to the library.
+        Adopted = "adopted",
+        /// The owner turned the plan down.
+        Discarded = "discarded",
         Failed = "failed",
-    }
-}
-
-text_enum! {
-    /// How an import treats a title already in the library.
-    #[derive(Default)]
-    ConflictStrategy {
-        #[default]
-        Skip = "skip",
-        Overwrite = "overwrite",
-        Merge = "merge",
     }
 }
 
@@ -183,10 +179,33 @@ text_enum! {
         Pending = "pending",
         /// The metadata provider was unavailable; the import job retries it.
         PendingRetry = "pending_retry",
-        Applied = "applied",
-        Skipped = "skipped",
+        /// It has a title, and the plan says what adopting it does.
+        Matched = "matched",
         Unmatched = "unmatched",
+        /// The owner left it out; it keeps the title it had, if any.
+        SetAside = "set_aside",
         Failed = "failed",
+        /// It was matched, and its plan was adopted.
+        Applied = "applied",
+    }
+}
+
+text_enum! {
+    /// How an import row's title was found
+    /// ([`crate::import_export::import::matching`]).
+    MatchMethod {
+        /// The catalog already links one of the row's ids to the title.
+        CatalogLink = "catalog_link",
+        /// The user's earlier import matched the same id to it.
+        EarlierImport = "earlier_import",
+        /// The row's TMDB id names it.
+        TmdbId = "tmdb_id",
+        /// AniList links the row's MyAnimeList id to it.
+        MalLink = "mal_link",
+        /// A search for the row's title.
+        Title = "title",
+        /// The user chose it.
+        Hand = "hand",
     }
 }
 

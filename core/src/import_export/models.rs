@@ -1,7 +1,6 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-pub use crate::entity::enums::ConflictStrategy;
 use crate::entity::enums::{DatePrecision, EntryStatus, MediaKind};
 
 /// The ids a third-party row names its title by.
@@ -47,8 +46,8 @@ pub const MAX_EPISODES: i32 = 10_000;
 pub const MAX_REWATCHES: i32 = 1_000;
 
 /// One row of a third-party export, normalised. Stored as
-/// `import_items.raw`, so the import job (and resolving the row by hand
-/// later) reads exactly what the parser read. The row's own words are beside
+/// `import_items.raw`, so the import job (and the plan worked out from it)
+/// reads exactly what the parser read. The row's own words are beside
 /// it in `import_items.original`, and the file itself on the `imports` row.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ImportEntry {
@@ -125,13 +124,14 @@ impl ImportEntry {
     }
 }
 
-/// What one import run did. `total` is always the sum of the others: no
-/// row is ever dropped.
+/// Where an import's rows stand. `total` is always the sum of the others:
+/// no row is ever dropped.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct ImportReport {
     pub total: u32,
+    pub matched: u32,
     pub applied: u32,
-    pub skipped: u32,
+    pub set_aside: u32,
     pub unmatched: u32,
     pub failed: u32,
     /// Rows waiting for the metadata provider; the job retries them.

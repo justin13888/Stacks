@@ -1,12 +1,14 @@
 //! Third-party imports against PostgreSQL 18 with a scripted metadata
 //! provider: submitting, matching (by id, by AniList's MAL link, by title
-//! search), unmatched rows and resolving them, the conflict strategies,
-//! re-pointing a row, and surviving a metadata outage. What a parser reads
-//! and what an already-matched row becomes are in `import_rows.rs`.
+//! search), matching a row by hand, and surviving a metadata outage. What a
+//! plan is, and adopting it, are in `imports/plans.rs`; what a parser reads
+//! and what a matched row becomes are in `import_rows.rs`.
 
 mod common;
 #[path = "imports/limits.rs"]
 mod limits;
+#[path = "imports/plans.rs"]
+mod plans;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -14,17 +16,17 @@ use std::sync::{Arc, Mutex};
 use chrono::NaiveDate;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use stacks_core::entity::enums::{
-    ConflictStrategy, DatePrecision, EntryEventKind, EntryStatus, ImportOutcome, ImportSource,
-    ImportStatus, JobStatus, PlaySource, RefProvider,
+    DatePrecision, EntryStatus, ImportOutcome, ImportSource, ImportStatus, JobStatus, MatchMethod,
+    PlaySource, RefProvider,
 };
-use stacks_core::entity::{entry_event, import, import_item, job, media};
+use stacks_core::entity::{import, import_item, job, media};
 use stacks_core::import_export::ImportExportError;
 use stacks_core::import_export::import::ImportPipeline;
-use stacks_core::import_export::import::apply::Unapplied;
 use stacks_core::import_export::import::matching::{self, Candidate};
-use stacks_core::import_export::import::pipeline::{self, ResolveError};
+use stacks_core::import_export::import::pipeline::{self, DecideError, Decision};
+use stacks_core::import_export::import::plan::{PlanField, Side};
 use stacks_core::jobs::{JobContext, JobRunner};
-use stacks_core::library::{EntryPatch, LibraryService, LogPlay};
+use stacks_core::library::{EntryPatch, LibraryService};
 use stacks_core::media::catalog::{self, MediaSnapshot};
 use stacks_core::media::models::{Freshness, MediaDetails, MediaWithUserState};
 use stacks_core::media::provider::MetadataFuture;
@@ -33,7 +35,6 @@ use stacks_core::media::{
     MetadataProvider, Operation, Provider, SeasonDetails, TitleDetails, UnavailableCause,
 };
 use stacks_core::patch::Patch;
-use stacks_core::tags::TagService;
 use uuid::Uuid;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/import_export");
@@ -332,9 +333,8 @@ async fn submit(
     user: Uuid,
     source: ImportSource,
     file: &[u8],
-    strategy: ConflictStrategy,
 ) -> Uuid {
-    pipeline::submit(db, user, source, None, file.to_vec(), strategy, 1 << 20)
+    pipeline::submit(db, user, source, None, file.to_vec(), 1 << 20)
         .await
         .expect("the upload is accepted")
         .id
@@ -364,8 +364,17 @@ async fn entry_for(
         .unwrap()
 }
 
-/// `total = applied + skipped + unmatched + failed + pending_retry`, on the
-/// import row and in its rows.
+/// Set aside what has no title, acknowledge what was not expected, and adopt.
+async fn settle_and_adopt(db: &sea_orm::DatabaseConnection, import_id: Uuid) {
+    pipeline::decide(db, import_id, None, &Decision::SetAside)
+        .await
+        .unwrap();
+    pipeline::acknowledge(db, import_id, None).await.unwrap();
+    pipeline::adopt(db, import_id).await.unwrap();
+}
+
+/// `total` is the sum of the counts and the waiting rows, on the import row
+/// and in its rows.
 async fn assert_accounted(db: &sea_orm::DatabaseConnection, user: Uuid, import_id: Uuid) {
     let imp = pipeline::find_for_user(db, user, import_id)
         .await
@@ -384,7 +393,12 @@ async fn assert_accounted(db: &sea_orm::DatabaseConnection, user: Uuid, import_i
     assert_eq!(imp.total_count, rows.len() as i32);
     assert_eq!(
         imp.total_count,
-        imp.applied_count + imp.skipped_count + imp.unmatched_count + imp.failed_count + waiting
+        imp.matched_count
+            + imp.applied_count
+            + imp.set_aside_count
+            + imp.unmatched_count
+            + imp.failed_count
+            + waiting
     );
     for r in rows.iter().filter(|r| r.outcome == ImportOutcome::Failed) {
         assert!(
@@ -407,7 +421,6 @@ async fn an_unreadable_file_is_refused_before_anything_is_stored() {
         ImportSource::MalXml,
         Some("export.json".into()),
         TMDB.to_vec(),
-        ConflictStrategy::Skip,
         1024,
     )
     .await;
@@ -421,20 +434,12 @@ async fn an_unreadable_file_is_refused_before_anything_is_stored() {
         ImportSource::TmdbJson,
         None,
         TMDB.to_vec(),
-        ConflictStrategy::Skip,
         8,
     )
     .await;
     assert!(matches!(too_big, Err(ImportExportError::TooLarge { .. })));
 
-    submit(
-        &t.db,
-        user.id,
-        ImportSource::TmdbJson,
-        TMDB,
-        ConflictStrategy::Skip,
-    )
-    .await;
+    submit(&t.db, user.id, ImportSource::TmdbJson, TMDB).await;
     assert_eq!(common::count(&t.db, "imports").await, 1);
     assert_eq!(common::count(&t.db, "jobs").await, 1);
 }
@@ -452,7 +457,6 @@ async fn listings_page_newest_first_without_the_files() {
             ImportSource::TmdbJson,
             None,
             TMDB.to_vec(),
-            ConflictStrategy::Merge,
             1024,
         )
         .await
@@ -484,7 +488,7 @@ async fn listings_page_newest_first_without_the_files() {
         .unwrap()
         .expect("ada's import");
     assert!(one.original_file.is_none());
-    assert_eq!(one.conflict_strategy, ConflictStrategy::Merge);
+    assert!(one.acknowledged.is_empty());
     assert!(
         pipeline::find_for_user(&t.db, eve.id, ids[0])
             .await
@@ -517,7 +521,6 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
         ada.id,
         ImportSource::MalXml,
         &fixture("mal-animelist.xml"),
-        ConflictStrategy::Skip,
     )
     .await;
     let report = pipeline_for(&t.db, &mock)
@@ -528,7 +531,7 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
     assert_eq!(
         (
             report.total,
-            report.applied,
+            report.matched,
             report.unmatched,
             report.failed,
             report.pending_retry
@@ -539,14 +542,83 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
     use ImportOutcome::*;
     assert_eq!(
         outcomes(&items),
-        [Applied, Applied, Applied, Unmatched, Applied, Failed]
+        [Matched, Matched, Matched, Unmatched, Matched, Failed]
     );
     assert_accounted(&t.db, ada.id, import_id).await;
     let imp = find(&t.db, ada.id, import_id).await;
-    assert_eq!(imp.status, ImportStatus::Completed);
-
-    // Evangelion: by AniList's link, with everything MAL said.
+    assert_eq!(
+        (imp.status, imp.completed_at),
+        (ImportStatus::Planned, None)
+    );
+    assert_eq!(items[0].matched_by, Some(MatchMethod::MalLink));
     assert_eq!(items[0].confidence, Some(1.0));
+    // A search is a judgement, not AniList's link, so its MAL id is not
+    // written to the catalog every account matches through.
+    assert_eq!(items[2].matched_by, Some(MatchMethod::Title));
+    assert!(items[2].confidence.unwrap() >= 0.88);
+    assert_eq!(
+        catalog::find_by_external(&t.db, RefProvider::Mal, "5114")
+            .await
+            .unwrap()
+            .map(|m| m.id),
+        None
+    );
+
+    // Hellsing is two titles of the same name: unmatched, with both.
+    let hellsing = &items[3];
+    assert_eq!(hellsing.matched_media_id, None);
+    let candidates: Vec<Candidate> =
+        serde_json::from_value(hellsing.candidates.clone().unwrap()).unwrap();
+    let refs: Vec<&str> = candidates.iter().map(|c| c.reference.as_str()).collect();
+    assert_eq!(refs.len(), 2);
+    assert!(refs.contains(&"anilist:show:270") && refs.contains(&"anilist:show:777"));
+
+    // The provider refused the last row's search: failed, with the reason.
+    assert!(items[5].error.as_deref().unwrap().contains("rejected"));
+
+    // Hellsing is matched by hand; a title that does not exist, and a row
+    // that is not there, are refused.
+    let pipe = pipeline_for(&t.db, &mock);
+    pipe.match_by_hand(import_id, 4, &id("anilist:show:270"))
+        .await
+        .unwrap();
+    let by_hand = rows(&t.db, import_id).await.remove(3);
+    assert_eq!(
+        (by_hand.outcome, by_hand.confidence, by_hand.matched_by),
+        (Matched, Some(1.0), Some(MatchMethod::Hand))
+    );
+    assert_eq!(by_hand.candidates, hellsing.candidates, "still offered");
+    assert!(matches!(
+        pipe.match_by_hand(import_id, 6, &id("anilist:show:999"))
+            .await,
+        Err(DecideError::TitleNotFound(_))
+    ));
+    assert!(matches!(
+        pipe.match_by_hand(import_id, 60, &id("anilist:show:270"))
+            .await,
+        Err(DecideError::NoSuchRow(60))
+    ));
+    assert_eq!(
+        catalog::find_by_external(&t.db, RefProvider::Mal, "270")
+            .await
+            .unwrap()
+            .map(|m| m.id),
+        None,
+        "a match by hand is not written to the shared catalog"
+    );
+    let imp = find(&t.db, ada.id, import_id).await;
+    assert_eq!((imp.matched_count, imp.unmatched_count), (5, 0));
+
+    settle_and_adopt(&t.db, import_id).await;
+    let imp = find(&t.db, ada.id, import_id).await;
+    assert_eq!(
+        (imp.applied_count, imp.set_aside_count, imp.matched_count),
+        (5, 1, 0)
+    );
+    assert_accounted(&t.db, ada.id, import_id).await;
+    let library = LibraryService::new(t.db.clone());
+
+    // Evangelion, with everything MAL said.
     let eva = entry_for(&t.db, ada.id, "anilist:show:30").await.unwrap();
     assert_eq!(eva.entry.status, EntryStatus::Completed);
     assert_eq!(eva.entry.score, Some(100));
@@ -560,7 +632,6 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
         (2, 26),
         "a rewatch is a run"
     );
-    let library = LibraryService::new(t.db.clone());
     let runs = library.runs(ada.id, eva.media.id).await.unwrap();
     assert_eq!(runs[0].started_on, NaiveDate::from_ymd_opt(2024, 1, 5));
     assert_eq!(runs[0].completed_on, NaiveDate::from_ymd_opt(2024, 2, 11));
@@ -580,108 +651,42 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
     let runs = library.runs(ada.id, op.media.id).await.unwrap();
     assert_eq!(runs[0].started_precision, Some(DatePrecision::Month));
 
-    // FMA:B has no AniList link: the title search finds it. A search is a
-    // judgement, not AniList's link, so its MAL id is not written to the
-    // catalog every account matches through.
-    assert!(items[2].confidence.unwrap() >= 0.88);
     let fmab = entry_for(&t.db, ada.id, "anilist:show:5114").await.unwrap();
     assert_eq!(fmab.progress.unwrap().current_run_episodes, 64);
-    assert_eq!(
-        catalog::find_by_external(&t.db, RefProvider::Mal, "5114")
-            .await
-            .unwrap()
-            .map(|m| m.id),
-        None
-    );
-
-    // Hellsing is two titles of the same name: unmatched, with both.
-    let hellsing = &items[3];
-    assert_eq!(hellsing.matched_media_id, None);
-    let candidates: Vec<Candidate> =
-        serde_json::from_value(hellsing.candidates.clone().unwrap()).unwrap();
-    let refs: Vec<&str> = candidates.iter().map(|c| c.reference.as_str()).collect();
-    assert_eq!(refs.len(), 2);
-    assert!(refs.contains(&"anilist:show:270") && refs.contains(&"anilist:show:777"));
+    let hellsing = entry_for(&t.db, ada.id, "anilist:show:270").await.unwrap();
+    assert_eq!(hellsing.entry.status, EntryStatus::Dropped);
+    assert_eq!(hellsing.entry.score, Some(60));
+    assert_eq!(hellsing.progress.unwrap().current_run_episodes, 4);
 
     // Cowboy Bebop is planned: an entry, no run, no plays.
     let bebop = entry_for(&t.db, ada.id, "anilist:show:1").await.unwrap();
     assert_eq!(bebop.entry.status, EntryStatus::Planning);
     assert_eq!(bebop.progress.unwrap().run_count, 0);
 
-    // The provider refused the last row's search: failed, with the reason.
-    assert!(items[5].error.as_deref().unwrap().contains("rejected"));
-
     // Every change is in the event log.
     let history = library.history(ada.id, None, None, 1000).await.unwrap();
     assert!(history.items.len() > 100);
 
-    // Resolving Hellsing by hand applies it, for this account only.
-    let pipeline::Resolved { item, media, .. } = pipeline_for(&t.db, &mock)
-        .resolve_item(import_id, 4, &id("anilist:show:270"))
-        .await
-        .unwrap();
-    assert_eq!(item.outcome, ImportOutcome::Applied);
-    assert_eq!(item.confidence, Some(1.0));
-    assert!(
-        item.candidates.is_some(),
-        "the candidates it was shown are kept"
-    );
-    let hellsing = entry_for(&t.db, ada.id, "anilist:show:270").await.unwrap();
-    assert_eq!(hellsing.entry.status, EntryStatus::Dropped);
-    assert_eq!(hellsing.entry.score, Some(60));
-    assert_eq!(hellsing.media.id, media.id);
-    assert_eq!(hellsing.progress.unwrap().current_run_episodes, 4);
-    let imp = find(&t.db, ada.id, import_id).await;
-    assert_eq!((imp.applied_count, imp.unmatched_count), (5, 0));
-    assert_accounted(&t.db, ada.id, import_id).await;
-
-    // A row resolved to the title it has is left as it is; a title that
-    // does not exist, and a row that is not there, are refused.
-    let pipe = pipeline_for(&t.db, &mock);
-    let again = pipe
-        .resolve_item(import_id, 4, &id("anilist:show:270"))
-        .await
-        .unwrap();
-    assert_eq!((again.item, again.previous), (item, None));
-    assert!(matches!(
-        pipe.resolve_item(import_id, 6, &id("anilist:show:999"))
-            .await,
-        Err(ResolveError::TitleNotFound(_))
-    ));
-    assert!(matches!(
-        pipe.resolve_item(import_id, 60, &id("anilist:show:270"))
-            .await,
-        Err(ResolveError::NoSuchRow)
-    ));
-
-    assert_eq!(
-        catalog::find_by_external(&t.db, RefProvider::Mal, "270")
-            .await
-            .unwrap()
-            .map(|m| m.id),
-        None,
-        "a hand resolution is not written to the shared catalog"
-    );
-
-    // The same file again, merging: every title is found by its MAL id now
-    // (Hellsing and FMA:B by Ada's own earlier matches), and nothing is
-    // logged twice.
+    // The same file again: every title is found by its MAL id now (Hellsing
+    // and FMA:B by Ada's own earlier matches), and nothing is logged twice.
     let plays_before = common::count(&t.db, "plays").await;
     let again = submit(
         &t.db,
         ada.id,
         ImportSource::MalXml,
         &fixture("mal-animelist.xml"),
-        ConflictStrategy::Merge,
     )
     .await;
     let report = pipeline_for(&t.db, &mock).run(again).await.unwrap().counts;
-    assert_eq!((report.applied, report.unmatched, report.failed), (5, 0, 1));
-    assert_eq!(common::count(&t.db, "plays").await, plays_before);
+    assert_eq!((report.matched, report.unmatched, report.failed), (5, 0, 1));
     let again_rows = rows(&t.db, again).await;
-    assert_eq!(again_rows[3].matched_media_id, Some(media.id));
+    assert_eq!(again_rows[0].matched_by, Some(MatchMethod::CatalogLink));
+    assert_eq!(again_rows[3].matched_by, Some(MatchMethod::EarlierImport));
+    assert_eq!(again_rows[3].matched_media_id, Some(hellsing.media.id));
     assert_eq!(again_rows[3].confidence, Some(1.0));
     assert_eq!(again_rows[2].confidence, items[2].confidence);
+    settle_and_adopt(&t.db, again).await;
+    assert_eq!(common::count(&t.db, "plays").await, plays_before);
 
     // Bob imports the same file: Ada's choices are hers. Hellsing is
     // ambiguous for him as it was for her.
@@ -691,7 +696,6 @@ async fn a_mal_export_matches_by_link_and_title_and_keeps_the_rest() {
         bob.id,
         ImportSource::MalXml,
         &fixture("mal-animelist.xml"),
-        ConflictStrategy::Skip,
     )
     .await;
     pipeline_for(&t.db, &mock).run(his).await.unwrap();
@@ -723,49 +727,31 @@ fn mal_rows(rows: &[(i64, &str, i32)]) -> Vec<u8> {
         .into_bytes()
 }
 
+/// A match the search is not sure of keeps what it was chosen from, and can
+/// be matched to another title, or set aside and taken back, before anything
+/// reaches the library.
 #[tokio::test]
-async fn a_low_confidence_match_is_re_pointed_and_an_unmatched_row_skipped() {
+async fn a_low_confidence_match_can_be_corrected_and_an_unmatched_row_set_aside() {
     let t = test_db!();
     let ada = common::user(&t.db).await;
     let mock = Mock::scripted();
-    let library = LibraryService::new(t.db.clone());
-    // Ada already has the 2003 series in her library, planned.
-    let fma = stacks_core::media::MediaService::new(t.db.clone(), Arc::new(mock.clone()))
-        .ensure_in_catalog(&id("anilist:show:121"))
-        .await
-        .unwrap();
-    library
-        .upsert(ada.id, fma.id, Default::default())
-        .await
-        .unwrap();
-
     // Neither MAL id is linked: both rows go to the title search.
     let file = mal_rows(&[
         (905114, "Fullmetal Alchemist: Brotherhood", 3),
         (900270, "Hellsing", 2),
     ]);
-    let import_id = submit(
-        &t.db,
-        ada.id,
-        ImportSource::MalXml,
-        &file,
-        ConflictStrategy::Merge,
-    )
-    .await;
+    let import_id = submit(&t.db, ada.id, ImportSource::MalXml, &file).await;
     let pipe = pipeline_for(&t.db, &mock);
     pipe.run(import_id).await.unwrap();
     let items = rows(&t.db, import_id).await;
-    assert_eq!(
-        outcomes(&items),
-        [ImportOutcome::Applied, ImportOutcome::Unmatched]
-    );
+    use ImportOutcome::*;
+    assert_eq!(outcomes(&items), [Matched, Unmatched]);
 
     // The episode count is unknown, so the match is under review: it keeps
     // what it was chosen from, posters included.
-    let brotherhood = &items[0];
-    let confidence = brotherhood.confidence.unwrap();
+    let confidence = items[0].confidence.unwrap();
     assert!((matching::AUTO_MATCH..matching::REVIEW_BELOW).contains(&confidence));
-    let kept = matching::stored_candidates(brotherhood.candidates.clone());
+    let kept = matching::stored_candidates(items[0].candidates.clone());
     assert_eq!(
         kept.iter()
             .map(|c| c.reference.as_str())
@@ -778,254 +764,70 @@ async fn a_low_confidence_match_is_re_pointed_and_an_unmatched_row_skipped() {
     );
     let unmatched = matching::stored_candidates(items[1].candidates.clone());
     assert!(unmatched.iter().all(|c| c.poster_url.is_some()));
-    let wrong = entry_for(&t.db, ada.id, "anilist:show:5114").await.unwrap();
-    assert_eq!(wrong.progress.unwrap().current_run_episodes, 3);
 
-    // Re-pointed at the 2003 series: the entry the row created goes to the
-    // trash with its plays voided, and the row applies to the entry Ada had.
-    let pipeline::Resolved {
-        item: moved,
-        media,
-        previous,
-    } = pipe
-        .resolve_item(import_id, 1, &id("anilist:show:121"))
+    // Matched to the 2003 series instead, which drops what was chosen for
+    // the other title.
+    let notes = Decision::Use {
+        side: Side::Library,
+        fields: vec![PlanField::Episodes],
+    };
+    pipeline::decide(&t.db, import_id, Some(&[1]), &notes)
         .await
         .unwrap();
-    assert_eq!(media.id, fma.id);
-    assert_eq!(previous, Some(Unapplied::Trashed));
+    pipe.match_by_hand(import_id, 1, &id("anilist:show:5114"))
+        .await
+        .unwrap();
     assert_eq!(
-        (moved.outcome, moved.matched_media_id, moved.confidence),
-        (ImportOutcome::Applied, Some(fma.id), Some(1.0))
+        rows(&t.db, import_id).await[0].choices,
+        serde_json::json!({ "episodes": "library" }),
+        "the same title keeps them"
     );
+    pipe.match_by_hand(import_id, 1, &id("anilist:show:121"))
+        .await
+        .unwrap();
+    let moved = rows(&t.db, import_id).await.remove(0);
+    assert_eq!(moved.choices, serde_json::json!({}));
+    assert_eq!(matching::stored_candidates(moved.candidates), kept);
+
+    // Hellsing is set aside, its candidates kept, and the counts move with
+    // it; then taken back, set aside again, and matched after all.
+    let set_aside = async |rows: Option<&[i32]>| {
+        pipeline::decide(&t.db, import_id, rows, &Decision::SetAside)
+            .await
+            .unwrap();
+    };
+    set_aside(None).await;
+    let items = rows(&t.db, import_id).await;
+    assert_eq!(outcomes(&items), [Matched, SetAside]);
     assert_eq!(
-        matching::stored_candidates(moved.candidates.clone()),
-        kept,
-        "it can be re-pointed again"
+        matching::stored_candidates(items[1].candidates.clone()),
+        unmatched
     );
+    let imp = find(&t.db, ada.id, import_id).await;
+    assert_eq!((imp.set_aside_count, imp.unmatched_count), (1, 0));
+    pipeline::decide(&t.db, import_id, Some(&[2]), &Decision::Include)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcomes(&rows(&t.db, import_id).await),
+        [Matched, Unmatched]
+    );
+    set_aside(Some(&[2])).await;
+    pipe.match_by_hand(import_id, 2, &id("anilist:show:270"))
+        .await
+        .unwrap();
+    assert_accounted(&t.db, ada.id, import_id).await;
+
+    pipeline::adopt(&t.db, import_id).await.unwrap();
+    for (title, watched) in [("anilist:show:121", 3), ("anilist:show:270", 2)] {
+        let entry = entry_for(&t.db, ada.id, title).await.unwrap();
+        assert_eq!(entry.progress.unwrap().current_run_episodes, watched);
+    }
     assert!(
         entry_for(&t.db, ada.id, "anilist:show:5114")
             .await
             .is_none()
     );
-    let trash = library.trash(ada.id).await.unwrap();
-    assert_eq!(
-        trash.iter().map(|e| e.media.id).collect::<Vec<_>>(),
-        [wrong.media.id]
-    );
-    let voided = library.plays(ada.id, wrong.media.id).await.unwrap();
-    assert_eq!(voided.len(), 3);
-    assert!(voided.iter().all(|p| p.voided_at.is_some()));
-    let right = entry_for(&t.db, ada.id, "anilist:show:121").await.unwrap();
-    assert_eq!(
-        right.entry.id,
-        library.get(ada.id, fma.id).await.unwrap().unwrap().entry.id
-    );
-    assert_eq!(right.progress.unwrap().current_run_episodes, 3);
-
-    // Back again: the entry Ada had stays, without this row's plays, and
-    // the trashed one comes back with the row's episodes logged afresh.
-    let back = pipe
-        .resolve_item(import_id, 1, &id("anilist:show:5114"))
-        .await
-        .unwrap();
-    assert_eq!(back.previous, Some(Unapplied::Kept), "Ada had it before");
-    let kept_entry = entry_for(&t.db, ada.id, "anilist:show:121").await.unwrap();
-    assert_eq!(kept_entry.progress.unwrap().current_run_episodes, 0);
-    let back = entry_for(&t.db, ada.id, "anilist:show:5114").await.unwrap();
-    assert_eq!(back.entry.id, wrong.entry.id);
-    assert_eq!(back.progress.unwrap().current_run_episodes, 3);
-    assert!(library.trash(ada.id).await.unwrap().is_empty());
-
-    // Hellsing is set aside: skipped, no title, its candidates kept, and
-    // the counts move with it. Skipping it again changes nothing.
-    let skipped = pipe.skip_item(import_id, 2).await.unwrap();
-    assert_eq!(
-        (
-            skipped.outcome,
-            skipped.matched_media_id,
-            skipped.confidence
-        ),
-        (ImportOutcome::Skipped, None, None)
-    );
-    assert_eq!(
-        matching::stored_candidates(skipped.candidates.clone()),
-        unmatched
-    );
-    assert_eq!(pipe.skip_item(import_id, 2).await.unwrap(), skipped);
-    let imp = find(&t.db, ada.id, import_id).await;
-    assert_eq!(
-        (imp.applied_count, imp.skipped_count, imp.unmatched_count),
-        (1, 1, 0)
-    );
-    assert_accounted(&t.db, ada.id, import_id).await;
-    assert!(entry_for(&t.db, ada.id, "anilist:show:270").await.is_none());
-
-    // A row with a title is not skipped; a skipped row can still be matched.
-    assert!(matches!(
-        pipe.skip_item(import_id, 1).await,
-        Err(ResolveError::NotResolvable {
-            outcome: ImportOutcome::Applied,
-            ..
-        })
-    ));
-    assert!(matches!(
-        pipe.skip_item(import_id, 9).await,
-        Err(ResolveError::NoSuchRow)
-    ));
-    let matched = pipe
-        .resolve_item(import_id, 2, &id("anilist:show:270"))
-        .await
-        .unwrap();
-    assert_eq!(
-        (matched.item.outcome, matched.previous),
-        (ImportOutcome::Applied, None)
-    );
-    let hellsing = entry_for(&t.db, ada.id, "anilist:show:270").await.unwrap();
-    assert_eq!(hellsing.progress.unwrap().current_run_episodes, 2);
-    assert_accounted(&t.db, ada.id, import_id).await;
-}
-
-/// A fresh account whose import of Brotherhood (`watched` episodes) the title
-/// search matched to the 2009 series, which the row added to the library.
-async fn brotherhood_imported(
-    db: &sea_orm::DatabaseConnection,
-    mock: &Mock,
-    watched: i32,
-) -> (Uuid, Uuid, stacks_core::entity::media::Model) {
-    let user = common::user(db).await;
-    let import_id = submit(
-        db,
-        user.id,
-        ImportSource::MalXml,
-        &mal_rows(&[(905114, "Fullmetal Alchemist: Brotherhood", watched)]),
-        ConflictStrategy::Merge,
-    )
-    .await;
-    pipeline_for(db, mock).run(import_id).await.unwrap();
-    let wrong = catalog::find_by_ref(db, &id("anilist:show:5114"))
-        .await
-        .unwrap()
-        .unwrap();
-    (user.id, import_id, wrong)
-}
-
-#[tokio::test]
-async fn a_re_point_voids_only_the_rows_plays_and_keeps_an_entry_with_more_on_it() {
-    let t = test_db!();
-    let mock = Mock::scripted();
-    let pipe = pipeline_for(&t.db, &mock);
-    let library = LibraryService::new(t.db.clone());
-    let re_point = |import_id| {
-        let pipe = &pipe;
-        async move {
-            pipe.resolve_item(import_id, 1, &id("anilist:show:121"))
-                .await
-                .unwrap()
-        }
-    };
-    // The row's own plays, voided; every other play, live.
-    let assert_only_row_voided = |plays: &[stacks_core::entity::play::Model], import_id| {
-        for p in plays {
-            assert_eq!(
-                p.voided_at.is_some(),
-                p.import_id == Some(import_id),
-                "play {p:?}"
-            );
-        }
-    };
-
-    // A play Ada logged herself keeps the entry, and stays live.
-    let (ada, import_id, wrong) = brotherhood_imported(&t.db, &mock, 3).await;
-    library
-        .log_play(ada, &wrong, LogPlay::manual(Some((1, 4))))
-        .await
-        .unwrap();
-    assert_eq!(re_point(import_id).await.previous, Some(Unapplied::Kept));
-    let kept = library
-        .get(ada, wrong.id)
-        .await
-        .unwrap()
-        .expect("still live");
-    assert_eq!(kept.progress.unwrap().current_run_episodes, 1);
-    let plays = library.plays(ada, wrong.id).await.unwrap();
-    assert_eq!(plays.len(), 4);
-    assert_only_row_voided(&plays, import_id);
-    assert!(library.trash(ada).await.unwrap().is_empty());
-
-    // So do the plays another import's row logged on the same title.
-    let (bob, first, wrong) = brotherhood_imported(&t.db, &mock, 3).await;
-    let second = submit(
-        &t.db,
-        bob,
-        ImportSource::MalXml,
-        &mal_rows(&[(905114, "Fullmetal Alchemist: Brotherhood", 5)]),
-        ConflictStrategy::Merge,
-    )
-    .await;
-    pipe.run(second).await.unwrap();
-    assert_eq!(
-        rows(&t.db, second).await[0].matched_media_id,
-        Some(wrong.id)
-    );
-    assert_eq!(re_point(first).await.previous, Some(Unapplied::Kept));
-    let plays = library.plays(bob, wrong.id).await.unwrap();
-    assert_eq!(plays.len(), 5);
-    assert_only_row_voided(&plays, first);
-    assert_eq!(
-        plays
-            .iter()
-            .filter(|p| p.import_id == Some(second) && p.voided_at.is_none())
-            .count(),
-        2
-    );
-    assert!(library.get(bob, wrong.id).await.unwrap().is_some());
-
-    // Notes Cy wrote after the import keep the entry, with no live play.
-    let (cy, import_id, wrong) = brotherhood_imported(&t.db, &mock, 3).await;
-    library
-        .patch(
-            cy,
-            wrong.id,
-            EntryPatch {
-                notes: Patch::Value("Better than the 2003 one".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(re_point(import_id).await.previous, Some(Unapplied::Kept));
-    let kept = library
-        .get(cy, wrong.id)
-        .await
-        .unwrap()
-        .expect("still live");
-    assert_eq!(
-        kept.entry.notes.as_deref(),
-        Some("Better than the 2003 one")
-    );
-    let plays = library.plays(cy, wrong.id).await.unwrap();
-    assert_eq!(plays.len(), 3);
-    assert_only_row_voided(&plays, import_id);
-
-    // So does a tag Di put on it.
-    let (di, import_id, wrong) = brotherhood_imported(&t.db, &mock, 3).await;
-    let tags = TagService::new(t.db.clone());
-    let tag = tags.create_tag(di, "shonen".into(), None).await.unwrap();
-    tags.assign_tag(di, wrong.id, tag.id).await.unwrap();
-    assert_eq!(re_point(import_id).await.previous, Some(Unapplied::Kept));
-    assert!(library.get(di, wrong.id).await.unwrap().is_some());
-    assert_only_row_voided(&library.plays(di, wrong.id).await.unwrap(), import_id);
-
-    // With nothing but the row's own effects on it, the entry goes back to
-    // the trash; and an entry already trashed is left there.
-    let (ed, import_id, wrong) = brotherhood_imported(&t.db, &mock, 3).await;
-    assert_eq!(re_point(import_id).await.previous, Some(Unapplied::Trashed));
-    assert!(library.get(ed, wrong.id).await.unwrap().is_none());
-    let (fay, import_id, wrong) = brotherhood_imported(&t.db, &mock, 3).await;
-    library.delete(fay, wrong.id).await.unwrap();
-    assert_eq!(re_point(import_id).await.previous, Some(Unapplied::Absent));
-    assert_only_row_voided(&library.plays(fay, wrong.id).await.unwrap(), import_id);
-    assert_eq!(library.trash(fay).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -1038,7 +840,6 @@ async fn the_mal_api_export_matches_and_counts_a_rewatch_in_progress() {
         ada.id,
         ImportSource::MalJson,
         &fixture("mal-animelist.json"),
-        ConflictStrategy::Skip,
     )
     .await;
     let report = pipeline_for(&t.db, &mock)
@@ -1046,7 +847,8 @@ async fn the_mal_api_export_matches_and_counts_a_rewatch_in_progress() {
         .await
         .unwrap()
         .counts;
-    assert_eq!((report.total, report.applied, report.unmatched), (4, 4, 0));
+    assert_eq!((report.total, report.matched, report.unmatched), (4, 4, 0));
+    settle_and_adopt(&t.db, import_id).await;
     assert_accounted(&t.db, ada.id, import_id).await;
     // The API export gives the year, which tells the two Hellsings apart.
     let hellsing = entry_for(&t.db, ada.id, "anilist:show:270").await.unwrap();
@@ -1064,30 +866,24 @@ async fn the_mal_api_export_matches_and_counts_a_rewatch_in_progress() {
 async fn each_tmdb_shape_imports() {
     let t = test_db!();
     let mock = Mock::scripted();
-    for (file, applied, unmatched) in [
+    for (file, matched, unmatched) in [
         ("tmdb-account.json", 4, 0),
         ("tmdb-rated-page.json", 2, 0),
         ("tmdb-loose.json", 2, 1),
     ] {
         let ada = common::user(&t.db).await;
-        let import_id = submit(
-            &t.db,
-            ada.id,
-            ImportSource::TmdbJson,
-            &fixture(file),
-            ConflictStrategy::Skip,
-        )
-        .await;
+        let import_id = submit(&t.db, ada.id, ImportSource::TmdbJson, &fixture(file)).await;
         let report = pipeline_for(&t.db, &mock)
             .run(import_id)
             .await
             .unwrap()
             .counts;
         assert_eq!(
-            (report.applied, report.unmatched),
-            (applied, unmatched),
+            (report.matched, report.unmatched),
+            (matched, unmatched),
             "{file}"
         );
+        settle_and_adopt(&t.db, import_id).await;
         assert_accounted(&t.db, ada.id, import_id).await;
         let fight_club = entry_for(&t.db, ada.id, "tmdb:movie:550").await.unwrap();
         assert_eq!(fight_club.entry.status, EntryStatus::Completed, "{file}");
@@ -1100,171 +896,6 @@ async fn each_tmdb_shape_imports() {
             assert_eq!(reply.entry.status, EntryStatus::Planning);
         }
     }
-}
-
-// ------------------------------------------------------------------ strategies
-
-#[tokio::test]
-async fn the_conflict_strategies_treat_an_existing_entry_as_documented() {
-    let t = test_db!();
-    let ada = common::user(&t.db).await;
-    let mock = Mock::scripted();
-    let file = br#"[{"tmdb_id": 550, "title": "Fight Club", "media_type": "movie",
-                     "status": "Completed", "rating": 9}]"#;
-    // Ada has Fight Club paused, unscored, with notes.
-    let fight_club = stacks_core::media::MediaService::new(t.db.clone(), Arc::new(mock.clone()))
-        .ensure_in_catalog(&id("tmdb:movie:550"))
-        .await
-        .unwrap();
-    let library = LibraryService::new(t.db.clone());
-    library
-        .upsert(
-            ada.id,
-            fight_club.id,
-            stacks_core::library::EntryPatch {
-                status: Some(EntryStatus::Paused),
-                notes: stacks_core::Patch::Value("mine".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let state = || async {
-        library
-            .get(ada.id, fight_club.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .entry
-    };
-
-    let (db, user, mock) = (&t.db, ada.id, &mock);
-    let run = |strategy| async move {
-        let import_id = submit(db, user, ImportSource::TmdbJson, file, strategy).await;
-        pipeline_for(db, mock).run(import_id).await.unwrap().counts
-    };
-    let skip = run(ConflictStrategy::Skip).await;
-    assert_eq!(skip.skipped, 1);
-    let e = state().await;
-    assert_eq!((e.status, e.score), (EntryStatus::Paused, None));
-
-    let merge = run(ConflictStrategy::Merge).await;
-    assert_eq!(merge.applied, 1);
-    let e = state().await;
-    assert_eq!(
-        (e.status, e.score, e.notes.as_deref()),
-        (EntryStatus::Paused, Some(90), Some("mine")),
-        "merge fills the score and keeps the status"
-    );
-
-    run(ConflictStrategy::Overwrite).await;
-    let e = state().await;
-    assert_eq!(
-        (e.status, e.notes.as_deref()),
-        (EntryStatus::Completed, Some("mine")),
-        "overwrite takes the row's status and keeps what the row lacks"
-    );
-}
-
-// ------------------------------------------------------------------ re-points
-
-/// The `PlayVoided` events recorded for `play_id`.
-async fn voided_events(db: &sea_orm::DatabaseConnection, play_id: Uuid) -> usize {
-    entry_event::Entity::find()
-        .filter(entry_event::Column::Kind.eq(EntryEventKind::PlayVoided))
-        .all(db)
-        .await
-        .unwrap()
-        .iter()
-        .filter(|e| {
-            e.after
-                .as_ref()
-                .and_then(|a| a.get("id"))
-                .and_then(|id| id.as_str())
-                == Some(play_id.to_string().as_str())
-        })
-        .count()
-}
-
-#[tokio::test]
-async fn a_re_point_leaves_a_play_the_user_voided_as_it_was() {
-    let t = test_db!();
-    let mock = Mock::scripted();
-    let library = LibraryService::new(t.db.clone());
-    let (gus, import_id, wrong) = brotherhood_imported(&t.db, &mock, 3).await;
-    let undone = library.plays(gus, wrong.id).await.unwrap()[0].clone();
-    let voided = library.void_play(gus, undone.id).await.unwrap();
-    assert_eq!(voided_events(&t.db, undone.id).await, 1);
-
-    let moved = pipeline_for(&t.db, &mock)
-        .resolve_item(import_id, 1, &id("anilist:show:121"))
-        .await
-        .unwrap();
-    assert_eq!(moved.previous, Some(Unapplied::Kept), "Gus voided a play");
-    assert_eq!(
-        voided_events(&t.db, undone.id).await,
-        1,
-        "it is not voided again"
-    );
-    let plays = library.plays(gus, wrong.id).await.unwrap();
-    let still = plays.iter().find(|p| p.id == undone.id).unwrap();
-    assert_eq!(still.voided_at, voided.voided_at);
-    assert!(plays.iter().all(|p| p.voided_at.is_some()));
-}
-
-#[tokio::test]
-async fn a_re_point_keeps_the_plays_another_row_of_the_same_import_logged() {
-    let t = test_db!();
-    let mock = Mock::scripted();
-    let library = LibraryService::new(t.db.clone());
-    let hal = common::user(&t.db).await;
-    // Two rows, both matched to the 2009 series: the second logs 4 and 5.
-    let import_id = submit(
-        &t.db,
-        hal.id,
-        ImportSource::MalXml,
-        &mal_rows(&[
-            (905114, "Fullmetal Alchemist: Brotherhood", 3),
-            (915114, "Fullmetal Alchemist: Brotherhood", 5),
-        ]),
-        ConflictStrategy::Merge,
-    )
-    .await;
-    let pipe = pipeline_for(&t.db, &mock);
-    pipe.run(import_id).await.unwrap();
-    let wrong = catalog::find_by_ref(&t.db, &id("anilist:show:5114"))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        rows(&t.db, import_id)
-            .await
-            .iter()
-            .map(|r| r.matched_media_id)
-            .collect::<Vec<_>>(),
-        [Some(wrong.id), Some(wrong.id)]
-    );
-    let before = library.plays(hal.id, wrong.id).await.unwrap();
-    assert_eq!(before.len(), 5);
-
-    let moved = pipe
-        .resolve_item(import_id, 1, &id("anilist:show:121"))
-        .await
-        .unwrap();
-    assert_eq!(moved.previous, Some(Unapplied::Kept), "row 2 is on it");
-    let after = library.plays(hal.id, wrong.id).await.unwrap();
-    let live: HashSet<Uuid> = after
-        .iter()
-        .filter(|p| p.voided_at.is_none())
-        .map(|p| p.id)
-        .collect();
-    // Row 1 logged the first three plays; row 2's two stay live.
-    assert_eq!(
-        live,
-        before[3..].iter().map(|p| p.id).collect::<HashSet<_>>()
-    );
-    let kept = library.get(hal.id, wrong.id).await.unwrap().unwrap();
-    assert_eq!(kept.progress.unwrap().current_run_episodes, 2);
 }
 
 // ------------------------------------------------------------------ outages
@@ -1281,7 +912,6 @@ async fn an_import_during_an_outage_completes_later_without_losing_rows() {
         ada.id,
         ImportSource::MalXml,
         &fixture("mal-animelist.xml"),
-        ConflictStrategy::Skip,
     )
     .await;
     let runner = JobRunner::new(JobContext::new(t.db.clone(), Arc::new(mock.clone())));
@@ -1327,10 +957,10 @@ async fn an_import_during_an_outage_completes_later_without_losing_rows() {
     use ImportOutcome::*;
     assert_eq!(
         outcomes(&rows(&t.db, import_id).await),
-        [Applied, Applied, Applied, Unmatched, Applied, Failed]
+        [Matched, Matched, Matched, Unmatched, Matched, Failed]
     );
     let imp = find(&t.db, ada.id, import_id).await;
-    assert_eq!(imp.status, ImportStatus::Completed);
+    assert_eq!(imp.status, ImportStatus::Planned);
     assert_eq!(imp.error, None);
     assert_accounted(&t.db, ada.id, import_id).await;
     let done = job::Entity::find_by_id(queued.id)
@@ -1342,9 +972,9 @@ async fn an_import_during_an_outage_completes_later_without_losing_rows() {
 }
 
 /// TMDB rows name their title outright, so an outage only costs metadata:
-/// the rows are applied against placeholders the refresh job fills later.
+/// the rows are matched to placeholders the refresh job fills later.
 #[tokio::test]
-async fn a_tmdb_import_during_an_outage_applies_against_placeholders() {
+async fn a_tmdb_import_during_an_outage_matches_placeholders() {
     let t = test_db!();
     let ada = common::user(&t.db).await;
     let mock = Mock::scripted();
@@ -1354,7 +984,6 @@ async fn a_tmdb_import_during_an_outage_applies_against_placeholders() {
         ada.id,
         ImportSource::TmdbJson,
         &fixture("tmdb-account.json"),
-        ConflictStrategy::Skip,
     )
     .await;
     let report = pipeline_for(&t.db, &mock)
@@ -1362,7 +991,7 @@ async fn a_tmdb_import_during_an_outage_applies_against_placeholders() {
         .await
         .unwrap()
         .counts;
-    assert_eq!((report.applied, report.pending_retry), (4, 0));
+    assert_eq!((report.matched, report.pending_retry), (4, 0));
     let fight_club = catalog::find_by_ref(&t.db, &id("tmdb:movie:550"))
         .await
         .unwrap()
@@ -1378,14 +1007,7 @@ async fn a_tmdb_row_without_a_kind_waits_out_an_outage() {
     let ada = common::user(&t.db).await;
     let mock = Mock::scripted();
     let file = br#"{"page": 1, "results": [{"id": 550, "rating": 8}]}"#;
-    let import_id = submit(
-        &t.db,
-        ada.id,
-        ImportSource::TmdbJson,
-        file,
-        ConflictStrategy::Skip,
-    )
-    .await;
+    let import_id = submit(&t.db, ada.id, ImportSource::TmdbJson, file).await;
     assert_eq!(rows(&t.db, import_id).await.len(), 0);
     mock.set_down(Some(unavailable()));
     let run = pipeline_for(&t.db, &mock).run(import_id).await.unwrap();
@@ -1397,10 +1019,8 @@ async fn a_tmdb_row_without_a_kind_waits_out_an_outage() {
 
     mock.set_down(None);
     let run = pipeline_for(&t.db, &mock).run(import_id).await.unwrap();
-    assert_eq!(
-        (run.status, run.counts.applied),
-        (ImportStatus::Completed, 1)
-    );
+    assert_eq!((run.status, run.counts.matched), (ImportStatus::Planned, 1));
+    pipeline::adopt(&t.db, import_id).await.unwrap();
     assert!(entry_for(&t.db, ada.id, "tmdb:movie:550").await.is_some());
 }
 
@@ -1417,21 +1037,15 @@ async fn a_completed_row_without_a_finish_date_leaves_it_empty() {
         "list_status": {"status": "completed", "score": 0, "num_episodes_watched": 26,
                         "start_date": "2024-01-05"}
     }]}"#;
-    let import_id = submit(
-        &t.db,
-        ada.id,
-        ImportSource::MalJson,
-        file,
-        ConflictStrategy::Skip,
-    )
-    .await;
+    let import_id = submit(&t.db, ada.id, ImportSource::MalJson, file).await;
     let pipeline = pipeline_for(&t.db, &mock).notifying(common::channels().configured());
     let report = pipeline.run(import_id).await.unwrap().counts;
-    assert_eq!(report.applied, 1);
-    // Its end is told once, however often the job runs.
+    assert_eq!(report.matched, 1);
+    // Its plan is told of once, however often the job runs.
     pipeline.run(import_id).await.unwrap();
     let told = common::queued_events(&t.db, ada.id).await;
     assert_eq!(told, [import_id.to_string()]);
+    settle_and_adopt(&t.db, import_id).await;
     let eva = entry_for(&t.db, ada.id, "anilist:show:30").await.unwrap();
     assert_eq!(eva.entry.status, EntryStatus::Completed);
     let runs = LibraryService::new(t.db.clone())
@@ -1468,20 +1082,13 @@ async fn import_job(db: &sea_orm::DatabaseConnection) -> job::Model {
 }
 
 /// A stored file that no longer parses fails the import for good: the job
-/// is done, and no "import completed" notification is queued for it.
+/// is done, and no notification is queued for it.
 #[tokio::test]
 async fn an_import_whose_file_no_longer_parses_fails_without_a_completion_notice() {
     let t = test_db!();
     let ada = common::listener(&t.db).await;
     let mock = Mock::scripted();
-    let import_id = submit(
-        &t.db,
-        ada.id,
-        ImportSource::TmdbJson,
-        TMDB,
-        ConflictStrategy::Skip,
-    )
-    .await;
+    let import_id = submit(&t.db, ada.id, ImportSource::TmdbJson, TMDB).await;
     t.db.execute_unprepared("UPDATE imports SET original_file = 'not json'::bytea")
         .await
         .unwrap();
@@ -1496,22 +1103,16 @@ async fn an_import_whose_file_no_longer_parses_fails_without_a_completion_notice
     assert_eq!(common::count(&t.db, "notification_outbox").await, 0);
 }
 
-/// A row resolved by hand while the import job is matching the same row is
-/// applied once: the job, finding it settled, leaves it as the user left it.
+/// A row matched by hand while the import job is matching the same row keeps
+/// the title the user gave it.
 #[tokio::test]
-async fn a_row_resolved_while_the_job_works_on_it_is_applied_once() {
+async fn a_row_matched_while_the_job_works_on_it_keeps_the_users_title() {
     let t = test_db!();
     let ada = common::user(&t.db).await;
     let mock = Mock::scripted();
-    let import_id = submit(
-        &t.db,
-        ada.id,
-        ImportSource::MalXml,
-        &fixture("mal-animelist.xml"),
-        ConflictStrategy::Merge,
-    )
-    .await;
-    // An outage first: every row waits, and so may be resolved by hand.
+    let file = fixture("mal-animelist.xml");
+    let import_id = submit(&t.db, ada.id, ImportSource::MalXml, &file).await;
+    // An outage first: every row waits, and so may be matched by hand.
     mock.set_down(Some(unavailable()));
     pipeline_for(&t.db, &mock).run(import_id).await.unwrap();
     assert_eq!(
@@ -1521,40 +1122,67 @@ async fn a_row_resolved_while_the_job_works_on_it_is_applied_once() {
     mock.set_down(None);
 
     // The job reaches Evangelion's MAL lookup and is held there.
+    let (entered, release, job) = held_at_evangelion(&t.db, &mock, import_id);
+    entered.notified().await;
+    pipeline_for(&t.db, &mock)
+        .match_by_hand(import_id, 1, &id("anilist:show:1"))
+        .await
+        .unwrap();
+    let by_hand = rows(&t.db, import_id).await.remove(0);
+    release.notify_one();
+    let run = job.await.unwrap().unwrap();
+
+    assert_eq!(run.status, ImportStatus::Planned);
+    let row = &rows(&t.db, import_id).await[0];
+    assert_eq!(
+        (row.outcome, row.matched_media_id, row.matched_by),
+        (
+            ImportOutcome::Matched,
+            by_hand.matched_media_id,
+            Some(MatchMethod::Hand)
+        ),
+        "the job left the row alone"
+    );
+    assert_accounted(&t.db, ada.id, import_id).await;
+}
+
+/// An import discarded while its job works on it stays discarded: the job
+/// stops, and no notification says it is ready.
+#[tokio::test]
+async fn an_import_discarded_while_the_job_works_on_it_stays_so() {
+    let t = test_db!();
+    let ada = common::listener(&t.db).await;
+    let mock = Mock::scripted();
+    let file = fixture("mal-animelist.xml");
+    let import_id = submit(&t.db, ada.id, ImportSource::MalXml, &file).await;
+    let (entered, release, job) = held_at_evangelion(&t.db, &mock, import_id);
+    entered.notified().await;
+    pipeline::discard(&t.db, import_id).await.unwrap();
+    release.notify_one();
+    let run = job.await.unwrap().unwrap();
+    assert_eq!(run.status, ImportStatus::Discarded);
+    assert_eq!(run.settled, 1, "the row in hand, and no other");
+    let imp = find(&t.db, ada.id, import_id).await;
+    assert_eq!(imp.status, ImportStatus::Discarded);
+    assert_eq!(common::count(&t.db, "notification_outbox").await, 0);
+}
+
+type Run = Result<pipeline::RunReport, ImportExportError>;
+
+/// The import job, held at the MAL lookup of Evangelion until released.
+fn held_at_evangelion(
+    db: &sea_orm::DatabaseConnection,
+    mock: &Mock,
+    import_id: Uuid,
+) -> (
+    Arc<tokio::sync::Notify>,
+    Arc<tokio::sync::Notify>,
+    tokio::task::JoinHandle<Run>,
+) {
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     mock.script().gate = Some((30, entered.clone(), release.clone()));
-    let job = {
-        let pipeline = pipeline_for(&t.db, &mock);
-        tokio::spawn(async move { pipeline.run(import_id).await })
-    };
-    entered.notified().await;
-
-    // Meanwhile Ada resolves the row by hand.
-    let pipeline::Resolved {
-        item: resolved,
-        media: eva,
-        ..
-    } = pipeline_for(&t.db, &mock)
-        .resolve_item(import_id, 1, &id("anilist:show:30"))
-        .await
-        .unwrap();
-    assert_eq!(resolved.outcome, ImportOutcome::Applied);
-    let library = LibraryService::new(t.db.clone());
-    let plays = library.plays(ada.id, eva.id).await.unwrap().len();
-
-    release.notify_one();
-    job.await.unwrap().unwrap();
-    let row = &rows(&t.db, import_id).await[0];
-    assert_eq!(
-        (row.outcome, row.confidence, row.updated_at),
-        (ImportOutcome::Applied, Some(1.0), resolved.updated_at),
-        "the job left the resolved row alone"
-    );
-    assert_eq!(
-        library.plays(ada.id, eva.id).await.unwrap().len(),
-        plays,
-        "applied once"
-    );
-    assert_accounted(&t.db, ada.id, import_id).await;
+    let pipeline = pipeline_for(db, mock).notifying(common::channels().configured());
+    let job = tokio::spawn(async move { pipeline.run(import_id).await });
+    (entered, release, job)
 }

@@ -53,6 +53,8 @@ impl From<report::FindingGroup> for FindingGroup {
 /// A part of an imported file Stacks did not keep.
 #[derive(Clone, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
 pub struct ImportFinding {
+    /// Its place among the import's findings, from 1.
+    pub number: i32,
     pub group: FindingGroup,
     /// The row it belongs to, from 1; `null` for a part of the file itself.
     pub row: Option<i32>,
@@ -63,16 +65,23 @@ pub struct ImportFinding {
     pub value: String,
     /// Why it is unexpected; `null` for a part with no place.
     pub reason: Option<String>,
+    /// Whether the caller has acknowledged it, with
+    /// `acknowledgeImportFindings`. Only an unexpected part needs it.
+    pub acknowledged: bool,
 }
 
-impl From<report::Finding> for ImportFinding {
-    fn from(f: report::Finding) -> Self {
+impl ImportFinding {
+    fn new(at: usize, f: report::Finding, acknowledged: &[i32]) -> Self {
+        let at = i32::try_from(at).unwrap_or(i32::MAX);
         Self {
+            number: at.saturating_add(1),
             group: f.group.into(),
             row: f.row,
             path: f.path,
             value: f.value,
             reason: f.reason,
+            // Kept in order.
+            acknowledged: acknowledged.binary_search(&at).is_ok(),
         }
     }
 }
@@ -112,8 +121,8 @@ pub enum ListImportFindingsError {
 /// List the parts of an import's file that Stacks did not keep.
 ///
 /// Every part of the file is either used or listed here, in the order it was
-/// read. The list is complete from the upload on, and never changes. It is
-/// empty for an import read before Stacks recorded findings, whose
+/// read. The list is complete from the upload on, and only what is
+/// acknowledged ever changes. It is empty for an import read before Stacks recorded findings, whose
 /// `findings` is `null`.
 #[kynos::get("/imports/{id}/findings", operation_id = "listImportFindings")]
 pub(super) async fn list_import_findings(
@@ -143,7 +152,7 @@ pub(super) async fn list_import_findings(
         .into_iter()
         .enumerate()
         .filter(|(at, _)| after.is_none_or(|after| *at > after))
-        .map(|(at, f)| (at, ImportFinding::from(f)))
+        .map(|(at, f)| (at, ImportFinding::new(at, f, &found.acknowledged)))
         .filter(|(_, f)| params.group.is_none_or(|group| f.group == group))
         .take(paging.limit() as usize + 1)
         .collect();

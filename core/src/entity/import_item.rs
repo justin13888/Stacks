@@ -1,10 +1,10 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::enums::ImportOutcome;
+use super::enums::{ImportOutcome, MatchMethod};
 
-/// One row of an import and what became of it. Unmatched rows stay here so
-/// they can be resolved by hand later.
+/// One row of an import: what the file says, the title it was matched to,
+/// and what its owner chose for it.
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "import_items")]
 pub struct Model {
@@ -20,10 +20,19 @@ pub struct Model {
     pub outcome: ImportOutcome,
     pub matched_media_id: Option<Uuid>,
     pub confidence: Option<f32>,
+    /// How `matched_media_id` was found; `None` for a row matched before that
+    /// was kept.
+    pub matched_by: Option<MatchMethod>,
     /// What an unmatched row might be, best first (see
     /// [`crate::import_export::import::matching::Candidate`]).
     pub candidates: Option<Json>,
     pub error: Option<String>,
+    /// What the owner decided field by field
+    /// ([`crate::import_export::import::plan::Choices`]).
+    pub choices: Json,
+    /// The library the row's plan was worked out against
+    /// ([`crate::import_export::import::plan::Snapshot`]).
+    pub snapshot: Option<Json>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

@@ -26,7 +26,7 @@ use super::id::{MediaId, MediaKind, Provider};
 
 mod seasons;
 mod stale;
-pub use seasons::{EPISODE_BATCH, upsert_season_episodes, upsert_seasons};
+pub use seasons::{EPISODE_BATCH, ensure_first_seasons, upsert_season_episodes, upsert_seasons};
 pub use stale::stale_snapshots;
 
 /// Everything stored about a title, independent of where it came from.

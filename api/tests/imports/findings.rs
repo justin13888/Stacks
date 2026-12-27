@@ -59,11 +59,13 @@ async fn what_a_file_says_and_stacks_does_not_keep_is_listed() {
 
     let first = list(&client, &ada, queued.id, "?limit=1").await;
     let rating = ImportFinding {
+        number: 1,
         group: FindingGroup::Unexpected,
         row: Some(1),
         path: "$[0].rating".into(),
         value: "11".into(),
         reason: Some("not a rating from 0 to 10 in tenths".into()),
+        acknowledged: false,
     };
     assert_eq!(first.items, [rating]);
     let next = first.next_cursor.expect("a second page");
@@ -94,17 +96,38 @@ async fn what_a_file_says_and_stacks_does_not_keep_is_listed() {
         .await
         .json();
     assert_eq!(done.import.findings, Some(counts));
-    assert_eq!(done.items[0].outcome, ImportOutcome::Applied);
+    assert_eq!(done.items[0].outcome, ImportOutcome::Matched);
     assert_eq!(done.items[1].outcome, ImportOutcome::Failed);
     assert!(done.items[1].error.as_deref().unwrap().contains("Shelved"));
     client
         .patch(&format!("/api/v1/imports/{}/items/2", queued.id))
         .session(&ada)
-        .json(&json!({ "action": "match", "title": BREAKING_BAD }))
+        .json(&json!({ "title": BREAKING_BAD }))
         .send()
         .await
         .assert_status(StatusCode::CONFLICT)
         .assert_problem_type(&support::problem("import-item-not-resolvable"));
+
+    // Both wait to be acknowledged, one at a time or all at once.
+    assert_eq!(done.readiness.unacknowledged, 2);
+    let acknowledge = |body: serde_json::Value| {
+        let uri = format!("/api/v1/imports/{}/findings", queued.id);
+        client.patch(&uri).session(&ada).json(&body)
+    };
+    let one: ImportDetail = acknowledge(json!({ "numbers": [2] })).send().await.json();
+    assert_eq!(one.readiness.unacknowledged, 1);
+    let seen = list(&client, &ada, queued.id, "").await.items;
+    assert_eq!(
+        seen.iter().map(|f| f.acknowledged).collect::<Vec<_>>(),
+        [false, true]
+    );
+    acknowledge(json!({ "numbers": [3] }))
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND)
+        .assert_problem_type(&support::problem("import-finding-not-found"));
+    let all: ImportDetail = acknowledge(json!({})).send().await.json();
+    assert_eq!(all.readiness.unacknowledged, 0);
 
     // A MAL list lists what it has no place for apart.
     let file = br#"{"data": [{"node": {"id": 1, "mean": 8.75}}], "paging": {}}"#;

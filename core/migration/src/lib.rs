@@ -5,6 +5,7 @@ pub use sea_orm_migration::prelude::*;
 mod m20261101_000001_baseline;
 mod m20261227_000001_import_source;
 mod m20261228_000001_notification_outbox;
+mod m20261229_000001_import_plans;
 
 pub struct Migrator;
 
@@ -15,6 +16,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261101_000001_baseline::Migration),
             Box::new(m20261227_000001_import_source::Migration),
             Box::new(m20261228_000001_notification_outbox::Migration),
+            Box::new(m20261229_000001_import_plans::Migration),
         ]
     }
 }

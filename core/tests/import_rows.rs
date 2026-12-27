@@ -1,22 +1,30 @@
 //! An import's rows on their own, with no metadata provider: what each
 //! parser reads from its source's export, and the entry, runs and plays an
-//! already-matched row becomes when applied against PostgreSQL 18. Matching,
-//! the pipeline and outages are in `imports.rs`.
+//! already-matched row becomes when its plan is adopted against PostgreSQL
+//! 18: always what the plan said. Matching, the pipeline and outages are in
+//! `imports.rs`.
 
 mod common;
+#[path = "backup/dataset.rs"]
+mod dataset;
+
+use std::collections::{BTreeSet, HashSet};
 
 use chrono::NaiveDate;
-use stacks_core::entity::enums::{
-    ConflictStrategy, DatePrecision, EntryStatus, ImportSource, PlaySource,
-};
-use stacks_core::import_export::import::apply::{self, Applied};
+use proptest::prelude::*;
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseConnection, Set};
+use stacks_core::entity::enums::{DatePrecision, ImportOutcome, ImportSource, PlaySource};
+use stacks_core::entity::{import_item, media};
+use stacks_core::import_export::import::pipeline::{self, AdoptError};
+use stacks_core::import_export::import::plan::{Choices, Effect, Plan, PlanField, Side, Values};
 use stacks_core::import_export::import::report::Parsed;
-use stacks_core::import_export::import::{mal, pipeline, tmdb};
+use stacks_core::import_export::import::{mal, tmdb};
 use stacks_core::import_export::models::ImportDate;
 use stacks_core::import_export::{ImportEntry, ImportExportError};
-use stacks_core::library::LibraryService;
+use stacks_core::library::{LibraryService, RunDate};
 use stacks_core::media::MediaKind;
 use stacks_core::media::catalog;
+use stacks_core::tags::TagService;
 use uuid::Uuid;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/import_export");
@@ -136,7 +144,7 @@ fn each_tmdb_shape_reads() {
     assert_eq!(loose[1].kind, Some(MediaKind::Show));
 }
 
-// ------------------------------------------------------------------ apply rules
+// ------------------------------------------------------------------ adopting
 
 fn day(y: i32, m: u32, d: u32) -> Option<ImportDate> {
     Some(ImportDate {
@@ -160,47 +168,104 @@ fn row(status: Option<&str>) -> ImportEntry {
     }
 }
 
-/// An import of `user`'s that rows can be applied against directly.
-async fn an_import(db: &sea_orm::DatabaseConnection, user: Uuid) -> Uuid {
-    let file = TMDB.to_vec();
-    let strategy = ConflictStrategy::Merge;
-    pipeline::submit(
-        db,
-        user,
-        ImportSource::TmdbJson,
-        None,
-        file,
-        strategy,
-        1 << 20,
-    )
+/// A row matched to a title, and what was chosen for it.
+type Matched<'a> = (&'a media::Model, ImportEntry, Choices);
+
+/// An import of `user`'s with these rows, its plan adopted: the plan of each
+/// row, as it was before that.
+async fn adopt(db: &DatabaseConnection, user: Uuid, rows: &[Matched<'_>]) -> (Uuid, Vec<Plan>) {
+    let source = ImportSource::TmdbJson;
+    let import_id = pipeline::submit(db, user, source, None, TMDB.to_vec(), 1 << 20)
+        .await
+        .expect("the upload is accepted")
+        .id;
+    for (n, (title, entry, choices)) in (1..).zip(rows) {
+        import_item::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            import_id: Set(import_id),
+            row_number: Set(n),
+            raw: Set(serde_json::to_value(entry).unwrap()),
+            outcome: Set(ImportOutcome::Matched),
+            matched_media_id: Set(Some(title.id)),
+            choices: Set(serde_json::to_value(choices).unwrap()),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+    }
+    db.execute_unprepared(&format!(
+        "UPDATE imports SET status = 'planned' WHERE id = '{import_id}'"
+    ))
     .await
-    .expect("the upload is accepted")
-    .id
+    .unwrap();
+    // A row never planned is planned, rather than adopted unseen.
+    if !rows.is_empty() {
+        let unseen = pipeline::adopt(db, import_id).await;
+        assert!(matches!(unseen, Err(AdoptError::Outdated(n)) if n.len() == rows.len()));
+    }
+    let plans = pipeline::items(db, import_id)
+        .await
+        .unwrap()
+        .iter()
+        .zip(rows)
+        .map(|(item, (title, ..))| pipeline::plan_of(item, title.kind).unwrap().1)
+        .collect();
+    pipeline::adopt(db, import_id).await.unwrap();
+    (import_id, plans)
 }
 
-async fn apply_row(
-    db: &sea_orm::DatabaseConnection,
+/// Adopt one row, leaving every field to the rule.
+async fn adopt_row(
+    db: &DatabaseConnection,
     user: Uuid,
-    media: &stacks_core::entity::media::Model,
+    title: &media::Model,
     entry: &ImportEntry,
-    strategy: ConflictStrategy,
-    import_id: Uuid,
-) {
-    assert_eq!(
-        apply::apply(db, user, media, entry, strategy, import_id)
-            .await
-            .unwrap(),
-        Applied::Applied
-    );
+) -> Uuid {
+    let row = (title, entry.clone(), Choices::new());
+    adopt(db, user, &[row]).await.0
+}
+
+/// What the library now holds for a title, as its own service tells it, or
+/// `None` when it is in neither the library nor the trash.
+async fn values(db: &DatabaseConnection, user: Uuid, title: &media::Model) -> Option<Values> {
+    let library = LibraryService::new(db.clone());
+    let entry = match library.get(user, title.id).await.unwrap() {
+        Some(view) => view.entry,
+        None => {
+            let trash = library.trash(user).await.unwrap();
+            trash.into_iter().find(|e| e.media.id == title.id)?.entry
+        }
+    };
+    let runs = library.runs(user, title.id).await.unwrap();
+    let plays = library.plays(user, title.id).await.unwrap();
+    let watched: HashSet<Option<Uuid>> = plays
+        .iter()
+        .filter(|p| p.voided_at.is_none() && Some(p.run_id) == runs.last().map(|r| r.id))
+        .map(|p| p.episode_id)
+        .collect();
+    let on = TagService::new(db.clone())
+        .get_tags_for_media(user, title.id)
+        .await
+        .unwrap();
+    Some(Values {
+        status: Some(entry.status),
+        score: entry.score,
+        favourite: Some(entry.favourite),
+        notes: entry.notes,
+        started: runs.first().and_then(RunDate::started),
+        completed: runs.first().and_then(RunDate::completed),
+        runs: Some(runs.len() as i32),
+        episodes: Some(watched.len() as i32),
+        tags: on.into_iter().map(|t| t.name).collect::<BTreeSet<_>>(),
+    })
 }
 
 #[tokio::test]
 async fn a_movie_row_is_one_play_dated_only_to_a_known_day() {
     let t = test_db!();
     let ada = common::user(&t.db).await;
-    let import_id = an_import(&t.db, ada.id).await;
     let library = LibraryService::new(t.db.clone());
-    let merge = ConflictStrategy::Merge;
 
     // Completed on a known day: one play, at that day.
     let finished = common::movie(&t.db, 9001).await;
@@ -208,25 +273,19 @@ async fn a_movie_row_is_one_play_dated_only_to_a_known_day() {
         completed: day(2024, 3, 2),
         ..row(Some("completed"))
     };
-    apply_row(&t.db, ada.id, &finished, &completed, merge, import_id).await;
+    let import_id = adopt_row(&t.db, ada.id, &finished, &completed).await;
     let plays = library.plays(ada.id, finished.id).await.unwrap();
     assert_eq!(plays.len(), 1);
-    assert_eq!(
-        plays[0].watched_at.map(|t| t.to_utc()),
-        Some(
-            NaiveDate::from_ymd_opt(2024, 3, 2)
-                .unwrap()
-                .and_hms_opt(0, 0, 0)
-                .unwrap()
-                .and_utc()
-        )
-    );
+    let midnight = NaiveDate::from_ymd_opt(2024, 3, 2)
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|t| t.and_utc());
+    assert_eq!(plays[0].watched_at.map(|t| t.to_utc()), midnight);
     assert_eq!(
         (plays[0].source, plays[0].import_id, plays[0].episode_id),
         (PlaySource::Import, Some(import_id), None)
     );
     // The same row again adds nothing.
-    apply_row(&t.db, ada.id, &finished, &completed, merge, import_id).await;
+    adopt_row(&t.db, ada.id, &finished, &completed).await;
     assert_eq!(library.plays(ada.id, finished.id).await.unwrap().len(), 1);
 
     // Completed in a known month only: the play is not given a day.
@@ -235,19 +294,10 @@ async fn a_movie_row_is_one_play_dated_only_to_a_known_day() {
         completed: month(2024, 3),
         ..row(Some("completed"))
     };
-    apply_row(&t.db, ada.id, &this_month, &entry, merge, import_id).await;
+    adopt_row(&t.db, ada.id, &this_month, &entry).await;
     let plays = library.plays(ada.id, this_month.id).await.unwrap();
     assert_eq!(plays.len(), 1);
     assert_eq!(plays[0].watched_at, None);
-
-    // Watched (progress 1) but not completed: still one play.
-    let watched = common::movie(&t.db, 9003).await;
-    let entry = ImportEntry {
-        progress: Some(1),
-        ..row(Some("watching"))
-    };
-    apply_row(&t.db, ada.id, &watched, &entry, merge, import_id).await;
-    assert_eq!(library.plays(ada.id, watched.id).await.unwrap().len(), 1);
 
     // Planned, with a start date that opens a run: no play.
     let planned = common::movie(&t.db, 9004).await;
@@ -255,7 +305,7 @@ async fn a_movie_row_is_one_play_dated_only_to_a_known_day() {
         started: day(2024, 3, 1),
         ..row(Some("planning"))
     };
-    apply_row(&t.db, ada.id, &planned, &entry, merge, import_id).await;
+    adopt_row(&t.db, ada.id, &planned, &entry).await;
     assert_eq!(library.runs(ada.id, planned.id).await.unwrap().len(), 1);
     assert!(library.plays(ada.id, planned.id).await.unwrap().is_empty());
 }
@@ -264,7 +314,6 @@ async fn a_movie_row_is_one_play_dated_only_to_a_known_day() {
 async fn a_show_row_logs_season_one_episodes_and_never_a_special() {
     let t = test_db!();
     let ada = common::user(&t.db).await;
-    let import_id = an_import(&t.db, ada.id).await;
     let show = common::show(&t.db, 9101).await;
     let special = catalog::ensure_episode(&t.db, show.id, 0, 1).await.unwrap();
     let first = catalog::ensure_episode(&t.db, show.id, 1, 1).await.unwrap();
@@ -272,19 +321,9 @@ async fn a_show_row_logs_season_one_episodes_and_never_a_special() {
         progress: Some(1),
         ..row(Some("watching"))
     };
-    apply_row(
-        &t.db,
-        ada.id,
-        &show,
-        &entry,
-        ConflictStrategy::Merge,
-        import_id,
-    )
-    .await;
-    let plays = LibraryService::new(t.db.clone())
-        .plays(ada.id, show.id)
-        .await
-        .unwrap();
+    adopt_row(&t.db, ada.id, &show, &entry).await;
+    let library = LibraryService::new(t.db.clone());
+    let plays = library.plays(ada.id, show.id).await.unwrap();
     assert_eq!(
         plays.iter().map(|p| p.episode_id).collect::<Vec<_>>(),
         [Some(first.id)],
@@ -295,228 +334,142 @@ async fn a_show_row_logs_season_one_episodes_and_never_a_special() {
 }
 
 #[tokio::test]
-async fn merge_fills_only_what_the_entry_lacks_and_overwrite_replaces_it() {
-    let t = test_db!();
-    let ada = common::user(&t.db).await;
-    let import_id = an_import(&t.db, ada.id).await;
-    let show = common::show(&t.db, 9201).await;
-    let library = LibraryService::new(t.db.clone());
-    let state = || async {
-        let view = library.get(ada.id, show.id).await.unwrap().unwrap();
-        let runs = library.runs(ada.id, show.id).await.unwrap();
-        assert_eq!(runs.len(), 1, "one run throughout");
-        (view.entry, runs.into_iter().next().unwrap())
-    };
-
-    // Watching since a known day; no score, notes, favourite or finish.
-    let first = ImportEntry {
-        started: day(2024, 1, 1),
-        ..row(Some("watching"))
-    };
-    apply_row(
-        &t.db,
-        ada.id,
-        &show,
-        &first,
-        ConflictStrategy::Merge,
-        import_id,
-    )
-    .await;
-    let (e, _) = state().await;
-    assert_eq!(
-        (e.score, e.favourite, e.notes.as_deref()),
-        (None, false, None)
-    );
-
-    // Merge fills each blank, and keeps the status and start it had.
-    let fuller = ImportEntry {
-        score: Some(80),
-        favourite: Some(true),
-        notes: Some("from MAL".into()),
-        started: day(2023, 6, 1),
-        completed: day(2024, 2, 1),
-        ..row(Some("completed"))
-    };
-    apply_row(
-        &t.db,
-        ada.id,
-        &show,
-        &fuller,
-        ConflictStrategy::Merge,
-        import_id,
-    )
-    .await;
-    let (e, run) = state().await;
-    assert_eq!(
-        (e.status, e.score, e.favourite, e.notes.as_deref()),
-        (EntryStatus::Watching, Some(80), true, Some("from MAL"))
-    );
-    assert_eq!(
-        (run.started_on, run.completed_on),
-        (
-            NaiveDate::from_ymd_opt(2024, 1, 1),
-            NaiveDate::from_ymd_opt(2024, 2, 1)
-        )
-    );
-
-    // Merge never takes a value back: not the favourite, notes or score.
-    let other = ImportEntry {
-        score: Some(50),
-        favourite: Some(false),
-        notes: Some("someone else's".into()),
-        started: day(2022, 1, 1),
-        completed: day(2022, 2, 1),
-        ..row(Some("dropped"))
-    };
-    apply_row(
-        &t.db,
-        ada.id,
-        &show,
-        &other,
-        ConflictStrategy::Merge,
-        import_id,
-    )
-    .await;
-    assert_eq!(state().await, (e.clone(), run.clone()));
-
-    // Overwrite takes every value the row gives, run dates included.
-    let rewritten = ImportEntry {
-        completed: month(2022, 2),
-        notes: Some("rewritten".into()),
-        ..other
-    };
-    apply_row(
-        &t.db,
-        ada.id,
-        &show,
-        &rewritten,
-        ConflictStrategy::Overwrite,
-        import_id,
-    )
-    .await;
-    let (e, run) = state().await;
-    assert_eq!(
-        (e.status, e.score, e.favourite, e.notes.as_deref()),
-        (EntryStatus::Dropped, Some(50), false, Some("rewritten"))
-    );
-    assert_eq!(
-        (
-            run.started_on,
-            run.started_precision,
-            run.completed_on,
-            run.completed_precision
-        ),
-        (
-            NaiveDate::from_ymd_opt(2022, 1, 1),
-            Some(DatePrecision::Day),
-            NaiveDate::from_ymd_opt(2022, 2, 1),
-            Some(DatePrecision::Month)
-        )
-    );
-
-    // A row that gives no dates leaves them, even under overwrite.
-    apply_row(
-        &t.db,
-        ada.id,
-        &show,
-        &row(Some("dropped")),
-        ConflictStrategy::Overwrite,
-        import_id,
-    )
-    .await;
-    assert_eq!(state().await.1, run);
-}
-
-#[tokio::test]
 async fn a_row_opens_a_run_only_when_it_says_the_title_was_watched() {
     let t = test_db!();
     let ada = common::user(&t.db).await;
-    let import_id = an_import(&t.db, ada.id).await;
     let library = LibraryService::new(t.db.clone());
+    let with = |set: fn(&mut ImportEntry)| {
+        let mut entry = row(None);
+        set(&mut entry);
+        entry
+    };
     let cases = [
         ("nothing", row(None), 0),
         ("planning", row(Some("planning")), 0),
-        (
-            "an episode",
-            ImportEntry {
-                progress: Some(1),
-                ..row(None)
-            },
-            1,
-        ),
-        (
-            "a start date",
-            ImportEntry {
-                started: day(2024, 1, 1),
-                ..row(None)
-            },
-            1,
-        ),
-        (
-            "a finish date",
-            ImportEntry {
-                completed: day(2024, 1, 1),
-                ..row(None)
-            },
-            1,
-        ),
-        (
-            "a rewatch",
-            ImportEntry {
-                rewatch_count: Some(1),
-                ..row(None)
-            },
-            2,
-        ),
+        ("an episode", with(|e| e.progress = Some(1)), 1),
+        ("a start date", with(|e| e.started = day(2024, 1, 1)), 1),
+        ("a finish date", with(|e| e.completed = day(2024, 1, 1)), 1),
+        ("a rewatch", with(|e| e.rewatch_count = Some(1)), 2),
         ("watching", row(Some("watching")), 1),
     ];
     for (n, (case, entry, runs)) in cases.into_iter().enumerate() {
         let show = common::show(&t.db, 9300 + n as i32).await;
-        apply_row(
-            &t.db,
-            ada.id,
-            &show,
-            &entry,
-            ConflictStrategy::Merge,
-            import_id,
-        )
-        .await;
-        assert_eq!(
-            library.runs(ada.id, show.id).await.unwrap().len(),
-            runs,
-            "{case}"
-        );
+        adopt_row(&t.db, ada.id, &show, &entry).await;
+        let opened = library.runs(ada.id, show.id).await.unwrap().len();
+        assert_eq!(opened, runs, "{case}");
     }
 }
 
-#[tokio::test]
-async fn a_new_entry_without_a_status_is_watching_once_an_episode_is_watched() {
-    let t = test_db!();
-    let ada = common::user(&t.db).await;
-    let import_id = an_import(&t.db, ada.id).await;
-    let library = LibraryService::new(t.db.clone());
-    for (n, (progress, status)) in [
-        (Some(0), EntryStatus::Planning),
-        (Some(1), EntryStatus::Watching),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let show = common::show(&t.db, 9400 + n as i32).await;
-        let entry = ImportEntry {
-            progress,
-            ..row(None)
-        };
-        apply_row(
-            &t.db,
-            ada.id,
-            &show,
-            &entry,
-            ConflictStrategy::Merge,
-            import_id,
+fn date() -> impl Strategy<Value = Option<ImportDate>> {
+    let precision = prop_oneof![Just(DatePrecision::Day), Just(DatePrecision::Month)];
+    // Around the day the generated libraries start their runs on.
+    let day = (2022i32..=2024, 4u32..=6, 1u32..=28);
+    proptest::option::of(
+        (day, precision).prop_map(|((y, m, d), precision)| ImportDate {
+            date: NaiveDate::from_ymd_opt(y, m, d).expect("a date"),
+            precision,
+        }),
+    )
+}
+
+/// Anything a parser may read a row as.
+fn entry() -> impl Strategy<Value = ImportEntry> {
+    let status = proptest::sample::select(vec![
+        "planning",
+        "watching",
+        "completed",
+        "paused",
+        "dropped",
+    ]);
+    (
+        proptest::option::of(status),
+        proptest::option::of(0i32..=100),
+        proptest::option::of(any::<bool>()),
+        proptest::option::of("[a-z]{1,4}"),
+        (date(), date()),
+        (
+            proptest::option::of(0i32..=6),
+            proptest::option::of(0i32..=2),
+        ),
+        any::<bool>(),
+        proptest::collection::vec("[ab]", 0..=2),
+    )
+        .prop_map(
+            |(status, score, favourite, notes, dates, watched, rewatching, tags)| ImportEntry {
+                score,
+                favourite,
+                notes,
+                started: dates.0,
+                completed: dates.1,
+                progress: watched.0,
+                rewatch_count: watched.1,
+                rewatching,
+                tags,
+                ..row(status)
+            },
         )
-        .await;
-        let view = library.get(ada.id, show.id).await.unwrap().unwrap();
-        assert_eq!(view.entry.status, status, "progress {progress:?}");
+}
+
+fn choices() -> impl Strategy<Value = Choices> {
+    let mut fields = PlanField::VALUES.to_vec();
+    fields.push(PlanField::Trash);
+    let side = prop_oneof![Just(Side::File), Just(Side::Library)];
+    proptest::collection::btree_map(proptest::sample::select(fields), side, 0..=10)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+
+    /// Whatever the library held, whatever the file says and whatever was
+    /// chosen, adopting leaves every title exactly as its plan showed, and
+    /// touches no other.
+    #[test]
+    fn the_result_is_what_the_plan_showed(
+        ops in proptest::collection::vec(dataset::op(), 0..40),
+        rows in proptest::collection::btree_map(0usize..6, (entry(), choices()), 1..=6),
+    ) {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let Some(t) = common::TestDb::new().await else { return };
+            let ada = common::user(&t.db).await;
+            let titles = dataset::titles(&t.db).await;
+            dataset::apply(&t.db, ada.id, &titles, &ops).await;
+            let mut before = Vec::new();
+            for title in &titles {
+                before.push(values(&t.db, ada.id, title).await);
+            }
+
+            let file: Vec<Matched> = rows
+                .iter()
+                .map(|(n, (entry, choices))| (&titles[*n], entry.clone(), choices.clone()))
+                .collect();
+            let events = common::count(&t.db, "entry_events").await;
+            let (import_id, plans) = adopt(&t.db, ada.id, &file).await;
+            let library = LibraryService::new(t.db.clone());
+            for (n, title) in titles.iter().enumerate() {
+                let now = values(&t.db, ada.id, title).await;
+                let Some(at) = rows.keys().position(|row| *row == n) else {
+                    assert_eq!(now, before[n], "a title the file does not name");
+                    continue;
+                };
+                let plan = &plans[at];
+                assert_eq!(plan.library, before[n]);
+                assert_eq!(now.as_ref(), Some(&plan.result), "{plan:#?}");
+                let live = library.get(ada.id, title.id).await.unwrap().is_some();
+                assert_eq!(live, plan.effect != Effect::LeftInTrash);
+                let logged = library.plays(ada.id, title.id).await.unwrap();
+                let logged = logged.iter().filter(|p| p.import_id == Some(import_id));
+                assert_eq!(logged.count(), plan.logs);
+            }
+            let quiet = |p: &Plan| matches!(p.effect, Effect::Unchanged | Effect::LeftInTrash);
+            if plans.iter().all(quiet) {
+                assert_eq!(common::count(&t.db, "entry_events").await, events);
+            }
+
+            // A second time, nothing.
+            let events = common::count(&t.db, "entry_events").await;
+            pipeline::adopt(&t.db, import_id).await.unwrap();
+            assert_eq!(common::count(&t.db, "entry_events").await, events);
+        });
     }
 }

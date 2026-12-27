@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ActiveValue::NotSet, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbErr, EntityTrait,
-    QueryFilter, TransactionSession, TransactionTrait,
+    ActiveValue::NotSet, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbBackend, DbErr,
+    EntityTrait, QueryFilter, Statement, TransactionSession, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -71,6 +71,38 @@ async fn upsert_season<C: ConnectionTrait>(
         .one(db)
         .await?
         .ok_or_else(|| DbErr::RecordNotFound(format!("season {number}")))
+}
+
+/// Make sure each title has a season 1 with every episode from 1 up to the
+/// number given with it, as [`super::ensure_episode`] does for one. What is
+/// there stays as it is.
+pub async fn ensure_first_seasons<C: ConnectionTrait>(
+    db: &C,
+    titles: &[(Uuid, i32)],
+) -> Result<(), DbErr> {
+    let ids: Vec<Uuid> = titles.iter().map(|(id, _)| *id).collect();
+    let upto: Vec<i32> = titles.iter().map(|(_, n)| *n).collect();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO seasons (media_id, number) SELECT id, 1 FROM unnest($1::uuid[]) AS t (id) \
+         ON CONFLICT (media_id, number) DO NOTHING",
+        [ids.clone().into()],
+    ))
+    .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO episodes (media_id, season_id, number, absolute_number) \
+         SELECT t.id, s.id, n, CASE WHEN EXISTS ( \
+                SELECT 1 FROM media_refs r \
+                WHERE r.media_id = t.id AND r.is_primary AND r.provider = 'anilist') THEN n END \
+         FROM unnest($1::uuid[], $2::integer[]) AS t (id, upto) \
+         JOIN seasons s ON s.media_id = t.id AND s.number = 1 \
+         CROSS JOIN generate_series(1, t.upto) AS n \
+         ON CONFLICT (season_id, number) DO NOTHING",
+        [ids.into(), upto.into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 /// Store one season and its episodes in one transaction, returning the
