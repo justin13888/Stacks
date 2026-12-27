@@ -7,7 +7,7 @@ use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::import_export::error::ImportExportError;
-use crate::import_export::import::fields::{Field, Value};
+use crate::import_export::import::fields::{Field, MAX_TAGS, Value, too_many_tags};
 use crate::import_export::import::report::{Fate, Ledger, Read};
 
 /// How deep elements may nest. An export nests three deep.
@@ -240,14 +240,25 @@ impl Value for Element<'_> {
 
     /// MyAnimeList writes an entry's tags as one comma-separated line.
     fn tags(&self, ledger: &mut Ledger, row: Option<usize>, path: &str) -> Vec<String> {
-        let (tags, fate) = match self.text() {
-            Ok(text) => (text.unwrap_or_default(), Fate::Mapped),
-            Err(why) => (String::new(), Fate::Unexpected(why)),
+        let read = self.text().and_then(|text| {
+            let tags: Vec<String> = text
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .take(MAX_TAGS + 1)
+                .map(str::to_owned)
+                .collect();
+            if tags.len() > MAX_TAGS {
+                return Err(too_many_tags());
+            }
+            Ok(tags)
+        });
+        let (tags, fate) = match read {
+            Ok(tags) => (tags, Fate::Mapped),
+            Err(why) => (Vec::new(), Fate::Unexpected(why)),
         };
         ledger.record(row, path, self.raw(), fate);
-        tags.split(',')
-            .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty())
-            .collect()
+        tags
     }
 }

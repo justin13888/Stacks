@@ -15,6 +15,16 @@ use crate::import_export::models::{
     ImportEntry, MAX_EPISODES, MAX_REWATCHES, read_date, read_status,
 };
 
+/// The most tags one title may be given, repeats included: each one is
+/// looked up and assigned on its own when the row is applied. A longer list
+/// is unexpected as a whole, so no part of it is dropped unseen.
+pub const MAX_TAGS: usize = 200;
+
+/// Why a list of tags past [`MAX_TAGS`] is not read.
+pub fn too_many_tags() -> String {
+    format!("more than {MAX_TAGS} tags on one title")
+}
+
 /// A value of a file, in the terms every format shares.
 pub trait Value {
     /// The value as the file writes it.
@@ -25,7 +35,8 @@ pub trait Value {
     fn text(&self) -> Read<String>;
     fn number(&self) -> Read<f64>;
     fn flag(&self) -> Read<bool>;
-    /// The names in a list of tags, recording each part of the list.
+    /// The names in a list of tags, at most [`MAX_TAGS`], recording each part
+    /// of the list.
     fn tags(&self, ledger: &mut Ledger, row: Option<usize>, path: &str) -> Vec<String>;
 }
 
@@ -128,11 +139,11 @@ pub fn read<V: Value>(
         match key {
             None | Some(Key::NoPlace) => set_aside(ledger, row, &field, key.is_some()),
             Some(Key::Tags) => {
-                for tag in field.value.tags(ledger, row, &field.path) {
-                    if !entry.tags.contains(&tag) {
-                        entry.tags.push(tag);
-                    }
-                }
+                let mut seen: HashSet<String> = entry.tags.iter().cloned().collect();
+                let tags = field.value.tags(ledger, row, &field.path);
+                entry
+                    .tags
+                    .extend(tags.into_iter().filter(|tag| seen.insert(tag.clone())));
             }
             Some(key) => {
                 let read = fill(entry, key, &field.value);
@@ -267,13 +278,18 @@ fn date<V: Value>(value: &V) -> Read<crate::import_export::models::ImportDate> {
     value.text()?.map_or(Ok(None), |s| read_date(&s))
 }
 
+/// A media type's name, in the one spelling Stacks compares.
+pub fn media_type(raw: &str) -> String {
+    raw.trim().to_ascii_lowercase().replace([' ', '-'], "_")
+}
+
 /// A MyAnimeList or TMDB media type. Only a movie is a movie, and MAL's
 /// `unknown` is none.
 fn kind<V: Value>(value: &V) -> Read<MediaKind> {
     let Some(raw) = value.text()? else {
         return Ok(None);
     };
-    match raw.to_ascii_lowercase().replace([' ', '-'], "_").as_str() {
+    match media_type(&raw).as_str() {
         "movie" => Ok(Some(MediaKind::Movie)),
         "tv" | "show" | "series" | "ova" | "ona" | "special" | "tv_special" | "music" | "cm"
         | "pv" => Ok(Some(MediaKind::Show)),

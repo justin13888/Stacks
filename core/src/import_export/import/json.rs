@@ -7,7 +7,7 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 
 use crate::import_export::error::ImportExportError;
-use crate::import_export::import::fields::{Field, Value};
+use crate::import_export::import::fields::{Field, MAX_TAGS, Value, too_many_tags};
 use crate::import_export::import::report::{Fate, Ledger, Read};
 
 /// One JSON value, as its text.
@@ -190,6 +190,10 @@ impl Value for Json<'_> {
     }
 
     fn tags(&self, ledger: &mut Ledger, row: Option<usize>, path: &str) -> Vec<String> {
+        if self.elements(path).is_some_and(|e| e.len() > MAX_TAGS) {
+            ledger.unexpected(row, path, self.raw(), too_many_tags());
+            return Vec::new();
+        }
         let list = Field {
             name: String::new(),
             path: path.to_owned(),

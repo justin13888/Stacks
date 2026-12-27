@@ -398,6 +398,7 @@ fn a_manga_list_is_refused_whatever_says_so() {
     for xml in [
         "<myanimelist><myinfo><user_export_type>2</user_export_type></myinfo></myanimelist>",
         "<myanimelist><manga><manga_mangadb_id>2</manga_mangadb_id></manga></myanimelist>",
+        "<myanimelist><anime><series_type>Light Novel</series_type></anime></myanimelist>",
     ] {
         let why = refusal(mal::parse_mal_xml(xml.as_bytes()));
         assert!(why.contains("manga list"), "{why}");
@@ -407,6 +408,10 @@ fn a_manga_list_is_refused_whatever_says_so() {
         json!({"data": [{"node": {"id": 2}, "list_status": {"num_chapters_read": 1}}]}),
         json!([{"node": {"id": 2}, "list_status": {"is_rereading": false}}]),
         json!([{"mal_id": 2, "num_volumes_read": 1}]),
+        json!([{"mal_id": 2, "media_type": "manga"}]),
+        json!({"data": [{"node": {"id": 1, "media_type": "tv"}},
+                        {"node": {"id": 2, "media_type": "one_shot"}}]}),
+        json!([{"node": {"id": 2, "media_type": "Manhwa"}}]),
     ] {
         let why = refusal(mal_json(&doc));
         assert!(why.contains("manga list"), "{why}");

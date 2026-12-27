@@ -103,6 +103,21 @@ pub(super) const LOOSE: &Table = &[
     ("completed_at", Key::Finished),
 ];
 
+/// The media types MyAnimeList gives a manga, as
+/// [`media_type`](crate::import_export::import::fields::media_type) spells
+/// them.
+pub(super) const MANGA_TYPES: &[&str] = &[
+    "manga",
+    "novel",
+    "light_novel",
+    "one_shot",
+    "doujinshi",
+    "doujin",
+    "manhwa",
+    "manhua",
+    "oel",
+];
+
 /// Members only a manga's `node` or `list_status` has.
 pub(super) const MANGA_ONLY: &[&str] = &[
     "num_chapters",

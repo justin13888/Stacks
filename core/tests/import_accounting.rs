@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use stacks_core::import_export::ImportExportError;
+use stacks_core::import_export::import::fields::MAX_TAGS;
 use stacks_core::import_export::import::report::{Fate, Parsed};
 use stacks_core::import_export::import::{mal, tmdb};
 
@@ -284,4 +285,70 @@ fn quick_xml_escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&#62;")
+}
+
+/// `n` different tags, then the first of them again when `again`.
+fn tags(n: usize, again: bool) -> Vec<String> {
+    let first = again.then(|| "t0".to_owned());
+    (0..n).map(|i| format!("t{i}")).chain(first).collect()
+}
+
+/// What each format makes of one title with those tags: the tags its row
+/// has, and the fate of each part of the list.
+fn tagged(tags: &[String]) -> [(Vec<String>, Vec<Fate>); 2] {
+    let list = tags.join(",");
+    let xml = format!("<myanimelist><anime><my_tags>{list}</my_tags></anime></myanimelist>");
+    let doc = json!([{"node": {"id": 1}, "list_status": {"tags": tags}}]);
+    let of = |parsed: Parsed, name: &str| {
+        let fates = parsed.parts.iter().filter(|p| p.path.contains(name));
+        let fates = fates.map(|p| p.fate.clone()).collect();
+        (parsed.rows[0].entry.tags.clone(), fates)
+    };
+    [
+        of(mal::parse_mal_xml(xml.as_bytes()).unwrap(), "/my_tags"),
+        of(mal_json(&doc).unwrap(), ".tags"),
+    ]
+}
+
+#[test]
+fn a_title_keeps_as_many_tags_as_the_limit_each_once_and_in_order() {
+    for (read, fates) in tagged(&tags(MAX_TAGS - 1, true)) {
+        assert_eq!(read, tags(MAX_TAGS - 1, false));
+        assert!(fates.iter().all(|f| *f == Fate::Mapped));
+    }
+}
+
+#[test]
+fn a_list_of_too_many_tags_is_reported_whole_however_long() {
+    // The longest is near the 10 MiB an upload may be: comparing each tag to
+    // every other would not end within a test run.
+    for n in [MAX_TAGS + 1, 1_000_000] {
+        for (read, fates) in tagged(&tags(n, false)) {
+            assert_eq!(read, Vec::<String>::new());
+            assert!(
+                matches!(&fates[..], [Fate::Unexpected(why)] if why.contains("200 tags")),
+                "{} parts",
+                fates.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_list_of_very_many_pages_is_read() {
+    let last = 50_000;
+    let link = |offset: i32| format!("https://api.example.test/?offset={offset}&limit=1");
+    let pages: Vec<Value> = (0..=last)
+        .map(|i| {
+            let mut paging = json!({});
+            if i > 0 {
+                paging["previous"] = link(i - 1).into();
+            }
+            if i < last {
+                paging["next"] = link(i + 1).into();
+            }
+            json!({"data": [], "paging": paging})
+        })
+        .collect();
+    assert!(mal_json(&pages.into()).unwrap().rows.is_empty());
 }

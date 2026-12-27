@@ -181,8 +181,8 @@ between servers.
 checks the file, keeps the original, and queues a background import. The
 import is followed with `getImport`. A file that is not a whole list of
 movies and shows is refused with the reason: one of an unknown shape, a manga
-list, or one that says it has pages the file lacks. Several pages supplied
-together are fine.
+list (one holding a title with a manga's fields or media type), or one that
+says it has pages the file lacks. Several pages supplied together are fine.
 
 | `source` | File |
 | --- | --- |
@@ -205,8 +205,9 @@ Every part of the file ends in exactly one of three groups:
 - **`no_place`:** the source is known to write it, and Stacks has no place for
   it (MAL's priority, TMDB's overview);
 - **`unexpected`:** Stacks does not know the field, or cannot read its value: a
-  date that is no date, a score past 10, more than 10,000 episodes or 1,000
-  rewatches, or a TMDB list contradicting another about a title.
+  date that is no date, a score past 10, more than 10,000 episodes, 1,000
+  rewatches or 200 tags on one title, or a TMDB list contradicting another
+  about a title.
 
 `GET /api/v1/imports/{id}/findings` (`listImportFindings`) lists the last two
 with where each is and what it says, from the upload on. Nothing is defaulted

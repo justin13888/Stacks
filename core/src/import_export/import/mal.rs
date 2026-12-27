@@ -17,8 +17,11 @@
 //! no place. A field in no table, or a value its field cannot hold, is
 //! unexpected ([`super::report`]).
 //!
-//! A manga list is refused, and so is an API page that names a page before
-//! or after it which the file does not have.
+//! A manga list is refused, whether its fields or a title's media type say
+//! so, and so is an API page that names a page before or after it which the
+//! file does not have.
+
+use std::collections::HashSet;
 
 use crate::import_export::error::ImportExportError;
 use crate::import_export::import::fields::{self, Field, Value};
@@ -29,7 +32,7 @@ use crate::import_export::models::ImportEntry;
 
 mod tables;
 
-use tables::{API_LIST_STATUS, API_NODE, LOOSE, MANGA_ONLY, XML_ANIME, XML_INFO};
+use tables::{API_LIST_STATUS, API_NODE, LOOSE, MANGA_ONLY, MANGA_TYPES, XML_ANIME, XML_INFO};
 
 fn refuse(format: &str, why: impl std::fmt::Display) -> ImportExportError {
     ImportExportError::ParseError(format!("{format}: {why}"))
@@ -40,6 +43,18 @@ fn manga(format: &str) -> ImportExportError {
         format,
         "this is a manga list, and Stacks tracks only movies and shows; export your anime list",
     )
+}
+
+/// Whether a field of a title says it is a manga: only a manga has it, or it
+/// gives a manga's media type.
+fn is_manga<V: Value>(field: &Field<V>) -> bool {
+    match field.name.as_str() {
+        "media_type" | "series_type" => matches!(
+            field.value.text(),
+            Ok(Some(raw)) if MANGA_TYPES.contains(&fields::media_type(&raw).as_str())
+        ),
+        name => MANGA_ONLY.contains(&name),
+    }
 }
 
 fn new_entry() -> ImportEntry {
@@ -79,6 +94,9 @@ pub fn parse_mal_xml(data: &[u8]) -> Result<Parsed, ImportExportError> {
                 let original = field.value.source.to_owned();
                 let mut entry = new_entry();
                 let fields = inside(&mut ledger, row, field);
+                if fields.iter().any(is_manga) {
+                    return Err(manga(FORMAT));
+                }
                 fields::read(&mut ledger, row, fields, XML_ANIME, &mut entry);
                 rows.push(ParsedRow { entry, original });
             }
@@ -303,7 +321,7 @@ impl List {
     /// found by where it starts; where a link does not say, the page has to
     /// be the one beside it in the file.
     fn check_pages(&self) -> Result<(), ImportExportError> {
-        let starts: Option<Vec<u64>> = self.pages.iter().map(|p| p.start()).collect();
+        let starts: Option<HashSet<u64>> = self.pages.iter().map(|p| p.start()).collect();
         let holds = |link: Link, beside: bool| match (link.offset, &starts) {
             (Some(offset), Some(starts)) => starts.contains(&offset),
             _ => beside,
@@ -367,10 +385,7 @@ impl List {
                     }
                 };
                 let members = json::nested(&mut self.ledger, Some(row), &field);
-                if members
-                    .iter()
-                    .any(|m| MANGA_ONLY.contains(&m.name.as_str()))
-                {
+                if members.iter().any(is_manga) {
                     return Err(manga(FORMAT));
                 }
                 fields::read(&mut self.ledger, Some(row), members, table, &mut entry);
@@ -388,10 +403,7 @@ impl List {
             let Some((row, members)) = self.row(&element) else {
                 continue;
             };
-            if members
-                .iter()
-                .any(|m| MANGA_ONLY.contains(&m.name.as_str()))
-            {
+            if members.iter().any(is_manga) {
                 return Err(manga(FORMAT));
             }
             let mut entry = new_entry();
