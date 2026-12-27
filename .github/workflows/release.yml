@@ -8,7 +8,9 @@
 # images with SBOMs and build-provenance attestations, plus attested release
 # assets (openapi.json, the compose bundle, SHA256SUMS).
 #
-# Auth is GITHUB_TOKEN only: no PAT, no personal signing key.
+# Releasing uses GITHUB_TOKEN only: no PAT, no personal signing key. A GitHub
+# App opens the release PR and nothing else, because GitHub starts no CI for a
+# PR opened with GITHUB_TOKEN.
 #
 # On a pull request that touches the release machinery, the publish jobs run
 # as a dry run: everything is built, nothing is pushed, attested or uploaded
@@ -53,34 +55,59 @@ jobs:
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
-      prs_created: ${{ steps.release.outputs.prs_created }}
-      pr: ${{ steps.release.outputs.pr }}
+      prs_created: ${{ steps.pr.outputs.prs_created }}
+      pr: ${{ steps.pr.outputs.pr }}
     steps:
+      # Tags and releases a merged release pull request.
       - uses: googleapis/release-please-action@v5
         id: release
         with:
           token: ${{ github.token }}
+          skip-github-pull-request: true
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      # The release app opens the pull request: one opened with GITHUB_TOKEN would not start CI.
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: googleapis/release-please-action@v5
+        id: pr
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        with:
+          token: ${{ steps.app.outputs.token }}
+          skip-github-release: true
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-  # A GITHUB_TOKEN push triggers no workflow, so the release PR would never
-  # get CI. Bring its lockfiles in line with the bumped versions, then
-  # dispatch CI on the release branch so `ci-ok` reports on its head SHA.
+  # Bring the release PR's lockfiles in line with the bumped versions. Pushed
+  # with the app's token, so that `ci-ok` reports on the new head SHA.
   release-pr:
-    name: Release PR lockfiles + CI
+    name: Release PR lockfiles
     needs: release-please
     if: needs.release-please.outputs.prs_created == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      actions: write
+      contents: read
     env:
       BRANCH: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
-      GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Get a token for the release app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.BRANCH }}
+          token: ${{ steps.app.outputs.token }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: jdx/mise-action@v5
         with:
@@ -98,8 +125,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(deps): sync lockfiles with the release version" -- Cargo.lock web/bun.lock web/openapi.json
           git push origin "HEAD:refs/heads/${BRANCH}"
-      - name: Run CI on the release branch
-        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
 
   # Each platform builds on a runner of its own architecture (no QEMU), and
   # a release pushes it by digest only; `images` then joins the two into the

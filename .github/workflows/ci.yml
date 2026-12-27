@@ -8,9 +8,7 @@ on:
     # An edit runs only the title check; see the edit concurrency group below
     # and ci-ok's carry-forward step.
     types: [opened, edited, synchronize, reopened]
-  # The release workflow dispatches CI on the release-please branch: pushes
-  # made with GITHUB_TOKEN trigger no workflows, so without this the release
-  # PR would never get a `ci-ok` check.
+  # By hand, on any branch.
   workflow_dispatch:
 
 # A title or body edit runs in its own group, so it never cancels the full
