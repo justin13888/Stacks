@@ -309,7 +309,13 @@ impl OidcProvider {
         let claims = id_token
             .claims(&verifier, &Nonce::new(nonce.to_owned()))
             .map_err(|e| {
-                AuthError::LoginRejected(format!("the id_token failed verification: {e}"))
+                // The source names what a bad signature's message leaves out,
+                // such as an algorithm that is not allowed.
+                let cause = std::error::Error::source(&e).map(|cause| format!(": {cause}"));
+                AuthError::LoginRejected(format!(
+                    "the id_token failed verification: {e}{}",
+                    cause.unwrap_or_default()
+                ))
             })?;
 
         let preferred_username = claims

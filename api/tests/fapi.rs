@@ -143,7 +143,7 @@ async fn an_id_token_signed_with_rs256_is_refused() {
         .unwrap();
     let refused = exchange(&stacks, &begun, &back.code, Some(&back.iss)).await;
     assert!(
-        matches!(&refused, Err(AuthError::LoginRejected(why)) if why.contains("RS256")),
+        matches!(&refused, Err(AuthError::LoginRejected(why)) if why.contains("algorithm `RS256` is not one of")),
         "{refused:?}"
     );
 }
