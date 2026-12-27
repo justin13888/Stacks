@@ -3,6 +3,7 @@
 //! remembered for the next copy. What the text is read as is in
 //! `import_mdl.rs`.
 
+use sea_orm::sea_query::Expr;
 use stacks_core::blocklist::BlocklistService;
 use stacks_core::entity::enums::MediaKind;
 use stacks_core::import_export::import::pipeline::{
@@ -222,6 +223,60 @@ async fn a_later_season_is_asked_about_and_logs_nothing_as_season_one() {
     assert_eq!(titles(&t.db, theirs).await, [None]);
 }
 
+/// A title TMDB has under another name, a year earlier, looks like a later
+/// season of it. Its owner can say it is not.
+#[tokio::test]
+async fn a_row_taken_for_a_later_season_can_be_said_to_be_the_first() {
+    let t = test_db!();
+    let mock = tmdb();
+    let ada = common::user(&t.db).await.id;
+    let import_id = run(
+        &t.db,
+        &mock,
+        ada,
+        &copied(&[
+            "Room No. 9 | Completed | Taiwan | 2022 | Drama | 8.0 | 10/10",
+            "Ferry | Watching | Japan | 2018 | Drama | 0.0 | 3/12",
+        ]),
+    )
+    .await;
+    let by_hand = async |title| {
+        let pipeline = pipeline_for(&t.db, &mock);
+        pipeline.match_by_hand(import_id, 1, &id(title)).await
+    };
+    let decide = async |row, first| {
+        let decision = Decision::FirstSeason { first };
+        pipeline::decide(&t.db, import_id, Some(&[row]), &decision).await
+    };
+    let logs = async || {
+        let plan = plan(&t.db, ada, import_id, 1, MediaKind::Show).await;
+        (note(&t.db, import_id, 1).await, plan.unwrap().logs)
+    };
+    let later = (Some(EpisodeNote::LaterSeason), 0);
+    let first = (Some(EpisodeNote::FirstSeason), 10);
+    by_hand(TIDE).await.unwrap();
+    assert_eq!(logs().await, later);
+    decide(1, true).await.unwrap();
+    assert_eq!(logs().await, first);
+    decide(1, false).await.unwrap();
+    assert_eq!(logs().await, later);
+    // One that does not look like a later season has nothing to say.
+    let refused = decide(2, true).await;
+    assert!(matches!(refused, Err(DecideError::NotAllowed { .. })));
+
+    // It is said of the title the row had, not of another.
+    decide(1, true).await.unwrap();
+    by_hand(TIDE).await.unwrap();
+    assert_eq!(logs().await, first);
+    by_hand(LANTERNS).await.unwrap();
+    assert_eq!(logs().await, later);
+    by_hand(TIDE).await.unwrap();
+    decide(1, true).await.unwrap();
+    pipeline::adopt(&t.db, import_id).await.unwrap();
+    let tide = entry_for(&t.db, ada, TIDE).await.unwrap();
+    assert_eq!(tide.progress.unwrap().current_run_episodes, 10);
+}
+
 /// A copy with ids finds a match made without, and the other way round; two
 /// ids are two titles, whatever they are called.
 #[tokio::test]
@@ -430,10 +485,24 @@ async fn completed_with_none_watched_logs_nothing_until_it_is_marked() {
         let refused = pipeline::decide(&t.db, import_id, Some(&[row]), &mark(true)).await;
         assert!(matches!(refused, Err(DecideError::NotAllowed { .. })));
     }
+    // The catalog's count is all of a title's episodes, so it only counts for
+    // one season.
+    for (seasons, watched) in [(2, 0), (1, 10)] {
+        media::Entity::update_many()
+            .col_expr(media::Column::SeasonCount, Expr::value(seasons))
+            .filter(media::Column::Title.eq("Slow Tide"))
+            .exec(&t.db)
+            .await
+            .unwrap();
+        pipeline::decide(&t.db, import_id, None, &mark(true))
+            .await
+            .unwrap();
+        assert_eq!(logs().await, [16, 1, 0, watched]);
+    }
     pipeline::decide(&t.db, import_id, Some(&[2]), &mark(false))
         .await
         .unwrap();
-    assert_eq!(logs().await, [16, 0, 0, 0]);
+    assert_eq!(logs().await, [16, 0, 0, 10]);
     pipeline::adopt(&t.db, import_id).await.unwrap();
     let lanterns = entry_for(&t.db, ada, LANTERNS).await.unwrap();
     assert_eq!(lanterns.progress.unwrap().current_run_episodes, 16);

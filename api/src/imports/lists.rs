@@ -106,9 +106,12 @@ pub enum ImportEpisodeNote {
     NoneWatched,
     /// The same, and the caller said they were watched.
     MarkedWatched,
-    /// The row is about a later season of its title, so its episodes are not
-    /// logged as the title's first ones.
+    /// The row looks to be about a later season of its title, so its episodes
+    /// are not logged as the title's first ones. `first_season` logs them.
     LaterSeason,
+    /// The same, and the caller said it is about the first season, so its
+    /// episodes are logged.
+    FirstSeason,
 }
 
 impl From<pipeline::EpisodeNote> for ImportEpisodeNote {
@@ -117,6 +120,7 @@ impl From<pipeline::EpisodeNote> for ImportEpisodeNote {
             pipeline::EpisodeNote::NoneWatched => Self::NoneWatched,
             pipeline::EpisodeNote::MarkedWatched => Self::MarkedWatched,
             pipeline::EpisodeNote::LaterSeason => Self::LaterSeason,
+            pipeline::EpisodeNote::FirstSeason => Self::FirstSeason,
         }
     }
 }

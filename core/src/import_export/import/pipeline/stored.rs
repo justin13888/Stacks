@@ -97,6 +97,7 @@ pub(super) async fn record(
             choices: Set(serde_json::json!({})),
             snapshot: Set(None),
             later_season: Set(false),
+            first_season: Set(false),
             marked_watched: Set(None),
             created_at: NotSet,
             updated_at: NotSet,

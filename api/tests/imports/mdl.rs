@@ -102,3 +102,41 @@ async fn a_pasted_list_asks_what_its_own_lists_become() {
     assert_eq!(listed["items"].as_array().map(Vec::len), Some(1));
     client.assert_conformance();
 }
+
+/// A row that looks like a later season logs nothing until its owner says it
+/// is the first.
+#[tokio::test]
+async fn a_row_can_be_said_to_be_the_first_season() {
+    let env = env!();
+    let client = env.client();
+    let ada = env.user(Role::User).await;
+    let list = LIST
+        .replace("2008", "2030")
+        .replace("0/16", "16/16")
+        .replace("Not Interested", "Completed");
+    let queued: Import = upload(
+        &client,
+        &ada,
+        &[("source", "mdl_paste")],
+        Some(("f", list.as_bytes())),
+    )
+    .send()
+    .await
+    .assert_status(StatusCode::ACCEPTED)
+    .json();
+    let about = About::new(&client, &ada, queued.id);
+    work(&env).await;
+    let matched = accepted(about.match_row(1, BREAKING_BAD)).await;
+    let row = &matched.items[0];
+    assert_eq!(row.episode_note, Some(ImportEpisodeNote::LaterSeason));
+    assert_eq!(row.plan.as_ref().unwrap().plays, 0);
+
+    let first = |row: i32| json!({ "action": "first_season", "rows": [row], "first": true });
+    let said = accepted(about.decide(first(1))).await;
+    let row = &said.items[0];
+    assert_eq!(row.episode_note, Some(ImportEpisodeNote::FirstSeason));
+    assert_eq!(row.plan.as_ref().unwrap().plays, 16);
+    let other = about.decide(first(2));
+    refused(other, StatusCode::CONFLICT, "import-item-not-resolvable").await;
+    client.assert_conformance();
+}

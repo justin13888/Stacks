@@ -213,7 +213,7 @@ list's page and copying it gives. The file is that text (UTF-8), or a JSON
 object of what the clipboard held, `{"text": "…", "html": "…"}`. The text is
 what is read. The HTML is optional and only gives the titles their
 MyDramaList ids, which its links have. A title whose link cannot be told from
-another's has no id.
+another's has no id: links are not paired with rows by their order.
 
 The list is what lies between the line `# Title Status Country Year Type Score
 Progress Notes` and the page's footer (`© Copyright … All rights reserved.`);
@@ -239,7 +239,9 @@ number missing, is refused (422 `unreadable-import`).
 - A **later season** that MyDramaList lists as its own title and TMDB files
   under the show is never matched on its own. Once it is matched by hand, its
   `episode_note` is `later_season`: its status, score and notes are used, and
-  its episodes are not logged, since they are not season 1's.
+  its episodes are not logged, since they are not season 1's. That is told
+  from a number at the end of its name or a later year, so it can be wrong:
+  `first_season` says so for the rows named, and logs their episodes.
 
 ### Matching
 

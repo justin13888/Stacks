@@ -129,14 +129,36 @@ export function EpisodeNote({
 }) {
   const { episode_note: note, source } = item;
   if (!note) return null;
-  if (note === "later_season") {
+  if (note === "later_season" || note === "first_season") {
+    const first = note === "first_season";
     return (
-      <p className="text-sm text-fg-muted">
-        This looks like a later season of the title.
-        {source?.watched
-          ? ` The ${plural(source.watched, "episode", "episodes")} the file counts as watched won't be logged as season 1's: log them on the title's page.`
-          : ""}
-      </p>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+        <span>
+          {first
+            ? "This looked like a later season; you said it is the first, so its episodes count as season 1's."
+            : "This looks like a later season of the title."}
+          {!first && source?.watched
+            ? ` The ${plural(source.watched, "episode", "episodes")} the file counts as watched won't be logged as season 1's: log them on the title's page.`
+            : ""}
+        </span>
+        {actions && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`${first ? "Don't take" : "Take"} ${rowLabel(item)} as the first season`}
+            disabled={actions.busy}
+            onClick={() =>
+              actions.decide({
+                action: "first_season",
+                rows: [item.row],
+                first: !first,
+              })
+            }
+          >
+            {first ? "Undo" : "It's the first season"}
+          </Button>
+        )}
+      </div>
     );
   }
   const marked = note === "marked_watched";

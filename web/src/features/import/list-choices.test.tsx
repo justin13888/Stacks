@@ -118,12 +118,25 @@ describe("a MyDramaList import", () => {
     );
   });
 
-  test("says a later season's episodes are not logged", async () => {
-    openPlan(detailOf([TIDE]));
+  test("says a later season's episodes are not logged, unless it is none", async () => {
+    const first: ImportItem = { ...TIDE, episode_note: "first_season" };
+    const { sent } = openPlan(detailOf([TIDE]), ({ body }) =>
+      detailOf([(body as { first: boolean }).first ? first : TIDE]),
+    );
     const tide = await row("Slow Tide 2");
     expect(tide).toHaveTextContent("looks like a later season");
     expect(tide).toHaveTextContent(
       "The 12 episodes the file counts as watched won't be logged as season 1's",
+    );
+    const press = async (name: string) =>
+      userEvent.click(await screen.findByRole("button", { name }));
+    await press("Take Slow Tide 2 as the first season");
+    await press("Don't take Slow Tide 2 as the first season");
+    await waitFor(() =>
+      expect(sent.map((s) => s.body)).toEqual([
+        { action: "first_season", rows: [3], first: true },
+        { action: "first_season", rows: [3], first: false },
+      ]),
     );
   });
 });

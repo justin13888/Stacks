@@ -31682,7 +31682,8 @@
         "enum": [
           "none_watched",
           "marked_watched",
-          "later_season"
+          "later_season",
+          "first_season"
         ],
         "description": "Why a row logs other episodes than its file counts."
       },
@@ -32158,6 +32159,34 @@
               "watched"
             ],
             "description": "Log every episode of rows the file calls completed with none watched\n(`episode_note`), or with `watched` false, none again. Without `rows`,\nevery one of which the number of episodes is known."
+          },
+          {
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "first_season"
+              },
+              "rows": {
+                "items": {
+                  "type": "integer",
+                  "maximum": 2147483647.0,
+                  "minimum": -2147483648.0,
+                  "format": "int32"
+                },
+                "type": "array"
+              },
+              "first": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "action",
+              "rows",
+              "first"
+            ],
+            "description": "Say that rows which look to be about a later season of their title\n(`episode_note`) are about its first one, so their episodes are\nlogged, or with `first` false, take that back."
           }
         ],
         "description": "A decision about rows of an import: those numbered in `rows`, or without\n`rows` every one it can be about. It is taken for all of them or none.",

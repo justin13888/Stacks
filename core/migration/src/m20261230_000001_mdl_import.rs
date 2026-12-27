@@ -31,9 +31,11 @@ ALTER TABLE imports
         CHECK (jsonb_typeof(list_choices) = 'object');
 
 ALTER TABLE import_items
-    -- The row is about a later season of the title it is matched to, so its
-    -- episodes are not that title's first ones.
+    -- The row looks to be about a later season of the title it is matched to,
+    -- so its episodes are not that title's first ones.
     ADD COLUMN later_season boolean NOT NULL DEFAULT false,
+    -- The owner says it is about the first season all the same.
+    ADD COLUMN first_season boolean NOT NULL DEFAULT false,
     -- The episodes the owner says were watched, where the file counts none.
     ADD COLUMN marked_watched integer CHECK (marked_watched > 0);
 "#;
@@ -51,5 +53,6 @@ ALTER TABLE imports
     DROP COLUMN list_choices;
 ALTER TABLE import_items
     DROP COLUMN later_season,
+    DROP COLUMN first_season,
     DROP COLUMN marked_watched;
 "#;

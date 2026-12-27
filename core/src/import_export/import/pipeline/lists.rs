@@ -37,18 +37,27 @@ pub enum EpisodeNote {
     /// The row is about a later season of its title. Its episodes would be
     /// logged as season 1's, so they are not.
     LaterSeason,
+    /// It looks to be about a later season, and its owner says it is not, so
+    /// its episodes are logged.
+    FirstSeason,
 }
 
 pub fn episode_note(item: &import_item::Model, entry: &ImportEntry) -> Option<EpisodeNote> {
-    if item.later_season && entry.progress.is_some() {
+    if is_later(item) && entry.progress.is_some() {
         Some(EpisodeNote::LaterSeason)
     } else if !entry.none_watched() {
-        None
+        (item.later_season && item.first_season).then_some(EpisodeNote::FirstSeason)
     } else if item.marked_watched.is_some() {
         Some(EpisodeNote::MarkedWatched)
     } else {
         Some(EpisodeNote::NoneWatched)
     }
+}
+
+/// Whether a row's episodes are taken as those of a later season: it looks
+/// so, and its owner has not said otherwise.
+fn is_later(item: &import_item::Model) -> bool {
+    item.later_season && !item.first_season
 }
 
 /// What adopting a row is to do with its title, before the library is looked
@@ -71,7 +80,7 @@ pub(super) fn intent(item: &import_item::Model, choices: &ListChoices) -> Option
             ListChoice::SetAside => return None,
         }
     }
-    if item.later_season {
+    if is_later(item) {
         entry.progress = None;
     } else if entry.none_watched()
         && let Some(watched) = item.marked_watched
@@ -163,6 +172,31 @@ pub(super) fn can_mark(item: &import_item::Model) -> bool {
             note,
             Some(EpisodeNote::NoneWatched | EpisodeNote::MarkedWatched)
         )
+}
+
+/// Whether a row's owner can say which season it is about: one that looks to
+/// be about a later season of its title.
+pub(super) fn can_place_season(item: &import_item::Model) -> bool {
+    item.outcome == ImportOutcome::Matched && item.later_season
+}
+
+/// Take these rows as about their title's first season, or as they look
+/// again.
+pub(super) async fn place_season(
+    txn: &DatabaseTransaction,
+    rows: &[&import_item::Model],
+    first: bool,
+) -> Result<(), DecideError> {
+    for item in rows {
+        import_item::ActiveModel {
+            id: Unchanged(item.id),
+            first_season: Set(first),
+            ..Default::default()
+        }
+        .update(txn)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Take every episode of these rows as watched, or none again. The episodes

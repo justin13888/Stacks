@@ -238,6 +238,10 @@ pub enum ImportDecision {
         rows: Option<Vec<i32>>,
         watched: bool,
     },
+    /// Say that rows which look to be about a later season of their title
+    /// (`episode_note`) are about its first one, so their episodes are
+    /// logged, or with `first` false, take that back.
+    FirstSeason { rows: Vec<i32>, first: bool },
 }
 
 impl ImportDecision {
@@ -271,6 +275,7 @@ impl ImportDecision {
                 },
             ),
             Self::MarkWatched { rows, watched } => (rows, Decision::MarkWatched { watched }),
+            Self::FirstSeason { rows, first } => (Some(rows), Decision::FirstSeason { first }),
         }
     }
 }

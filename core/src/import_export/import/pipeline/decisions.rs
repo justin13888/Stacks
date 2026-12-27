@@ -86,6 +86,9 @@ pub enum Decision {
     /// Take rows the file calls completed with no episode watched as watched
     /// whole, or take that back.
     MarkWatched { watched: bool },
+    /// Take rows that look to be about a later season of their title as about
+    /// its first one, or take that back.
+    FirstSeason { first: bool },
 }
 
 impl Decision {
@@ -109,7 +112,21 @@ impl Decision {
                 &[Matched],
                 "only a completed row that counts no episode watched can be marked",
             ),
+            Self::FirstSeason { .. } => (
+                &[Matched],
+                "only a row that looks like a later season can be taken as the first",
+            ),
         }
+    }
+
+    /// Whether `item` is a row it can be taken about.
+    fn fits(&self, item: &import_item::Model) -> bool {
+        self.takes().0.contains(&item.outcome)
+            && match self {
+                Self::MarkWatched { .. } => lists::can_mark(item),
+                Self::FirstSeason { .. } => lists::can_place_season(item),
+                _ => true,
+            }
     }
 }
 
@@ -142,8 +159,7 @@ pub async fn decide(
         txn.commit().await?;
         return Ok(());
     }
-    let marks = matches!(decision, Decision::MarkWatched { .. });
-    let (takes, allowed) = decision.takes();
+    let (_, allowed) = decision.takes();
     let about: Vec<&import_item::Model> = match rows {
         Some(rows) => rows
             .iter()
@@ -152,7 +168,7 @@ pub async fn decide(
                     .iter()
                     .find(|i| i.row_number == row)
                     .ok_or(DecideError::NoSuchRow(row))?;
-                if takes.contains(&item.outcome) && (!marks || lists::can_mark(item)) {
+                if decision.fits(item) {
                     Ok(item)
                 } else {
                     Err(DecideError::NotAllowed {
@@ -169,7 +185,7 @@ pub async fn decide(
                 Decision::SetAside => {
                     matches!(i.outcome, ImportOutcome::Unmatched | ImportOutcome::Failed)
                 }
-                _ => takes.contains(&i.outcome) && (!marks || lists::can_mark(i)),
+                _ => decision.fits(i),
             })
             .collect(),
     };
@@ -202,6 +218,9 @@ pub async fn decide(
         }
         Decision::MarkWatched { watched } => {
             lists::mark(&txn, &about, *watched, rows.is_some()).await?;
+        }
+        Decision::FirstSeason { first } => {
+            lists::place_season(&txn, &about, *first).await?;
         }
         // Taken above.
         Decision::PlaceList { .. } => {}
@@ -390,6 +409,7 @@ impl ImportPipeline {
         if !same {
             write_choices(&txn, &item, &Choices::new()).await?;
             lists::mark(&txn, &[&item], false, false).await?;
+            lists::place_season(&txn, &[&item], false).await?;
         }
         snapshot_rows(&txn, import.user_id, &[item]).await?;
         tally(&txn, import_id).await?;
