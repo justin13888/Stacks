@@ -5,10 +5,14 @@ captures the toolchain, conventions, and review expectations.
 
 ## Prerequisites
 
-- **Rust 1.100.0**, pinned exactly by [`rust-toolchain.toml`](rust-toolchain.toml)
-  (every crate declares `rust-version = "1.100"`). rustup installs it, with
+- **The latest stable Rust**, selected by
+  [`rust-toolchain.toml`](rust-toolchain.toml) (every crate declares
+  `rust-version = "1.100"` as the floor). rustup installs it, with
   `rustfmt`, `clippy`, `rust-analyzer` and `llvm-tools-preview`, the first
-  time you run `cargo` in the workspace.
+  time you run `cargo` in the workspace. It never updates a `stable` you
+  already have, so run `rustup update stable` now and after each Rust
+  release: CI always uses the newest one, and its clippy can reject code an
+  older clippy accepts.
 - **mise** for the workspace tasks and the tools they use.
   https://mise.jdx.dev. After cloning, `mise trust` the repository's
   [`mise.toml`](mise.toml), then `mise install` provides the pinned
