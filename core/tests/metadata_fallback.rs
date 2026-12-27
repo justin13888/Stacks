@@ -257,10 +257,7 @@ fn service(db: &sea_orm::DatabaseConnection, mock: &MockProvider) -> MediaServic
 }
 
 fn ctx(db: &sea_orm::DatabaseConnection, mock: &MockProvider) -> JobContext {
-    JobContext {
-        db: db.clone(),
-        metadata: Arc::new(mock.clone()),
-    }
+    JobContext::new(db.clone(), Arc::new(mock.clone())).with_channels(common::channels())
 }
 
 fn days_ago(n: i64) -> Option<NaiveDate> {

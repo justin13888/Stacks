@@ -1,4 +1,4 @@
-//! The baseline schema's own guarantees, tested against PostgreSQL 18:
+//! The schema's own guarantees, tested against PostgreSQL 18:
 //! up/down, CHECK constraints, no cascades, append-only plays and events,
 //! and undeletable user data.
 
@@ -19,7 +19,7 @@ const LE: &str = "00000000-0000-7000-8000-000000000006";
 const R: &str = "00000000-0000-7000-8000-000000000007";
 const L: &str = "00000000-0000-7000-8000-000000000008";
 const T: &str = "00000000-0000-7000-8000-000000000009";
-const C: &str = "00000000-0000-7000-8000-00000000000a";
+const B: &str = "00000000-0000-7000-8000-00000000000a";
 const P: &str = "00000000-0000-7000-8000-00000000000b";
 const EV: &str = "00000000-0000-7000-8000-00000000000c";
 
@@ -48,8 +48,12 @@ async fn seed(db: &DatabaseConnection) {
         INSERT INTO entry_tags (entry_id, tag_id) VALUES ('{LE}', '{T}');
         INSERT INTO blocklist (user_id, media_id) VALUES ('{U}', '{M}');
         INSERT INTO jobs (job_type) VALUES ('import');
-        INSERT INTO notification_channels (id, user_id, channel_type, name) VALUES ('{C}', '{U}', 'webhook', 'n');
-        INSERT INTO notification_subscriptions (user_id, channel_id, event_type) VALUES ('{U}', '{C}', 'new_episode');
+        INSERT INTO notification_preferences (user_id, event_type, enabled) VALUES ('{U}', 'new_episode', true);
+        INSERT INTO notification_batches (id, user_id, channel, title, body, next_attempt_at)
+            VALUES ('{B}', '{U}', 'matrix', 't', 'b', now());
+        INSERT INTO notification_outbox (user_id, channel, event_type, event_key, title, body, batch_id)
+            VALUES ('{U}', 'matrix', 'new_episode', 'k', 't', 'b', '{B}');
+        INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) VALUES ('{U}', '@bot:x', '@u:x');
         "#
     );
     db.execute_unprepared(&sql).await.expect("seed every table");
@@ -161,13 +165,23 @@ async fn every_enum_column_has_a_check_constraint() {
         ),
         (
             ChannelType::iter().map(ChannelType::as_str).collect(),
-            "UPDATE notification_channels SET channel_type = '{v}'".into(),
+            "UPDATE notification_batches SET channel = '{v}'".into(),
+        ),
+        (
+            ChannelType::iter().map(ChannelType::as_str).collect(),
+            "UPDATE notification_outbox SET channel = '{v}'".into(),
         ),
         (
             NotificationEventType::iter()
                 .map(NotificationEventType::as_str)
                 .collect(),
-            "UPDATE notification_subscriptions SET event_type = '{v}'".into(),
+            "UPDATE notification_preferences SET event_type = '{v}'".into(),
+        ),
+        (
+            NotificationEventType::iter()
+                .map(NotificationEventType::as_str)
+                .collect(),
+            "UPDATE notification_outbox SET event_type = '{v}'".into(),
         ),
         (
             Scope::iter().map(Scope::as_str).collect(),
@@ -200,6 +214,9 @@ async fn every_enum_column_has_a_check_constraint() {
         "UPDATE list_items SET position = ''",
         "UPDATE media SET refresh_failures = -1",
         "UPDATE users SET display_name = '  '",
+        "UPDATE users SET matrix_id = 'ada@example.org'",
+        // An alert is delivered by a batch, never on its own.
+        "UPDATE notification_outbox SET delivered_at = now(), batch_id = NULL",
     ] {
         assert_rejected_by_check(db, sql).await;
     }
@@ -331,8 +348,54 @@ async fn updated_at_is_maintained_by_trigger() {
     assert!(row.try_get::<bool>("", "fresh").unwrap());
 }
 
-/// The baseline applies to an empty database (the harness does that) and
-/// `down` removes every object it created; it then re-applies cleanly.
+/// The upgrade that takes notification channels from users deletes them with
+/// their secrets, and keeps what each user had chosen to hear about.
+#[tokio::test]
+async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
+    let t = test_db!();
+    let db = &t.db;
+    migration::Migrator::down(db, Some(1)).await.expect("down");
+    db.execute_unprepared(&format!(
+        r#"
+        INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)
+            VALUES ('{U}', 'iss', 'sub', 'u', 'u@example.test');
+        INSERT INTO notification_channels (id, user_id, channel_type, name, enabled, config) VALUES
+            ('{L}', '{U}', 'webhook', 'on', true, '{{"url": "https://x.example/s3cr3t"}}'),
+            ('{T}', '{U}', 'apprise', 'off', false, '{{}}');
+        INSERT INTO notification_subscriptions (user_id, channel_id, event_type, enabled) VALUES
+            ('{U}', '{L}', 'new_episode', true),
+            ('{U}', '{T}', 'import_completed', true);
+        INSERT INTO jobs (job_type) VALUES ('notification'), ('import');
+        "#
+    ))
+    .await
+    .expect("rows of the release before");
+    migration::Migrator::up(db, None).await.expect("up");
+    let rows = db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT event_type, enabled, \
+                 (SELECT string_agg(job_type, ',') FROM jobs) AS jobs, \
+                 (SELECT email_verified FROM users) AS verified \
+             FROM notification_preferences",
+        ))
+        .await
+        .unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("one switch: {rows:?}");
+    };
+    assert_eq!(
+        row.try_get::<String>("", "event_type").unwrap(),
+        "new_episode"
+    );
+    assert!(row.try_get::<bool>("", "enabled").unwrap());
+    assert_eq!(row.try_get::<String>("", "jobs").unwrap(), "import");
+    // Nobody vouched for the address in this database yet.
+    assert!(!row.try_get::<bool>("", "verified").unwrap());
+}
+
+/// The migrations apply to an empty database (the harness does that) and
+/// `down` removes every object they created; they then re-apply cleanly.
 #[tokio::test]
 async fn migration_down_drops_everything_and_reapplies() {
     let t = test_db!();

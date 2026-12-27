@@ -306,7 +306,8 @@ async fn purging_needs_deactivation_and_the_id_then_removes_the_account() {
 
 #[tokio::test]
 async fn jobs_list_filter_and_retry() {
-    let env = env!();
+    let mut env = env!();
+    env.channels = support::channels();
     let client = env.client();
     let root = env.user(Role::Admin).await;
     let db = &env.db.db;
@@ -314,7 +315,7 @@ async fn jobs_list_filter_and_retry() {
     let pending = jobs_repo::enqueue_job(
         db,
         jobs_repo::build_job(
-            JobType::Notification,
+            JobType::Import,
             Some(json!({ "secret": "do-not-show-me" })),
             3,
         ),
@@ -379,7 +380,7 @@ async fn jobs_list_filter_and_retry() {
                 .collect::<Vec<_>>()
         }
     };
-    assert_eq!(of_type("type=notification").await, [pending.id]);
+    assert_eq!(of_type("type=import").await, [failed.id, pending.id]);
     assert_eq!(of_type("type=metadata_refresh").await, [done.id]);
     assert_eq!(of_type("type=import&status=failed").await, [failed.id]);
     assert!(of_type("type=import&status=completed").await.is_empty());

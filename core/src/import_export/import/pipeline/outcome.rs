@@ -1,14 +1,16 @@
-//! Storing what became of an import's rows: each row's outcome, and their
-//! counts on the import.
+//! Storing what became of an import: each row's outcome, their counts, and
+//! the import's own status.
 
 use sea_orm::ActiveValue::{Set, Unchanged};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, QueryFilter, QuerySelect,
 };
 use uuid::Uuid;
 
-use crate::entity::enums::ImportOutcome;
+use crate::db::now;
+use crate::entity::enums::{ImportOutcome, ImportStatus};
 use crate::entity::{import, import_item};
 use crate::import_export::error::ImportExportError;
 use crate::import_export::import::apply::Applied;
@@ -149,4 +151,35 @@ impl Outcome {
             ..Self::new(outcome)
         }
     }
+}
+
+/// Move an import on to `status`.
+pub(super) async fn set_status<C: ConnectionTrait>(
+    db: &C,
+    import_id: Uuid,
+    status: ImportStatus,
+    error: Option<String>,
+) -> Result<(), ImportExportError> {
+    let mut am = import::ActiveModel {
+        id: Unchanged(import_id),
+        status: Set(status),
+        error: Set(error),
+        ..Default::default()
+    };
+    match status {
+        // Kept from the first run: an import that comes back is still
+        // the one that began then.
+        ImportStatus::Running => {
+            import::Entity::update_many()
+                .col_expr(import::Column::StartedAt, Expr::current_timestamp())
+                .filter(import::Column::Id.eq(import_id))
+                .filter(import::Column::StartedAt.is_null())
+                .exec(db)
+                .await?;
+        }
+        ImportStatus::Completed | ImportStatus::Failed => am.completed_at = Set(Some(now())),
+        ImportStatus::Pending => {}
+    }
+    am.update(db).await?;
+    Ok(())
 }

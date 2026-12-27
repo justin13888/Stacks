@@ -28,15 +28,13 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entity::enums::{EntryStatus, JobType};
+use crate::entity::enums::EntryStatus;
 use crate::entity::{episode, library_entry, media, season, user};
-use crate::jobs::handlers::notification::NotificationPayload;
-use crate::jobs::repo as jobs_repo;
 use crate::jobs::runner::REFRESH_EVERY;
 use crate::jobs::{JobContext, JobError};
 use crate::media::id::{EpisodeId, MediaId, MediaKind, Provider};
 use crate::media::{MetadataError, MetadataErrorKind, anilist, catalog};
-use crate::notifications::service::NotificationEvent;
+use crate::notifications::{NotificationEvent, outbox};
 
 /// Titles refreshed per run when the payload does not say.
 pub const DEFAULT_BATCH: u64 = 50;
@@ -50,9 +48,6 @@ const MAX_ANNOUNCED_PER_TITLE: usize = 20;
 
 /// How long to leave a rate limit that names no time.
 const UNNAMED_WAIT: Duration = Duration::from_secs(30);
-
-/// Attempts for each queued notification job.
-const NOTIFICATION_ATTEMPTS: i32 = 3;
 
 /// Payload for a `metadata_refresh` job. Every field is optional, so the
 /// periodic job carries none.
@@ -75,7 +70,7 @@ pub struct RefreshReport {
     pub failed: u32,
     /// Episodes stored that the catalog did not have.
     pub new_episodes: u32,
-    /// Notification jobs queued.
+    /// Notifications queued.
     pub notifications: u32,
 }
 
@@ -351,29 +346,19 @@ async fn refresh_one(
     if !rebaseline {
         catalog::set_episodes_checked(&txn, stored.id, Some(Utc::now().into())).await?;
     }
-    let watchers = if announce.is_empty() {
+    let channels = ctx.channels.configured();
+    let watchers = if announce.is_empty() || channels.is_empty() {
         Vec::new()
     } else {
         lock_watchers(&txn, stored.id).await?
     };
     for episode in &announce {
-        for user_id in &watchers {
-            let payload = NotificationPayload {
-                user_id: *user_id,
-                event: NotificationEvent::NewEpisode {
-                    cameo_media_id: id.to_string(),
-                    episode_id: episode.to_string(),
-                },
-            };
-            let payload = serde_json::to_value(&payload)
-                .map_err(|e| JobError::ExecutionFailed(format!("notification payload: {e}")))?;
-            jobs_repo::enqueue_job(
-                &txn,
-                jobs_repo::build_job(JobType::Notification, Some(payload), NOTIFICATION_ATTEMPTS),
-            )
-            .await?;
-            report.notifications += 1;
-        }
+        let event = NotificationEvent::NewEpisode {
+            title: stored.title.clone(),
+            episode: episode.clone(),
+        };
+        let queued = outbox::enqueue(&txn, &channels, &watchers, &event).await?;
+        report.notifications += u32::try_from(queued).unwrap_or(u32::MAX);
     }
     txn.commit().await?;
     Ok(None)
@@ -399,8 +384,8 @@ async fn watching_users(ctx: &JobContext, media_id: Uuid) -> Result<Vec<Uuid>, J
 ///
 /// A purge locks the user's row `FOR UPDATE` before deleting anything, so
 /// the two serialize: a purge that holds the row makes this wait and then
-/// skip the deleted user, and one that comes later waits for these jobs to
-/// commit, then deletes them with the rest of the user's queued jobs.
+/// skip the deleted user, and one that comes later waits for these rows to
+/// commit, then deletes them with the rest of the user's data.
 async fn lock_watchers(txn: &DatabaseTransaction, media_id: Uuid) -> Result<Vec<Uuid>, JobError> {
     let watching = library_entry::Entity::find()
         .select_only()

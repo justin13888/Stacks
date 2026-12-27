@@ -72,8 +72,6 @@ uuid = { version = "1", features = ["v7", "serde"] }
 # Hashing / encoding
 base64 = "0.23"
 sha2 = "0.11"
-# Signs outbound notification webhooks (X-Stacks-Signature).
-hmac = "0.13"
 hex = "0.4"
 # Signs the client assertion and DPoP proofs of the strict sign-in mode, with
 # the implementation openidconnect already verifies EdDSA id_tokens with.
@@ -101,10 +99,20 @@ schemars = { version = "1.2", features = ["chrono04", "uuid1"] }
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
 
-# HTTP client (OIDC, notification channels, the AniList extras query). The
+# HTTP client (OIDC, the Matrix channel, the AniList extras query). The
 # major cameo and the e2e crate's spargen client also use, so the lock holds
 # one reqwest.
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
+
+# Mails notifications to the administrator's SMTP server. TLS as reqwest does
+# it: rustls over aws-lc-rs, trusting what the platform trusts.
+lettre = { version = "0.11.27", default-features = false, features = [
+    "builder",
+    "smtp-transport",
+    "tokio1-rustls",
+    "aws-lc-rs",
+    "rustls-platform-verifier",
+] }
 
 # Media metadata SDK — unified TMDB + AniList access. Only the metadata
 # adapter (`core/src/media/provider.rs` + `mapping.rs`) may name its types;

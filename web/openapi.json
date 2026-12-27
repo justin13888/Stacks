@@ -22006,19 +22006,8 @@
           "exports"
         ],
         "summary": "Download a lossless backup of everything the caller owns.",
-        "description": "The file is a Stacks backup document (format version 1); restore it\nwith `restoreBackup`. Any `read` token may take a backup, but only a\nsigned-in session may add `include_secrets=true`.",
+        "description": "The file is a Stacks backup document; restore it with `restoreBackup`.",
         "operationId": "exportBackup",
-        "parameters": [
-          {
-            "name": "include_secrets",
-            "in": "query",
-            "description": "Include notification channel configurations. They hold credentials\n(webhook URLs, signing secrets, header values), so they are left out\nunless this is `true`; a restore skips a channel without one. Only a\nsigned-in session may ask: an API token is refused, so a leaked token\nnever reads back a credential the channel API itself never returns.",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
         "responses": {
           "401": {
             "description": "Unauthorized",
@@ -22053,7 +22042,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Secrets need a session; the request came from another site",
+            "description": "Forbidden; the request came from another site",
             "headers": {
               "WWW-Authenticate": {
                 "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
@@ -22067,47 +22056,6 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
                 }
               }
             }
@@ -22863,36 +22811,13 @@
         ]
       }
     },
-    "/api/v1/notification-channels": {
+    "/api/v1/notification-settings": {
       "get": {
         "tags": [
           "notifications"
         ],
-        "summary": "List the caller's notification channels, newest first.",
-        "operationId": "listNotificationChannels",
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "description": "The `next_cursor` of the previous page. Omit for the first page.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "At most this many items (default 50).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 200.0,
-              "minimum": 1.0,
-              "format": "uint32"
-            }
-          }
-        ],
+        "summary": "Read what the caller is told about, and where.",
+        "operationId": "getNotificationSettings",
         "responses": {
           "401": {
             "description": "Unauthorized",
@@ -22941,66 +22866,6 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request; Invalid cursor",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "about:blank"
-                            },
-                            "errors": {
-                              "items": {
-                                "properties": {
-                                  "pointer": {
-                                    "type": "string",
-                                    "format": "json-pointer"
-                                  },
-                                  "detail": {
-                                    "type": "string"
-                                  }
-                                },
-                                "type": "object",
-                                "required": [
-                                  "pointer",
-                                  "detail"
-                                ]
-                              },
-                              "type": "array"
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-cursor"
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
                 }
               }
             }
@@ -23084,7 +22949,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_Channel"
+                  "$ref": "#/components/schemas/NotificationSettings"
                 }
               }
             }
@@ -23189,1055 +23054,6 @@
           {
             "ApiToken": [
               "read"
-            ]
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Create a notification channel.",
-        "operationId": "createNotificationChannel",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewChannelBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "Request Timeout",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Payload Too Large",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "Unsupported Media Type",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Entity; Invalid notification channel",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "about:blank"
-                            },
-                            "errors": {
-                              "items": {
-                                "properties": {
-                                  "pointer": {
-                                    "type": "string",
-                                    "format": "json-pointer"
-                                  },
-                                  "detail": {
-                                    "type": "string"
-                                  }
-                                },
-                                "type": "object",
-                                "required": [
-                                  "pointer",
-                                  "detail"
-                                ]
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "errors"
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-notification-channel"
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "201": {
-            "description": "the resource was created",
-            "headers": {
-              "Location": {
-                "description": "Where the created resource lives",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Channel"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
-          }
-        ]
-      }
-    },
-    "/api/v1/notification-channels/{id}": {
-      "get": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Read one of the caller's notification channels.",
-        "operationId": "getNotificationChannel",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Channel"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Notification channel not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-channel-not-found"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Delete a notification channel and every subscription routing to it.",
-        "operationId": "deleteNotificationChannel",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "the request succeeded and there is no content to send",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Notification channel not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-channel-not-found"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
             ]
           }
         ]
@@ -24246,25 +23062,13 @@
         "tags": [
           "notifications"
         ],
-        "summary": "Change a notification channel.",
-        "description": "Merge semantics: a member left out is unchanged, and the configuration\nmerges member by member. A channel's type cannot change.",
-        "operationId": "updateNotificationChannel",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
+        "summary": "Switch events on or off for the caller.",
+        "operationId": "updateNotificationSettings",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ChannelPatch"
+                "$ref": "#/components/schemas/NotificationSettingsPatch"
               }
             }
           },
@@ -24336,1913 +23140,6 @@
                         "type": {
                           "type": "string",
                           "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "Request Timeout",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Payload Too Large",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "Unsupported Media Type",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Entity; Invalid notification channel",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "about:blank"
-                            },
-                            "errors": {
-                              "items": {
-                                "properties": {
-                                  "pointer": {
-                                    "type": "string",
-                                    "format": "json-pointer"
-                                  },
-                                  "detail": {
-                                    "type": "string"
-                                  }
-                                },
-                                "type": "object",
-                                "required": [
-                                  "pointer",
-                                  "detail"
-                                ]
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "errors"
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-notification-channel"
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Channel"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Notification channel not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-channel-not-found"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
-          }
-        ]
-      }
-    },
-    "/api/v1/notification-channels/{id}/tests": {
-      "post": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Send a sample notification through a channel, to check that it delivers.",
-        "description": "The channel is tried whether it is enabled or not, and whatever it is\nsubscribed to. The answer comes once the receiver has accepted the\ndelivery; a receiver that refuses it, sits at an address Stacks does not\ndeliver to, or does not answer within ten seconds, is a\n`notification-delivery-failed` problem whose `category` says which.",
-        "operationId": "testNotificationChannel",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "the request succeeded and there is no content to send",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Notification delivery failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-delivery-failed"
-                        },
-                        "category": {
-                          "$ref": "#/components/schemas/DeliveryFailureCategory"
-                        }
-                      },
-                      "required": [
-                        "category"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Notification channel not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-channel-not-found"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
-          }
-        ]
-      }
-    },
-    "/api/v1/notification-subscriptions": {
-      "get": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "List the caller's notification subscriptions, newest first.",
-        "operationId": "listNotificationSubscriptions",
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "description": "The `next_cursor` of the previous page. Omit for the first page.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "At most this many items (default 50).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 200.0,
-              "minimum": 1.0,
-              "format": "uint32"
-            }
-          }
-        ],
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request; Invalid cursor",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "about:blank"
-                            },
-                            "errors": {
-                              "items": {
-                                "properties": {
-                                  "pointer": {
-                                    "type": "string",
-                                    "format": "json-pointer"
-                                  },
-                                  "detail": {
-                                    "type": "string"
-                                  }
-                                },
-                                "type": "object",
-                                "required": [
-                                  "pointer",
-                                  "detail"
-                                ]
-                              },
-                              "type": "array"
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-cursor"
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Subscription"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Route an event type to one of the caller's channels.",
-        "operationId": "createNotificationSubscription",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewSubscription"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "Request Timeout",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Payload Too Large",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "Unsupported Media Type",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Entity",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "errors"
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "201": {
-            "description": "the resource was created",
-            "headers": {
-              "Location": {
-                "description": "Where the created resource lives",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Subscription"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Subscription exists",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#subscription-exists"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Notification channel not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-channel-not-found"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
-          }
-        ]
-      }
-    },
-    "/api/v1/notification-subscriptions/{id}": {
-      "delete": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Delete a notification subscription.",
-        "operationId": "deleteNotificationSubscription",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "the request succeeded and there is no content to send",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Notification subscription not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-subscription-not-found"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Change a notification subscription.",
-        "operationId": "updateNotificationSubscription",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SubscriptionPatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
                         }
                       }
                     }
@@ -26440,29 +23337,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Subscription"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Notification subscription not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-subscription-not-found"
-                        }
-                      }
-                    }
-                  ]
+                  "$ref": "#/components/schemas/NotificationSettings"
                 }
               }
             }
@@ -26911,7 +23786,7 @@
           "admin"
         ],
         "summary": "Permanently delete an account and everything it owns.",
-        "description": "The account must already be deactivated, and `confirm` must repeat its\nid. Its library, history, lists, tags, blocklist, imports, notification\nchannels, queued jobs, sessions and API tokens are all removed in one\ntransaction; the shared catalog stays. This cannot be undone, and an\nadministrator cannot purge their own account.",
+        "description": "The account must already be deactivated, and `confirm` must repeat its\nid. Its library, history, lists, tags, blocklist, imports, notification\nsettings, queued jobs, sessions and API tokens are all removed in one\ntransaction; the shared catalog stays. This cannot be undone, and an\nadministrator cannot purge their own account.",
         "operationId": "purgeUser",
         "parameters": [
           {
@@ -28355,6 +25230,256 @@
                       ]
                     }
                   ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": [
+              "admin"
+            ]
+          },
+          {
+            "ApiToken": [
+              "admin"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/notification-delivery": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read how each configured notification channel is doing.",
+        "operationId": "getNotificationDelivery",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "Bearer error=\"insufficient_scope\""
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationDelivery"
                 }
               }
             }
@@ -31826,6 +28951,23 @@
         ],
         "description": "One library entry's outcome."
       },
+      "LeftOutChannel": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "`webhook` or `apprise`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "description": "A notification channel a backup held and Stacks no longer has."
+      },
       "RestoreReport": {
         "properties": {
           "read_version": {
@@ -31875,11 +29017,9 @@
           "blocklist": {
             "$ref": "#/components/schemas/RestoreTally"
           },
-          "notification_channels": {
-            "$ref": "#/components/schemas/RestoreTally"
-          },
-          "notification_subscriptions": {
-            "$ref": "#/components/schemas/RestoreTally"
+          "notifications": {
+            "$ref": "#/components/schemas/RestoreTally",
+            "description": "Which events the caller hears about."
           },
           "changes": {
             "items": {
@@ -31887,6 +29027,13 @@
             },
             "type": "array",
             "description": "Each library entry in the backup, in its order."
+          },
+          "left_out_channels": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutChannel"
+            },
+            "type": "array",
+            "description": "The notification channels an older backup held. None is restored:\nchannels are the administrator's now."
           },
           "warnings": {
             "items": {
@@ -31912,9 +29059,9 @@
           "list_items",
           "tags",
           "blocklist",
-          "notification_channels",
-          "notification_subscriptions",
+          "notifications",
           "changes",
+          "left_out_channels",
           "warnings"
         ],
         "description": "What a restore did, or with `dry_run`, would do."
@@ -32577,354 +29724,115 @@
         ],
         "description": "The caller's statistics.\n\n`by_status` and `by_category` describe the library as it stands; the\nrest is activity, limited to `year` when one was asked for. Days are\nthe days plays were logged on, in UTC."
       },
-      "WebhookMethod": {
+      "NotificationChannelKind": {
         "type": "string",
         "enum": [
-          "POST",
-          "PUT",
-          "PATCH"
+          "matrix",
+          "email"
         ],
-        "description": "The method a webhook is delivered with."
+        "description": "A way notifications are sent."
       },
-      "ChannelConfig": {
-        "oneOf": [
-          {
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "webhook"
-              },
-              "url": {
-                "type": "string"
-              },
-              "method": {
-                "$ref": "#/components/schemas/WebhookMethod"
-              },
-              "header_names": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array",
-                "description": "The names of the extra headers sent; their values are not shown."
-              },
-              "has_secret": {
-                "type": "boolean",
-                "description": "Whether deliveries are signed."
-              }
-            },
-            "type": "object",
-            "required": [
-              "type",
-              "url",
-              "method",
-              "header_names",
-              "has_secret"
-            ]
-          },
-          {
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "apprise"
-              },
-              "url": {
-                "type": "string"
-              },
-              "tags": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array",
-                "description": "The Apprise tags notified; empty for all of the key's."
-              }
-            },
-            "type": "object",
-            "required": [
-              "type",
-              "url",
-              "tags"
-            ]
-          }
+      "NoAddressReason": {
+        "type": "string",
+        "enum": [
+          "missing",
+          "unverified"
         ],
-        "description": "A channel's configuration as read back: its secrets are not shown.",
-        "discriminator": {
-          "propertyName": "type"
-        }
+        "description": "Why a channel cannot reach the caller."
       },
-      "Channel": {
+      "NotificationChannel": {
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
+          "channel": {
+            "$ref": "#/components/schemas/NotificationChannelKind"
           },
-          "name": {
-            "type": "string"
-          },
-          "enabled": {
-            "type": "boolean",
-            "description": "A disabled channel receives nothing, whatever it is subscribed to."
-          },
-          "config": {
-            "$ref": "#/components/schemas/ChannelConfig"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "enabled",
-          "config",
-          "created_at",
-          "updated_at"
-        ],
-        "description": "A delivery channel."
-      },
-      "Page_Channel": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Channel"
-            },
-            "type": "array"
-          },
-          "next_cursor": {
+          "address": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Pass as `cursor` to fetch the next page; `null` on the last page."
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "description": "One page of a collection."
-      },
-      "NewChannelConfig": {
-        "oneOf": [
-          {
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "webhook"
-              },
-              "url": {
-                "type": "string",
-                "minLength": 1,
-                "description": "An absolute `http` or `https` URL."
-              },
-              "method": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/WebhookMethod"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "`POST` when left out."
-              },
-              "headers": {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "description": "Extra headers sent with every delivery, such as an\n`Authorization` the receiver expects."
-              },
-              "secret": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "minLength": 1,
-                "description": "When set, each delivery's body is signed with HMAC-SHA256 under\nthis secret, the hex digest sent as `X-Stacks-Signature`."
-              }
-            },
-            "additionalProperties": false,
-            "type": "object",
-            "required": [
-              "type",
-              "url"
-            ],
-            "description": "A JSON `POST` (or `PUT`, `PATCH`) of each notification to a URL."
+            "description": "Where it reaches the caller: a Matrix user id or an email address,\nfrom the identity provider. `null` when it cannot."
           },
-          {
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "apprise"
-              },
-              "url": {
-                "type": "string",
-                "minLength": 1,
-                "description": "An absolute `http` or `https` URL, such as\n`https://apprise.example.com/notify/{key}`."
-              },
-              "tags": {
-                "items": {
-                  "type": "string"
-                },
-                "type": [
-                  "array",
-                  "null"
-                ],
-                "description": "Apprise tags to notify; all of the key's when left out."
-              }
-            },
-            "additionalProperties": false,
-            "type": "object",
-            "required": [
-              "type",
-              "url"
-            ],
-            "description": "An Apprise API notify endpoint."
-          }
-        ],
-        "description": "A channel's configuration as written: what it delivers to, by type.",
-        "discriminator": {
-          "propertyName": "type"
-        }
-      },
-      "NewChannelBody": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1
-          },
-          "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "`true` when left out."
-          },
-          "config": {
-            "$ref": "#/components/schemas/NewChannelConfig"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "config"
-        ],
-        "description": "A channel to create."
-      },
-      "ChannelConfigPatch": {
-        "oneOf": [
-          {
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "webhook"
-              },
-              "url": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "minLength": 1
-              },
-              "method": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/WebhookMethod"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "headers": {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "description": "Replaces every extra header; `null` removes them all."
-              },
-              "secret": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "`null` stops signing deliveries."
-              }
-            },
-            "additionalProperties": false,
-            "type": "object",
-            "required": [
-              "type"
-            ]
-          },
-          {
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "apprise"
-              },
-              "url": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "minLength": 1
-              },
-              "tags": {
-                "items": {
-                  "type": "string"
-                },
-                "type": [
-                  "array",
-                  "null"
-                ]
-              }
-            },
-            "additionalProperties": false,
-            "type": "object",
-            "required": [
-              "type"
-            ]
-          }
-        ],
-        "description": "A change to a channel's configuration. Its `type` must be the channel's\nown; members left out are unchanged, and `null` clears an optional one.",
-        "discriminator": {
-          "propertyName": "type"
-        }
-      },
-      "ChannelPatch": {
-        "properties": {
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 100,
-            "minLength": 1
-          },
-          "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "config": {
+          "no_address": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ChannelConfigPatch"
+                "$ref": "#/components/schemas/NoAddressReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why `address` is `null`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel"
+        ],
+        "description": "A channel the administrator configured, as it concerns the caller."
+      },
+      "NotificationEvents": {
+        "properties": {
+          "new_episode": {
+            "type": "boolean",
+            "description": "A new episode of a show the caller follows is out."
+          },
+          "import_completed": {
+            "type": "boolean",
+            "description": "An import the caller started has finished."
+          }
+        },
+        "type": "object",
+        "required": [
+          "new_episode",
+          "import_completed"
+        ],
+        "description": "Which events the caller hears about, on every channel that reaches them."
+      },
+      "NotificationSettings": {
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationChannel"
+            },
+            "type": "array",
+            "description": "The channels the administrator configured. With none, nothing is\nsent, whatever `events` says."
+          },
+          "events": {
+            "$ref": "#/components/schemas/NotificationEvents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channels",
+          "events"
+        ],
+        "description": "The caller's notifications."
+      },
+      "NotificationEventsPatch": {
+        "properties": {
+          "new_episode": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "import_completed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "description": "Events to switch. Members left out are unchanged."
+      },
+      "NotificationSettingsPatch": {
+        "properties": {
+          "events": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotificationEventsPatch"
               },
               {
                 "type": "null"
@@ -32932,122 +29840,9 @@
             ]
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "description": "A change to a channel. Members left out are unchanged."
-      },
-      "DeliveryFailureCategory": {
-        "type": "string",
-        "enum": [
-          "refused-address",
-          "timeout",
-          "http-error",
-          "unreachable"
-        ],
-        "description": "Why a test delivery failed: the problem's `category` member, published\nas `refused-address`, `timeout`, `http-error` or `unreachable`."
-      },
-      "NotificationEvent": {
-        "type": "string",
-        "enum": [
-          "new_episode",
-          "import_completed"
-        ],
-        "description": "An event a channel can be notified of."
-      },
-      "Subscription": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "channel_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "event": {
-            "$ref": "#/components/schemas/NotificationEvent"
-          },
-          "enabled": {
-            "type": "boolean",
-            "description": "A disabled subscription delivers nothing."
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "channel_id",
-          "event",
-          "enabled",
-          "created_at",
-          "updated_at"
-        ],
-        "description": "One event type routed to one channel."
-      },
-      "Page_Subscription": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Subscription"
-            },
-            "type": "array"
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Pass as `cursor` to fetch the next page; `null` on the last page."
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "description": "One page of a collection."
-      },
-      "NewSubscription": {
-        "properties": {
-          "channel_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "One of the caller's channels."
-          },
-          "event": {
-            "$ref": "#/components/schemas/NotificationEvent"
-          },
-          "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "`true` when left out."
-          }
-        },
-        "type": "object",
-        "required": [
-          "channel_id",
-          "event"
-        ],
-        "description": "A subscription to create."
-      },
-      "SubscriptionPatch": {
-        "properties": {
-          "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          }
-        },
-        "type": "object",
-        "description": "A change to a subscription. Members left out are unchanged."
+        "description": "A change to the caller's notifications."
       },
       "AdminUser": {
         "properties": {
@@ -33149,7 +29944,6 @@
         "type": "string",
         "enum": [
           "import",
-          "notification",
           "metadata_refresh"
         ],
         "description": "What a background job does."
@@ -33246,6 +30040,98 @@
           "items"
         ],
         "description": "One page of a collection."
+      },
+      "ChannelState": {
+        "type": "string",
+        "enum": [
+          "unchecked",
+          "up",
+          "down"
+        ],
+        "description": "Whether a channel is working."
+      },
+      "ChannelDelivery": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/NotificationChannelKind"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ChannelState"
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the server was last checked or used."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the channel is down."
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "Alerts not delivered yet."
+          },
+          "oldest_waiting_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the oldest of them was raised."
+          },
+          "failing": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "Messages whose last attempt failed; each is tried again."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The latest of those failures, and when it was."
+          },
+          "last_failed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "state",
+          "waiting",
+          "failing"
+        ],
+        "description": "How a configured channel is doing. No member holds a secret, an address\nor a message."
+      },
+      "NotificationDelivery": {
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelDelivery"
+            },
+            "type": "array",
+            "description": "One per configured channel; empty when none is."
+          }
+        },
+        "type": "object",
+        "required": [
+          "channels"
+        ],
+        "description": "Whether notifications are getting out."
       },
       "Liveness": {
         "properties": {
@@ -33364,11 +30250,11 @@
     },
     {
       "name": "notifications",
-      "description": "Delivery channels (webhooks, Apprise) and the events each one receives."
+      "description": "Which events the caller hears about, and where the administrator's channels reach them."
     },
     {
       "name": "admin",
-      "description": "Accounts and the background job queue, for administrators."
+      "description": "Accounts, the background job queue and notification delivery, for administrators."
     },
     {
       "name": "ops",

@@ -13,10 +13,7 @@ async fn queued(
 ) -> (Uuid, Uuid, JobRunner) {
     let ada = common::user(&t.db).await;
     let import_id = submit(&t.db, ada.id, source, file, ConflictStrategy::Skip).await;
-    let runner = JobRunner::new(JobContext {
-        db: t.db.clone(),
-        metadata: Arc::new(mock.clone()),
-    });
+    let runner = JobRunner::new(JobContext::new(t.db.clone(), Arc::new(mock.clone())));
     (ada.id, import_id, runner)
 }
 

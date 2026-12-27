@@ -23,11 +23,11 @@
 //! address. With a client key every sign-in follows the FAPI 2.0 Security
 //! Profile instead; see [`fapi`].
 
+mod claim;
 mod fapi;
+mod http;
 mod key;
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -38,26 +38,22 @@ use openidconnect::core::{
     CoreResponseType, CoreSubjectIdentifierType,
 };
 use openidconnect::{
-    AsyncHttpClient, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpRequest,
-    HttpResponse, IssuerUrl, JsonWebKeySetUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier,
-    ProviderMetadata, RedirectUrl, RequestTokenError, Scope, StandardErrorResponse, TokenResponse,
-    TokenUrl,
+    AsyncHttpClient, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, IssuerUrl,
+    JsonWebKeySetUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, ProviderMetadata, RedirectUrl,
+    RequestTokenError, Scope, StandardErrorResponse, TokenResponse, TokenUrl,
 };
 
 use crate::config::models::{ClientCredential, OidcConfig};
 
 use super::AuthError;
 
+pub use http::{HttpFailure, OidcHttp};
 pub use key::ClientKey;
 
 /// How long a discovery document (and the JWKS fetched with it) is reused.
 /// Providers rotate signing keys rarely and announce new ones ahead of use;
 /// a key the cache does not know yet is picked up on the next refresh.
 const DISCOVERY_TTL: Duration = Duration::from_secs(300);
-
-/// The most of a provider response Stacks reads. Discovery documents, key
-/// sets and token responses are a few KiB; anything near this is not one.
-const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
 /// The identity an id_token proved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +64,9 @@ pub struct VerifiedIdentity {
     /// An absent claim counts as unverified: some providers let a user set
     /// any address.
     pub email_verified: bool,
+    /// The Matrix user id, from the claim [`OidcProvider::reading_matrix_id`]
+    /// named; `None` when it named none, or none that is one.
+    pub matrix_id: Option<String>,
     /// A human-readable handle: `preferred_username`, else `name`.
     pub preferred_username: Option<String>,
 }
@@ -80,63 +79,6 @@ pub struct AuthorizationRequest {
     pub state: String,
     pub nonce: String,
     pub pkce_verifier: String,
-}
-
-/// A failed call to the identity provider, as `openidconnect` sees it.
-#[derive(Debug, thiserror::Error)]
-pub enum HttpFailure {
-    #[error(transparent)]
-    Transport(#[from] reqwest::Error),
-    #[error("invalid HTTP message: {0}")]
-    Message(#[from] openidconnect::http::Error),
-    #[error("the response is larger than {MAX_RESPONSE_BYTES} bytes")]
-    TooLarge,
-}
-
-/// The HTTP client `openidconnect` makes its calls through.
-///
-/// Redirects are never followed: OAuth 2.0 endpoints do not redirect, and
-/// following one would let a compromised discovery document point Stacks at
-/// an arbitrary internal URL.
-#[derive(Debug, Clone)]
-pub struct OidcHttp(reqwest::Client);
-
-impl OidcHttp {
-    pub fn new(timeout: Duration) -> Result<Self, AuthError> {
-        reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(timeout)
-            .timeout(timeout)
-            .build()
-            .map(Self)
-            .map_err(|e| AuthError::IdentityProvider(format!("HTTP client: {e}")))
-    }
-}
-
-impl<'c> AsyncHttpClient<'c> for OidcHttp {
-    type Error = HttpFailure;
-    type Future = Pin<Box<dyn Future<Output = Result<HttpResponse, HttpFailure>> + Send + 'c>>;
-
-    fn call(&'c self, request: HttpRequest) -> Self::Future {
-        Box::pin(async move {
-            let request = reqwest::Request::try_from(request)?;
-            let mut response = self.0.execute(request).await?;
-            let mut builder = openidconnect::http::Response::builder()
-                .status(response.status())
-                .version(response.version());
-            for (name, value) in response.headers() {
-                builder = builder.header(name, value);
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await? {
-                if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
-                    return Err(HttpFailure::TooLarge);
-                }
-                body.extend_from_slice(&chunk);
-            }
-            Ok(builder.body(body)?)
-        })
-    }
 }
 
 /// A discovery document, with the members the strict mode reads.
@@ -183,6 +125,7 @@ pub struct OidcProvider {
     config: OidcConfig,
     /// Set when the client proves itself with a key: the strict mode.
     key: Option<ClientKey>,
+    matrix_id_claim: Option<String>,
     cached: Mutex<Option<(Instant, Discovered)>>,
 }
 
@@ -200,8 +143,15 @@ impl OidcProvider {
             http,
             config,
             key,
+            matrix_id_claim: None,
             cached: Mutex::new(None),
         })
+    }
+
+    /// Read each user's Matrix user id from this id_token claim.
+    pub fn reading_matrix_id(mut self, claim: Option<String>) -> Self {
+        self.matrix_id_claim = claim;
+        self
     }
 
     /// The public half of the client key, as the JSON Web Key to register at
@@ -318,6 +268,10 @@ impl OidcProvider {
                 ))
             })?;
 
+        let matrix_id = self
+            .matrix_id_claim
+            .as_deref()
+            .and_then(|claim| claim::matrix_id(&id_token.to_string(), claim));
         let preferred_username = claims
             .preferred_username()
             .map(|u| u.as_str().to_owned())
@@ -331,6 +285,7 @@ impl OidcProvider {
             subject: claims.subject().as_str().to_owned(),
             email: claims.email().map(|e| e.as_str().to_owned()),
             email_verified: claims.email_verified() == Some(true),
+            matrix_id,
             preferred_username,
         })
     }

@@ -1,6 +1,6 @@
 //! The closed vocabularies stored in text columns.
 //!
-//! Each enum mirrors a CHECK constraint in the baseline migration, so an
+//! Each enum mirrors a CHECK constraint in the migrations, so an
 //! invalid value is rejected twice: by the Rust type when it is built, and by
 //! the database if anything bypasses the type (raw SQL, a future bug). The
 //! `string_value`s here and the CHECK lists there must stay in step; the
@@ -194,7 +194,6 @@ text_enum! {
     /// A background job's type.
     JobType {
         Import = "import",
-        Notification = "notification",
         MetadataRefresh = "metadata_refresh",
     }
 }
@@ -210,12 +209,12 @@ text_enum! {
 }
 
 text_enum! {
-    /// A notification delivery channel.
-    ChannelType { Webhook = "webhook", Apprise = "apprise" }
+    /// A way to reach a user, which the administrator configures.
+    ChannelType { Matrix = "matrix", Email = "email" }
 }
 
 text_enum! {
-    /// A notification event a user can subscribe to.
+    /// A notification event a user can switch on.
     NotificationEventType {
         NewEpisode = "new_episode",
         ImportCompleted = "import_completed",

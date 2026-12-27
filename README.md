@@ -32,7 +32,7 @@ backup gives all of it back, row for row.
   with a screen to resolve low-confidence matches. Export a lossless Stacks
   backup (JSON) or CSV.
 - **Yours to run.** OpenID Connect sign-in with your own provider, API tokens
-  with scopes for scripts, webhook and Apprise notifications, Prometheus
+  with scopes for scripts, notifications over Matrix and email, Prometheus
   metrics, signed and attested release images.
 
 ## Quick start (release bundle)
@@ -132,7 +132,7 @@ docs/        deployment, QA, the backup format, decision records (docs/adr)
 The web container's nginx serves the app and proxies `/api` to the API, so
 the browser talks to one origin. The API runs migrations on start, serves
 `/api/v1` and the probes on `:8095`, `/metrics` on `:9095`, and runs the
-background jobs (imports, notifications, the hourly metadata refresh). The
+background jobs (imports, the hourly metadata refresh) and notifications. The
 tech-stack choices and the alternatives rejected are recorded in
 [`docs/adr/`](docs/adr).
 
@@ -164,7 +164,15 @@ The API reads environment variables, layered over an optional TOML file
 | `WW_RATE_LIMIT_PER_MINUTE` | no | `600` | Requests per client per minute on `/api/v1`. |
 | `WW_CORS_ALLOWED_ORIGINS` | no | — | Origins allowed to call the API with credentials; `*` is refused. Empty for the compose topology. |
 | `WW_IMPORT_MAX_BYTES` | no | `10485760` | Largest import upload (10 MiB). |
-| `WW_NOTIFICATION_ALLOWED_HOSTS` | no | — | Host names and CIDRs, comma-separated, whose private-network addresses notification channels may deliver to (a LAN Apprise or ntfy, e.g. `apprise.lan,192.168.1.0/24`). Unset delivers to public addresses only; loopback, link-local and cloud metadata addresses are always refused. |
+| `WW_MATRIX_HOMESERVER_URL` | no | — | The homeserver Stacks' Matrix bot is on, as the API reaches it. Set with the two below to send notifications over Matrix; see [Notifications](docs/DEPLOY.md#notifications). |
+| `WW_MATRIX_ACCESS_TOKEN` | no | — | The bot account's access token. |
+| `WW_MATRIX_ID_CLAIM` | no | — | The id_token claim holding each user's Matrix ID (`@ada:example.org`). |
+| `WW_SMTP_HOST` | no | — | The mail server. Set with `WW_SMTP_FROM` to send notifications by email. |
+| `WW_SMTP_PORT` | no | `587`, `465` for `tls`, `25` for `none` | Its port. |
+| `WW_SMTP_SECURITY` | no | `starttls` | `starttls` (required, never skipped), `tls` (from the first byte), or `none` (a server on a network you trust). |
+| `WW_SMTP_USERNAME` | no | — | The account to sign in with; needs the password too. Unset sends without signing in. |
+| `WW_SMTP_PASSWORD` | no | — | That account's password. |
+| `WW_SMTP_FROM` | no | — | The sender, `stacks@example.com` or `Stacks <stacks@example.com>`. |
 | `WW_JOB_RETENTION_DAYS` | no | `30` | Days a completed background job is kept before the daily prune deletes it; `0` keeps them forever. |
 | `WW_FAILED_JOB_RETENTION_DAYS` | no | `90` | Days a failed background job is kept; `0` keeps them forever. |
 | `WW_METADATA_CONNECT_TIMEOUT_SECS` | no | `3` | Connect timeout per TMDB / AniList attempt. |

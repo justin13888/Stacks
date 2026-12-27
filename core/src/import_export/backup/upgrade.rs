@@ -10,6 +10,7 @@
 //! Version 0 is the pre-release export (`{"version": 1, "entries": [...]}`
 //! with one row per live entry), which carried no `format` member.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -35,7 +36,7 @@ type Migration = fn(Value) -> Result<Value, ReadError>;
 
 /// Every upgrade step, oldest first. `MIGRATIONS[n]` turns version `n` into
 /// `n + 1`, so there are exactly [`FORMAT_VERSION`] of them.
-const MIGRATIONS: [Migration; FORMAT_VERSION as usize] = [v0_to_v1, v1_to_v2];
+const MIGRATIONS: [Migration; FORMAT_VERSION as usize] = [v0_to_v1, v1_to_v2, v2_to_v3];
 
 /// A document read and brought up to the current version.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +44,17 @@ pub struct ReadBackup {
     pub backup: Backup,
     /// The version the document was written in.
     pub read_version: u32,
+    /// The notification channels an older document held, which this release
+    /// has no use for.
+    pub left_out_channels: Vec<LeftOutChannel>,
+}
+
+/// A notification channel of an older backup, by what its owner called it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOutChannel {
+    pub name: String,
+    /// `webhook` or `apprise`.
+    pub channel_type: String,
 }
 
 /// Parse a backup file of any supported version.
@@ -50,6 +62,7 @@ pub fn read(bytes: &[u8]) -> Result<ReadBackup, ReadError> {
     let doc: Value = serde_json::from_slice(bytes)
         .map_err(|e| ReadError::Unreadable(format!("the backup is not valid JSON: {e}")))?;
     let (mut doc, version) = identify(doc)?;
+    let left_out_channels = channels(&doc).map(LeftOutChannel::read).collect();
     for migrate in &MIGRATIONS[version as usize..] {
         doc = migrate(doc)?;
     }
@@ -61,6 +74,7 @@ pub fn read(bytes: &[u8]) -> Result<ReadBackup, ReadError> {
     Ok(ReadBackup {
         backup,
         read_version: version,
+        left_out_channels,
     })
 }
 
@@ -224,6 +238,65 @@ fn v1_to_v2(mut doc: Value) -> Result<Value, ReadError> {
     Ok(doc)
 }
 
+/// The notification channels of a document older than version 3.
+fn channels(doc: &Value) -> impl Iterator<Item = &Value> {
+    let channels = doc.get("notification_channels").and_then(Value::as_array);
+    channels.into_iter().flatten()
+}
+
+impl LeftOutChannel {
+    fn read(channel: &Value) -> Self {
+        let member = |name| {
+            let value = channel.get(name).and_then(Value::as_str);
+            value.unwrap_or("unknown").to_owned()
+        };
+        Self {
+            name: member("name"),
+            channel_type: member("channel_type"),
+        }
+    }
+}
+
+/// Version 2 → 3: users no longer make notification channels, so each one is
+/// dropped with its configuration, and with it `secrets_included`. What the
+/// channels were subscribed to becomes the switches of version 3: an event is
+/// on when a channel that was on had it on.
+fn v2_to_v3(mut doc: Value) -> Result<Value, ReadError> {
+    let mut switches: Vec<(Value, bool, Value)> = Vec::new();
+    for channel in channels(&doc) {
+        let on = |v: &Value| v.get("enabled") == Some(&Value::Bool(true));
+        let subscriptions = channel.get("subscriptions").and_then(Value::as_array);
+        for subscription in subscriptions.into_iter().flatten() {
+            let member = |name| subscription.get(name).cloned().unwrap_or(Value::Null);
+            let event = member("event_type");
+            let enabled = on(channel) && on(subscription);
+            match switches.iter_mut().find(|(e, ..)| *e == event) {
+                Some((_, on, _)) => *on |= enabled,
+                None => switches.push((event, enabled, member("created_at"))),
+            }
+        }
+    }
+    let switches: Vec<Value> = switches
+        .into_iter()
+        .map(|(event, enabled, created_at)| {
+            json!({
+                "id": Uuid::now_v7(),
+                "event_type": event,
+                "enabled": enabled,
+                "created_at": created_at,
+                "updated_at": created_at,
+            })
+        })
+        .collect();
+    if let Value::Object(map) = &mut doc {
+        map.remove("notification_channels");
+        map.remove("secrets_included");
+        map.insert("notifications".into(), switches.into());
+        map.insert("format_version".into(), json!(3));
+    }
+    Ok(doc)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +358,61 @@ mod tests {
             read(doc.to_string().as_bytes()),
             Err(ReadError::Unreadable(why)) if why.contains("filter is not an object")
         ));
+    }
+
+    #[test]
+    fn version_2_channels_become_switches_and_are_named() {
+        let at = "2026-10-01T12:00:00Z";
+        let subscription = |event: &str, enabled: bool| {
+            json!({
+                "id": Uuid::nil(), "event_type": event, "enabled": enabled,
+                "config": null, "created_at": at, "updated_at": at,
+            })
+        };
+        let channel = |name: &str, enabled: bool, subscriptions: Value| {
+            json!({
+                "id": Uuid::nil(), "channel_type": "webhook", "name": name,
+                "enabled": enabled, "config": {"url": "https://x.example/s3cr3t"},
+                "created_at": at, "updated_at": at, "subscriptions": subscriptions,
+            })
+        };
+        let mut doc = v1(json!([]));
+        doc["format_version"] = json!(2);
+        doc["notification_channels"] = json!([
+            channel(
+                "off",
+                false,
+                json!([subscription("import_completed", true)])
+            ),
+            channel(
+                "home",
+                true,
+                json!([
+                    subscription("new_episode", true),
+                    subscription("import_completed", false),
+                ])
+            ),
+        ]);
+        let read = read(doc.to_string().as_bytes()).expect("upgrades");
+        let names: Vec<&str> = read
+            .left_out_channels
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(names, ["off", "home"]);
+        assert_eq!(read.left_out_channels[0].channel_type, "webhook");
+        let switches: Vec<(&str, bool)> = read
+            .backup
+            .notifications
+            .iter()
+            .map(|s| (s.event_type.as_str(), s.enabled))
+            .collect();
+        assert_eq!(
+            switches,
+            [("import_completed", false), ("new_episode", true)]
+        );
+        let written = serde_json::to_string(&read.backup).unwrap();
+        assert!(!written.contains("s3cr3t"));
     }
 
     #[test]

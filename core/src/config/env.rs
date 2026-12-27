@@ -2,14 +2,15 @@ use std::env;
 
 use super::{
     ConfigError,
-    file::FileConfig,
+    file::{FileConfig, FileMatrix, FileNotifications, FileSmtp},
     models::{
         AuthConfig, CameoConfig, ClientCredential, Config, DatabaseConfig, ImportConfig,
-        JobsConfig, NotificationsConfig, OidcConfig, ServerConfig,
+        JobsConfig, MatrixConfig, NotificationsConfig, OidcConfig, ServerConfig, SmtpConfig,
+        SmtpSecurity,
     },
 };
 use crate::auth::oidc::ClientKey;
-use crate::notifications::channels::AddressPolicy;
+use crate::notifications::Channels;
 
 /// Required value: environment variable, else config file, else error.
 fn require(key: &'static str, file: Option<String>) -> Result<String, ConfigError> {
@@ -113,6 +114,92 @@ fn validate_cors(origins: &[String]) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// The channels notifications go through. One is configured when any of its
+/// variables is set, and then has to be whole: half a configuration is a
+/// mistake, not a choice.
+fn notifications(file: FileNotifications) -> Result<NotificationsConfig, ConfigError> {
+    let config = NotificationsConfig {
+        matrix: matrix(file.matrix)?,
+        smtp: smtp(file.smtp)?,
+    };
+    Channels::new(&config).map_err(ConfigError::Invalid)?;
+    Ok(config)
+}
+
+fn matrix(file: FileMatrix) -> Result<Option<MatrixConfig>, ConfigError> {
+    let homeserver_url = optional_opt("WW_MATRIX_HOMESERVER_URL", file.homeserver_url);
+    let access_token = optional_opt("WW_MATRIX_ACCESS_TOKEN", file.access_token);
+    let id_claim = optional_opt("WW_MATRIX_ID_CLAIM", file.id_claim);
+    match (homeserver_url, access_token, id_claim) {
+        (None, None, None) => Ok(None),
+        (Some(homeserver_url), Some(access_token), Some(id_claim)) => Ok(Some(MatrixConfig {
+            homeserver_url,
+            access_token,
+            id_claim,
+        })),
+        _ => Err(ConfigError::Invalid(
+            "WW_MATRIX_HOMESERVER_URL, WW_MATRIX_ACCESS_TOKEN and WW_MATRIX_ID_CLAIM go \
+             together: set all three, or none"
+                .to_string(),
+        )),
+    }
+}
+
+fn smtp(file: FileSmtp) -> Result<Option<SmtpConfig>, ConfigError> {
+    let host = optional_opt("WW_SMTP_HOST", file.host);
+    let from = optional_opt("WW_SMTP_FROM", file.from);
+    let port = optional_opt("WW_SMTP_PORT", file.port.map(|p| p.to_string()));
+    let security = optional_opt("WW_SMTP_SECURITY", file.security);
+    let username = optional_opt("WW_SMTP_USERNAME", file.username);
+    let password = optional_opt("WW_SMTP_PASSWORD", file.password);
+    let (host, from) = match (host, from) {
+        (Some(host), Some(from)) => (host, from),
+        // The other variables have defaults a deployment may pass through.
+        (None, None) if username.is_none() && password.is_none() => return Ok(None),
+        _ => {
+            return Err(ConfigError::Invalid(
+                "WW_SMTP_HOST and WW_SMTP_FROM go together: set both to send email, or no \
+                 WW_SMTP_* variable"
+                    .to_string(),
+            ));
+        }
+    };
+    let credentials = match (username, password) {
+        (Some(username), Some(password)) => Some((username, password)),
+        (None, None) => None,
+        _ => {
+            return Err(ConfigError::Invalid(
+                "WW_SMTP_USERNAME and WW_SMTP_PASSWORD go together: set both or neither"
+                    .to_string(),
+            ));
+        }
+    };
+    let security = match security.as_deref() {
+        None | Some("starttls") => SmtpSecurity::Starttls,
+        Some("tls") => SmtpSecurity::Tls,
+        Some("none") => SmtpSecurity::None,
+        Some(other) => {
+            return Err(ConfigError::Invalid(format!(
+                "WW_SMTP_SECURITY: {other:?} is not starttls, tls or none"
+            )));
+        }
+    };
+    let port =
+        match port {
+            None => security.default_port(),
+            Some(port) => port.parse().ok().filter(|p| *p != 0).ok_or_else(|| {
+                ConfigError::Invalid(format!("WW_SMTP_PORT: {port:?} is no port"))
+            })?,
+        };
+    Ok(Some(SmtpConfig {
+        host,
+        port,
+        security,
+        credentials,
+        from,
+    }))
+}
+
 /// Build the configuration, layering environment variables over `config.toml`.
 pub fn build(file: FileConfig) -> Result<Config, ConfigError> {
     let cors_allowed_origins = parse_csv(
@@ -120,14 +207,7 @@ pub fn build(file: FileConfig) -> Result<Config, ConfigError> {
         file.server.cors_allowed_origins,
     );
     validate_cors(&cors_allowed_origins)?;
-    let notifications = NotificationsConfig {
-        allowed_hosts: parse_csv(
-            env::var("WW_NOTIFICATION_ALLOWED_HOSTS").ok().as_deref(),
-            file.notifications.allowed_hosts,
-        ),
-    };
-    AddressPolicy::from_allowed_hosts(&notifications.allowed_hosts)
-        .map_err(|e| ConfigError::Invalid(format!("WW_NOTIFICATION_ALLOWED_HOSTS: {e}")))?;
+    let notifications = notifications(file.notifications)?;
     Ok(Config {
         notifications,
         database: DatabaseConfig {
@@ -270,8 +350,8 @@ mod tests {
         assert_eq!(optional_u64(unset, Some(7), 1), 7);
     }
 
-    /// A config file holding every required value, and `allowed_hosts`.
-    fn file_with(allowed_hosts: &[&str]) -> FileConfig {
+    /// A config file holding every required value.
+    fn required() -> FileConfig {
         let mut file = FileConfig::default();
         file.database.url = Some("postgres://db".into());
         file.cameo.tmdb_api_key = Some("k".into());
@@ -279,29 +359,78 @@ mod tests {
         file.oidc.client_id = Some("stacks".into());
         file.oidc.client_secret = Some("s".into());
         file.oidc.redirect_uri = Some("https://stacks.example/auth/callback".into());
-        file.notifications.allowed_hosts =
-            Some(allowed_hosts.iter().map(|h| (*h).to_owned()).collect());
         file
     }
 
+    /// [`build`] with `[notifications]` as `toml` has it.
+    fn with_notifications(toml: &str) -> Result<NotificationsConfig, String> {
+        let mut file = required();
+        file.notifications = toml::from_str(toml).unwrap();
+        build(file)
+            .map(|config| config.notifications)
+            .map_err(|e| e.to_string())
+    }
+
+    const MATRIX: &str = r#"
+        [matrix]
+        homeserver_url = "https://matrix.example.org"
+        access_token = "syt_secret"
+        id_claim = "matrix_id"
+    "#;
+
     #[test]
-    fn the_notification_allow_list_is_checked_when_loaded() {
-        let config = build(file_with(&["apprise.lan", "10.0.0.0/8"])).unwrap();
-        assert_eq!(
-            config.notifications.allowed_hosts,
-            ["apprise.lan", "10.0.0.0/8"]
-        );
-        assert!(
-            config
-                .notifications
-                .address_policy()
-                .permits(None, "10.1.2.3".parse().unwrap())
-        );
-        let err = build(file_with(&["10.0.0.0/33"])).unwrap_err();
-        assert!(
-            err.to_string().contains("WW_NOTIFICATION_ALLOWED_HOSTS"),
-            "{err}"
-        );
+    fn either_both_or_no_channel_can_be_configured() {
+        assert_eq!(with_notifications("").unwrap(), Default::default());
+        let config = with_notifications(MATRIX).unwrap();
+        assert_eq!(config.matrix.unwrap().id_claim, "matrix_id");
+        assert_eq!(config.smtp, None);
+
+        let smtp = |rest: &str| {
+            with_notifications(&format!(
+                "[smtp]\nhost = \"mail.example.org\"\nfrom = \"Stacks <s@example.org>\"\n{rest}"
+            ))
+            .map(|config| config.smtp.unwrap())
+        };
+        let default = smtp("").unwrap();
+        assert_eq!(default.security, SmtpSecurity::Starttls);
+        assert_eq!((default.port, default.credentials), (587, None));
+        assert_eq!(smtp("security = \"tls\"").unwrap().port, 465);
+        assert_eq!(smtp("security = \"none\"").unwrap().port, 25);
+        let given = smtp("port = 2525\nusername = \"u\"\npassword = \"p\"").unwrap();
+        assert_eq!(given.port, 2525);
+        assert_eq!(given.credentials, Some(("u".into(), "p".into())));
+        for (rest, named) in [
+            ("username = \"u\"", "WW_SMTP_PASSWORD"),
+            ("security = \"ssl\"", "WW_SMTP_SECURITY"),
+            ("port = 0", "WW_SMTP_PORT"),
+        ] {
+            let err = smtp(rest).unwrap_err();
+            assert!(err.contains(named), "{err}");
+        }
+    }
+
+    #[test]
+    fn half_a_channel_is_refused_by_name_and_without_its_secret() {
+        for (toml, named) in [
+            (
+                "[matrix]\naccess_token = \"syt_secret\"",
+                "WW_MATRIX_ID_CLAIM",
+            ),
+            ("[smtp]\nhost = \"mail.example.org\"", "WW_SMTP_FROM"),
+            ("[smtp]\npassword = \"syt_secret\"", "WW_SMTP_HOST"),
+            (
+                "[smtp]\nhost = \"mail.example.org\"\nfrom = \"nobody\"",
+                "WW_SMTP_FROM",
+            ),
+            (
+                &MATRIX.replace("https://", "ftp://"),
+                "WW_MATRIX_HOMESERVER_URL",
+            ),
+        ] {
+            let err = with_notifications(toml).unwrap_err();
+            assert!(err.contains(named), "{err}");
+            assert!(!err.contains("syt_secret"), "{err}");
+        }
     }
 
     #[test]
@@ -312,7 +441,7 @@ mod tests {
             "A".repeat(43)
         );
         let with = |secret: Option<&str>, key: Option<&str>| {
-            let mut file = file_with(&[]);
+            let mut file = required();
             file.oidc.client_secret = secret.map(Into::into);
             file.oidc.client_key = key.map(Into::into);
             build(file).map(|config| config.oidc.credential)

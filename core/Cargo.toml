@@ -25,13 +25,13 @@ quick-xml = { workspace = true }
 reqwest = { workspace = true }
 base64 = { workspace = true }
 sha2 = { workspace = true }
-hmac = { workspace = true }
 hex = { workspace = true }
 rand = { workspace = true }
 ed25519-dalek = { workspace = true }
 cameo = { workspace = true }
 metrics = { workspace = true }
 schemars = { workspace = true }
+lettre = { workspace = true }
 
 [features]
 # Service methods only tests call: shorthands over the operations the API

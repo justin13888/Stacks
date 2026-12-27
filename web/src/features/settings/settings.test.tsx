@@ -1,15 +1,14 @@
 // Settings in the real app: preferences that change rendering everywhere,
-// sessions, API tokens shown once, and notification channels.
+// sessions, API tokens shown once, and notifications.
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import type {
   ApiToken,
-  Channel,
   LibraryEntry,
+  NotificationSettings,
   Session,
-  Subscription,
   User,
 } from "@/api/schemas";
 import { expectNoSeriousA11yViolations } from "@/test/axe";
@@ -78,16 +77,17 @@ const NOW = "2026-10-20T12:00:00Z";
 interface Server {
   sessions?: Session[];
   tokens?: ApiToken[];
-  channels?: Channel[];
-  subscriptions?: Subscription[];
+  notifications?: NotificationSettings;
 }
 
-/** A settings API: a stateful store of sessions, tokens and channels. */
+/** A settings API: a stateful store of sessions, tokens and switches. */
 function settingsServer(seed: Server = {}) {
   const sessions = [...(seed.sessions ?? [THIS_BROWSER])];
   let tokens = [...(seed.tokens ?? [])];
-  let channels = [...(seed.channels ?? [])];
-  const subscriptions = [...(seed.subscriptions ?? [])];
+  let notifications = seed.notifications ?? {
+    channels: [],
+    events: { new_episode: false, import_completed: false },
+  };
   let user: User = makeUser();
   const fake = fakeApi({
     titles: [FRIEREN],
@@ -137,68 +137,12 @@ function settingsServer(seed: Server = {}) {
         tokens = tokens.filter((t) => t.id !== tokenMatch[1]);
         return new Response(null, { status: 204 });
       }
-      if (method === "GET" && path === "/notification-channels") {
-        return json({ items: channels, next_cursor: null });
-      }
-      if (method === "POST" && path === "/notification-channels") {
-        const config =
-          body.config.type === "webhook"
-            ? {
-                type: "webhook" as const,
-                url: body.config.url,
-                method: body.config.method ?? "POST",
-                header_names: Object.keys(body.config.headers ?? {}),
-                has_secret: Boolean(body.config.secret),
-              }
-            : {
-                type: "apprise" as const,
-                url: body.config.url,
-                tags: body.config.tags ?? [],
-              };
-        const channel: Channel = {
-          id: "0190a8e0-0000-7000-8000-0000000000e1",
-          name: body.name,
-          enabled: true,
-          config,
-          created_at: NOW,
-          updated_at: NOW,
-        };
-        channels = [...channels, channel];
-        return json(channel, 201);
-      }
-      // A test delivery: a channel whose name says it is broken refuses it,
-      // as the server reports a receiver's error status.
-      const testMatch = path.match(/^\/notification-channels\/([^/]+)\/tests$/);
-      if (method === "POST" && testMatch) {
-        const channel = channels.find((c) => c.id === testMatch[1]);
-        if (channel?.name.startsWith("Broken")) {
-          return json(
-            {
-              type: "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#notification-delivery-failed",
-              title: "Notification delivery failed",
-              status: 502,
-              detail: "webhook responded 503 Service Unavailable",
-            },
-            502,
-            { "content-type": "application/problem+json" },
-          );
+      if (path === "/notification-settings") {
+        if (method === "PATCH") {
+          const events = { ...notifications.events, ...body.events };
+          notifications = { ...notifications, events };
         }
-        return new Response(null, { status: 204 });
-      }
-      if (method === "GET" && path === "/notification-subscriptions") {
-        return json({ items: subscriptions, next_cursor: null });
-      }
-      if (method === "POST" && path === "/notification-subscriptions") {
-        const subscription: Subscription = {
-          id: "0190a8e0-0000-7000-8000-0000000000f1",
-          channel_id: body.channel_id,
-          event: body.event,
-          enabled: true,
-          created_at: NOW,
-          updated_at: NOW,
-        };
-        subscriptions.push(subscription);
-        return json(subscription, 201);
+        return json(notifications);
       }
       return undefined;
     },
@@ -423,179 +367,55 @@ describe("settings", () => {
     expect(screen.getByText("No API tokens")).toBeInTheDocument();
   });
 
-  test("the channel form checks the declared config shape before sending it", async () => {
-    const fake = settingsServer();
-    renderApp("/settings");
-    await userEvent.click(
-      await screen.findByRole(
-        "button",
-        { name: "Add channel" },
-        { timeout: 5000 },
-      ),
-    );
-    const dialog = await screen.findByRole("dialog", { name: "Add a channel" });
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Add channel" }),
-    );
-    expect(within(dialog).getByText("Name the channel.")).toBeInTheDocument();
-    expect(
-      within(dialog).getByText("Enter an absolute http:// or https:// URL."),
-    ).toBeInTheDocument();
-
-    await userEvent.type(within(dialog).getByLabelText("Name"), "Home hook");
-    await userEvent.type(
-      within(dialog).getByLabelText("URL"),
-      "ftp://hooks.example.com",
-    );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Add header" }),
-    );
-    await userEvent.type(
-      within(dialog).getByLabelText("Header 1 name"),
-      "Bad Name",
-    );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Add channel" }),
-    );
-    expect(
-      within(dialog).getByText("Enter an absolute http:// or https:// URL."),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText(/A header name can't/)).toBeInTheDocument();
-    expect(fake.writesTo("/notification-channels")).toEqual([]);
-
-    const url = within(dialog).getByLabelText("URL");
-    await userEvent.clear(url);
-    await userEvent.type(url, "https://hooks.example.com/stacks");
-    const headerName = within(dialog).getByLabelText("Header 1 name");
-    await userEvent.clear(headerName);
-    await userEvent.type(headerName, "Authorization");
-    await userEvent.type(
-      within(dialog).getByLabelText("Header 1 value"),
-      "Bearer abc",
-    );
-    await userEvent.type(
-      within(dialog).getByLabelText("Signing secret"),
-      "shh",
-    );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Add channel" }),
-    );
-
-    await screen.findByText("Home hook");
-    expect(fake.writesTo("/notification-channels")).toEqual([
-      {
-        method: "POST",
-        path: "/notification-channels",
-        body: {
-          name: "Home hook",
-          config: {
-            type: "webhook",
-            url: "https://hooks.example.com/stacks",
-            method: "POST",
-            headers: { Authorization: "Bearer abc" },
-            secret: "shh",
-          },
-        },
-      },
-    ]);
-  });
-
-  test("an Apprise channel sends its tags, and an event subscribes it", async () => {
-    const fake = settingsServer();
-    renderApp("/settings");
-    await userEvent.click(
-      await screen.findByRole(
-        "button",
-        { name: "Add channel" },
-        { timeout: 5000 },
-      ),
-    );
-    const dialog = await screen.findByRole("dialog", { name: "Add a channel" });
-    await userEvent.type(within(dialog).getByLabelText("Name"), "Phone");
-    await chooseOption("Type", "Apprise");
-    await userEvent.type(
-      within(dialog).getByLabelText("URL"),
-      "https://apprise.example.com/notify/key",
-    );
-    await userEvent.type(within(dialog).getByLabelText("Tags"), "tv, anime");
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Add channel" }),
-    );
-    await screen.findByText("Phone");
-    expect(fake.writesTo("/notification-channels")[0]?.body).toEqual({
-      name: "Phone",
-      config: {
-        type: "apprise",
-        url: "https://apprise.example.com/notify/key",
-        tags: ["tv", "anime"],
+  test("notifications show each channel's address, or why there is none, and switch events", async () => {
+    const fake = settingsServer({
+      notifications: {
+        channels: [
+          { channel: "matrix", address: "@ada:example.org" },
+          { channel: "email", no_address: "unverified" },
+        ],
+        events: { new_episode: false, import_completed: true },
       },
     });
-
-    await userEvent.click(
-      screen.getByRole("checkbox", { name: "A new episode is out" }),
-    );
-    await waitFor(() =>
-      expect(fake.writesTo("/notification-subscriptions")).toEqual([
-        {
-          method: "POST",
-          path: "/notification-subscriptions",
-          body: {
-            channel_id: "0190a8e0-0000-7000-8000-0000000000e1",
-            event: "new_episode",
-          },
-        },
-      ]),
+    renderApp("/settings");
+    const section = await screen.findByRole(
+      "region",
+      { name: "Notifications" },
+      { timeout: 5000 },
     );
     expect(
-      await screen.findByRole("checkbox", { name: "A new episode is out" }),
+      await within(section).findByText("@ada:example.org"),
+    ).toBeInTheDocument();
+    expect(section).toHaveTextContent(
+      "Your sign-in provider hasn't verified your email address.",
+    );
+    // Nothing here takes an address.
+    expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(
+      within(section).getByRole("checkbox", { name: "An import finished" }),
     ).toBeChecked();
+
+    const episodes = within(section).getByRole("checkbox", {
+      name: "A new episode is out",
+    });
+    await userEvent.click(episodes);
+    await waitFor(() => expect(episodes).toBeChecked());
+    expect(fake.writesTo("/notification-settings")).toEqual([
+      {
+        method: "PATCH",
+        path: "/notification-settings",
+        body: { events: { new_episode: true } },
+      },
+    ]);
   });
 
-  test("Send test asks the server to deliver, and says how the receiver answered", async () => {
-    const webhook = (id: string, name: string): Channel => ({
-      id,
-      name,
-      enabled: false,
-      config: {
-        type: "webhook",
-        url: `https://hooks.example.test/${id}`,
-        method: "POST",
-        header_names: [],
-        has_secret: false,
-      },
-      created_at: NOW,
-      updated_at: NOW,
-    });
-    const home = webhook("0190a8e0-0000-7000-8000-0000000000e2", "Home");
-    const broken = webhook("0190a8e0-0000-7000-8000-0000000000e3", "Broken");
-    const fake = settingsServer({ channels: [home, broken] });
+  test("with no channel configured, notifications say so and offer nothing", async () => {
+    settingsServer();
     renderApp("/settings");
-
-    // A disabled channel can be tested too.
-    await userEvent.click(
-      await screen.findByRole(
-        "button",
-        { name: "Send a test to Home" },
-        { timeout: 5000 },
-      ),
-    );
-    expect(
-      await screen.findByText("Home accepted the test notification."),
-    ).toBeInTheDocument();
-    expect(
-      fake
-        .writesTo(`/notification-channels/${home.id}/tests`)
-        .map(({ method, path }) => ({ method, path })),
-    ).toEqual([
-      { method: "POST", path: `/notification-channels/${home.id}/tests` },
-    ]);
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Send a test to Broken" }),
-    );
-    expect(
-      await screen.findByText("webhook responded 503 Service Unavailable"),
-    ).toBeInTheDocument();
+    await screen.findByText("Notifications aren't set up", undefined, {
+      timeout: 5000,
+    });
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
   test("the page has no serious accessibility violations", async () => {

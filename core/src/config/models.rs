@@ -12,23 +12,58 @@ pub struct Config {
     pub notifications: NotificationsConfig,
 }
 
-/// Where notification channels may deliver.
+/// The channels notifications go through: either, both or neither. Every
+/// member is usable: [`build`](super::env::build) checks it. Whether the
+/// servers accept the credentials is found out at startup, which goes on
+/// either way.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationsConfig {
-    /// Host names and CIDRs whose private-network addresses (RFC 1918,
-    /// `100.64.0.0/10`, `fc00::/7`) a channel may deliver to, such as a
-    /// self-hosted Apprise or ntfy on the LAN. Empty (the default) permits
-    /// public addresses only. Loopback, link-local and the like are refused
-    /// whatever this says. Each entry is valid: [`build`](super::env::build)
-    /// checks it.
-    pub allowed_hosts: Vec<String>,
+    pub matrix: Option<MatrixConfig>,
+    pub smtp: Option<SmtpConfig>,
 }
 
-impl NotificationsConfig {
-    /// The address policy deliveries are held to.
-    pub fn address_policy(&self) -> crate::notifications::channels::AddressPolicy {
-        crate::notifications::channels::AddressPolicy::from_allowed_hosts(&self.allowed_hosts)
-            .unwrap_or_default()
+/// The bot account that sends Matrix messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatrixConfig {
+    /// The homeserver's client-server API address.
+    pub homeserver_url: String,
+    pub access_token: String,
+    /// The id_token claim holding a user's Matrix user id.
+    pub id_claim: String,
+}
+
+/// The mail server that sends email.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    pub security: SmtpSecurity,
+    /// User name and password; `None` for a server that asks for none.
+    pub credentials: Option<(String, String)>,
+    /// The sender: an address, or `Name <address>`.
+    pub from: String,
+}
+
+/// How the connection to the mail server is protected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SmtpSecurity {
+    /// Upgraded to TLS before anything is said; a server that cannot is
+    /// refused.
+    Starttls,
+    /// TLS from the first byte.
+    Tls,
+    /// Not at all: for a server on the same trusted network only.
+    None,
+}
+
+impl SmtpSecurity {
+    /// The port a server usually offers this on.
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Starttls => 587,
+            Self::Tls => 465,
+            Self::None => 25,
+        }
     }
 }
 

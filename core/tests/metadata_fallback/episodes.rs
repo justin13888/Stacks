@@ -16,8 +16,8 @@ use super::*;
 async fn new_episodes_are_stored_and_announced_to_watchers() {
     let t = test_db!();
     let db = &t.db;
-    let watcher = common::user(db).await;
-    let planner = common::user(db).await;
+    let watcher = common::listener(db).await;
+    let planner = common::listener(db).await;
     let mock = MockProvider::default();
     let id = MediaId::new(Provider::Tmdb, MediaKind::Show, 1399);
     mock.script()
@@ -111,23 +111,12 @@ async fn new_episodes_are_stored_and_announced_to_watchers() {
 /// The episode ids queued as `new_episode` notifications, sorted; every one
 /// must be addressed to `user`.
 async fn announced(db: &sea_orm::DatabaseConnection, user: uuid::Uuid) -> Vec<String> {
-    let mut ids: Vec<String> = job::Entity::find()
-        .filter(job::Column::JobType.eq(JobType::Notification))
-        .all(db)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter_map(|j| j.payload)
-        .map(|p| {
-            assert_eq!(p["user_id"], user.to_string());
-            p["event"]["new_episode"]["episode_id"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
-    ids.sort();
-    ids
+    let queued = common::queued_events(db, user).await;
+    assert_eq!(
+        common::count(db, "notification_outbox").await,
+        i64::try_from(queued.len()).unwrap()
+    );
+    queued
 }
 
 /// A show with one watcher, its detection baselined by one refresh.
@@ -150,7 +139,7 @@ async fn watched(
     id: &MediaId,
     season: Season,
 ) -> (media::Model, uuid::Uuid) {
-    let watcher = common::user(db).await;
+    let watcher = common::listener(db).await;
     mock.script().seasons.insert(id.clone(), vec![season]);
     let row = service(db, mock).ensure_in_catalog(id).await.unwrap();
     LibraryService::new(db.clone())
