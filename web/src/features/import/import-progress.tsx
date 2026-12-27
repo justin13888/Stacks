@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatInstant, formatTime, humanizeMinutes } from "@/lib/format";
+import { ImportFindings } from "./import-findings";
 import { IMPORT_STEPS, Steps } from "./import-wizard";
 import { MatchResolution, ResolveRow } from "./match-resolution";
 import {
@@ -128,6 +129,7 @@ function ImportBody({ detail }: { detail: ImportDetail }) {
           </div>
         ))}
       </dl>
+      <ImportFindings detail={detail} />
       {!active && (
         <>
           <MatchResolution detail={detail} />

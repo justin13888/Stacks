@@ -200,6 +200,9 @@ async fn every_enum_column_has_a_check_constraint() {
         "UPDATE list_items SET position = ''",
         "UPDATE media SET refresh_failures = -1",
         "UPDATE users SET display_name = '  '",
+        "UPDATE imports SET findings = '{}', no_place_count = 0, unexpected_count = 0",
+        "UPDATE imports SET findings = '[]', no_place_count = -1, unexpected_count = 0",
+        "UPDATE imports SET findings = '[]'", // findings without their counts
     ] {
         assert_rejected_by_check(db, sql).await;
     }

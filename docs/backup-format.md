@@ -179,7 +179,10 @@ between servers.
 
 `POST /api/v1/imports` (`createImport`) accepts other trackers' exports. It
 checks the file, keeps the original, and queues a background import. The
-import is followed with `getImport`.
+import is followed with `getImport`. A file that is not a whole list of
+movies and shows is refused with the reason: one of an unknown shape, a manga
+list (one holding a title with a manga's fields or media type), or one that
+says it has pages the file lacks. Several pages supplied together are fine.
 
 | `source` | File |
 | --- | --- |
@@ -190,10 +193,28 @@ import is followed with `getImport`.
 From MAL, the importer reads the status, the score (MAL's 0 means no
 score), the episodes watched, and the start and finish dates. A date keeps
 its precision: `2024-05-00` is May 2024, and `0000-00-00` is no date. It
-also reads the rewatch count, whether a rewatch is under way, and the
-comments. From TMDB, a rated title is `completed` with its rating as the
+also reads the rewatch count, whether a rewatch is under way, the comments,
+and the tags. From TMDB, a rated title is `completed` with its rating as the
 score, a watchlisted one is `planning`, and a favourite gets the favourite
 flag.
+
+Every part of the file ends in exactly one of three groups:
+
+- **mapped:** Stacks used it, or it is a known field that says nothing (an
+  empty `my_storage`);
+- **`no_place`:** the source is known to write it, and Stacks has no place for
+  it (MAL's priority, TMDB's overview);
+- **`unexpected`:** Stacks does not know the field, or cannot read its value: a
+  date that is no date, a score past 10, more than 10,000 episodes, 1,000
+  rewatches or 200 tags on one title, or a TMDB list contradicting another
+  about a title.
+
+`GET /api/v1/imports/{id}/findings` (`listImportFindings`) lists the last two
+with where each is and what it says, from the upload on. Nothing is defaulted
+or cut short: an unexpected value is left out of its row. A row whose status
+cannot be read, or a TMDB row whose media type cannot, is `failed` rather than
+applied with a guess, and cannot be matched by hand either; add that title to
+the library yourself.
 
 Each row is matched to a title in this order:
 
@@ -216,7 +237,8 @@ title, and `{"action": "skip"}` sets a row with no title aside as
 plays it logged on the old title are voided, and no other play. An entry it
 added to the library (or brought back from the trash) goes to the trash only
 when nothing else is on it: no other live play (the user's own, or another
-row's), no change recorded since the row was applied, and no tag. Otherwise
+row's), no change recorded since the row was applied, and no tag but the ones
+the row brought. Otherwise
 the entry stays, and the answer's `previous_entry` (`trashed`, `kept` or
 `absent`) says which. What the row changed on an entry that was already
 there stays, in that entry's history. A row
@@ -227,6 +249,8 @@ import job is working on can be resolved at the same time: it is applied
 once, by whichever comes first.
 
 A matched row becomes the entry's status, score, notes and favourite flag.
+Its tags are added to the entry, each as the user's tag of that name, made if
+there is none; an import takes no tag away.
 Run 1 carries the row's dates, and each rewatch adds a run. The current
 run gets a play for each watched episode, or for a watched movie. These
 plays have `source = import` and point at the import. Importing the same

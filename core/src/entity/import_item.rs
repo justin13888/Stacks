@@ -12,7 +12,11 @@ pub struct Model {
     pub id: Uuid,
     pub import_id: Uuid,
     pub row_number: i32,
+    /// The row in Stacks' terms, as the parser read it
+    /// ([`crate::import_export::ImportEntry`]).
     pub raw: Json,
+    /// The row as the file writes it; `None` for one read before it was kept.
+    pub original: Option<String>,
     pub outcome: ImportOutcome,
     pub matched_media_id: Option<Uuid>,
     pub confidence: Option<f32>,
