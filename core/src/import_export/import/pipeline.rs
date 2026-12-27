@@ -1,46 +1,48 @@
 //! Import runs: an uploaded file becomes an `imports` row (keeping the
-//! original file), each parsed row an `import_items` row with its outcome,
-//! and matched rows are applied to the library ([`super::apply`]) with their
-//! `entry_events`, like any other library change.
+//! original file) and each parsed row an `import_items` row, which the
+//! `import` job matches to a title. That is all an upload does. The result
+//! is a plan ([`super::plan`]) its owner looks over, decides ([`decide`],
+//! [`match_by_hand`](ImportPipeline::match_by_hand), [`acknowledge`]) and
+//! then adopts ([`adopt`]) or discards ([`discard`]). Adopting it is the only
+//! thing here that writes to the library.
 //!
-//! No row is ever dropped. Every row ends `applied`, `skipped`, `unmatched`
-//! (with its candidates, to resolve by hand), `failed` (with the reason), or
-//! — while the metadata provider is unavailable — `pending_retry`, which the
-//! `import` job comes back to. An import's `total` is always the sum of the
-//! five.
+//! No row is ever dropped. A row the job has read is `matched`, `unmatched`
+//! (with its candidates, to match by hand), `failed` (with the reason), or,
+//! while the metadata provider is unavailable, `pending_retry`, which the job
+//! comes back to. Its owner can set it aside, and adopting makes a matched
+//! row `applied`. An import's `total` is always the sum of them all.
 
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::sea_query::Expr;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, TransactionTrait};
 use uuid::Uuid;
 
+mod adoption;
+mod decisions;
 mod outcome;
 mod stored;
 
-use outcome::{Outcome, lock_if, set_status, tally, write_outcome};
+pub use adoption::{AdoptError, Readiness, adopt, plan_of};
+pub use decisions::{DecideError, Decision, acknowledge, decide, discard};
+pub use outcome::give_up;
+use outcome::{Outcome, lock_if, move_on, tally, write_outcome};
 use stored::Findings;
 pub use stored::{
     find_for_user, find_item, findings, items, items_with_matches, list_for_user, row_of,
 };
 
-use crate::entity::enums::{
-    ChannelType, ConflictStrategy, ImportOutcome, ImportSource, ImportStatus, JobType,
-};
-use crate::entity::{import, import_item, media};
+use crate::entity::enums::{ChannelType, ImportOutcome, ImportSource, ImportStatus, JobType};
+use crate::entity::{import, import_item};
 use crate::import_export::error::ImportExportError;
-use crate::import_export::import::apply::{self, Unapplied};
 use crate::import_export::import::matching::{Matcher, Resolution};
 use crate::import_export::import::report::Parsed;
 use crate::import_export::import::{mal, tmdb};
-use crate::import_export::models::{ImportEntry, ImportReport};
+use crate::import_export::models::ImportReport;
 use crate::jobs::repo as jobs_repo;
-use crate::media::{MediaError, MediaId, MediaService, MetadataProvider};
+use crate::media::MetadataProvider;
 use crate::notifications::{NotificationEvent, outbox};
 
 /// How many runs in a row an `import` job may settle nothing in because the
@@ -83,7 +85,6 @@ pub async fn submit(
     source: ImportSource,
     filename: Option<String>,
     bytes: Vec<u8>,
-    strategy: ConflictStrategy,
     max_bytes: u64,
 ) -> Result<import::Model, ImportExportError> {
     if bytes.len() as u64 > max_bytes {
@@ -99,18 +100,19 @@ pub async fn submit(
         user_id: Set(user_id),
         source: Set(source),
         status: Set(ImportStatus::Pending),
-        conflict_strategy: Set(strategy),
         original_filename: Set(filename),
         original_size: Set(bytes.len() as i64),
         original_file: Set(Some(bytes)),
         total_count: Set(0),
+        matched_count: Set(0),
         applied_count: Set(0),
-        skipped_count: Set(0),
+        set_aside_count: Set(0),
         unmatched_count: Set(0),
         failed_count: Set(0),
         findings: Set(Some(findings.stored)),
         no_place_count: Set(Some(findings.no_place)),
         unexpected_count: Set(Some(findings.unexpected)),
+        acknowledged: Set(Vec::new()),
         error: Set(None),
         started_at: Set(None),
         completed_at: Set(None),
@@ -133,49 +135,6 @@ pub async fn submit(
     Ok(row)
 }
 
-/// Why a row cannot be resolved by hand.
-#[derive(Debug, thiserror::Error)]
-pub enum ResolveError {
-    /// The import has no row with that number.
-    #[error("the import has no row with that number")]
-    NoSuchRow,
-    /// The row cannot take this resolution in its current outcome: it has
-    /// not been read yet, or (to skip it) it already has a title.
-    #[error("the row is {outcome}; {allowed}")]
-    NotResolvable {
-        outcome: ImportOutcome,
-        /// Which rows the resolution takes.
-        allowed: &'static str,
-    },
-    /// The row says something Stacks could only guess at, so it applies to
-    /// no title ([`ImportEntry::refusal`]).
-    #[error("the row cannot be applied: {0}")]
-    NotApplicable(String),
-    /// The title named does not exist.
-    #[error("{0}")]
-    TitleNotFound(String),
-    #[error(transparent)]
-    Other(#[from] ImportExportError),
-}
-
-impl From<sea_orm::DbErr> for ResolveError {
-    fn from(e: sea_orm::DbErr) -> Self {
-        Self::Other(e.into())
-    }
-}
-
-/// A row matched by hand ([`ImportPipeline::resolve_item`]).
-#[derive(Debug, Clone)]
-pub struct Resolved {
-    /// The row as it now stands.
-    pub item: import_item::Model,
-    /// The title it is matched to.
-    pub media: media::Model,
-    /// What became of the old title's entry, when the row was re-pointed;
-    /// `None` when it had no title before, or already had this one.
-    pub previous: Option<Unapplied>,
-}
-
 impl ImportPipeline {
     pub fn new(db: DatabaseConnection, metadata: Arc<dyn MetadataProvider>) -> Self {
         Self {
@@ -186,7 +145,7 @@ impl ImportPipeline {
         }
     }
 
-    /// Queue the notification of a completed import on these channels.
+    /// Queue the notification of an import that is ready on these channels.
     pub fn notifying(mut self, channels: Vec<ChannelType>) -> Self {
         self.notify = channels;
         self
@@ -199,9 +158,11 @@ impl ImportPipeline {
     }
 
     /// Process a submitted import: read the file into rows (once), then
-    /// match and apply every row without an outcome yet, or waiting for a
-    /// retry. Safe to re-run after a crash: a row with an outcome is never
-    /// applied twice.
+    /// match every row not read yet, or waiting for a retry. Once none is
+    /// left, the plans are worked out against the library as it is then, and
+    /// the import is `planned`. The library is not written to. Safe to re-run
+    /// after a crash; an import that is planned, adopted or discarded is left
+    /// as it is.
     ///
     /// When the metadata provider cannot answer a row (it is down, or its
     /// rate limit is too long to wait out), that row and every row after it
@@ -219,7 +180,14 @@ impl ImportPipeline {
             .one(&self.db)
             .await?
             .ok_or_else(|| ImportExportError::Internal(format!("import {import_id} not found")))?;
-        set_status(&self.db, imp.id, ImportStatus::Running, None).await?;
+        if !move_on(&self.db, imp.id, ImportStatus::Running, None).await? {
+            return Ok(RunReport {
+                counts: tally(&self.db, imp.id).await?,
+                settled: 0,
+                status: imp.status,
+                paused: None,
+            });
+        }
 
         // The rows are recorded once, together: an import that comes back
         // goes on with the ones it has.
@@ -231,7 +199,7 @@ impl ImportPipeline {
                     // A file that does not parse will never parse: fail the
                     // import for good rather than retrying.
                     let why = Some(e.to_string());
-                    set_status(&self.db, imp.id, ImportStatus::Failed, why).await?;
+                    move_on(&self.db, imp.id, ImportStatus::Failed, why).await?;
                     return Ok(RunReport {
                         counts: tally(&self.db, imp.id).await?,
                         settled: 0,
@@ -263,7 +231,10 @@ impl ImportPipeline {
                 paused = Some(Pause::TurnOver);
                 break;
             }
-            // A row resolved by hand meanwhile keeps the outcome it has now,
+            if !outcome::is_running(&self.db, imp.id).await? {
+                break;
+            }
+            // A row matched by hand meanwhile keeps the outcome it has now,
             // here and below: `settle` only writes a row still waiting.
             if let Some(why) = &halted {
                 // A row already waiting keeps its reason; only a row not yet
@@ -277,7 +248,7 @@ impl ImportPipeline {
                 continue;
             }
             // A row with something Stacks could only guess at is not matched:
-            // it would not be applied to any title.
+            // it would not be adopted for any title.
             let entry = row_of(&item).and_then(|e| e.refusal().map_or(Ok(e), Err));
             let entry = match entry {
                 Ok(e) => e,
@@ -296,30 +267,17 @@ impl ImportPipeline {
                 Resolution::Matched {
                     media,
                     confidence,
+                    by,
                     candidates,
                 } => {
                     let candidates = (!candidates.is_empty())
                         .then(|| serde_json::to_value(&candidates))
                         .transpose()
                         .map_err(|e| ImportExportError::Serialization(e.to_string()))?;
-                    let done = self
-                        .apply_item(
-                            &imp,
-                            &item,
-                            WAITING,
-                            Match {
-                                media: &media,
-                                confidence,
-                                candidates,
-                            },
-                            &entry,
-                            true,
-                        )
-                        .await?;
-                    if done.is_ok() {
-                        settled += 1;
+                    Outcome {
+                        candidates,
+                        ..Outcome::matched(media.id, confidence, by)
                     }
-                    continue;
                 }
                 Resolution::Unmatched(candidates) => Outcome {
                     candidates: Some(
@@ -350,177 +308,8 @@ impl ImportPipeline {
         })
     }
 
-    /// Match one row of `import_id` to `title` by hand, and apply it under
-    /// the import's conflict strategy. The match stays with this user's
-    /// import rows, so their next import of the same MAL id matches on its
-    /// own; it is never written to the shared `media_refs`, where it would
-    /// match every other account's rows too.
-    ///
-    /// A row the import already matched (or one resolved by hand before) is
-    /// re-pointed: what its application did to the old title's entry is
-    /// taken back first ([`apply::unapply`]), in the same transaction, and
-    /// [`Resolved::previous`] says what became of that entry. A row
-    /// already matched to `title` is left as it is. Only a row the import
-    /// has not read yet is refused.
-    ///
-    /// The row is locked while it is applied, so the import job working on
-    /// the same row cannot apply it a second time: whichever comes second
-    /// finds the row settled.
-    pub async fn resolve_item(
-        &self,
-        import_id: Uuid,
-        row_number: i32,
-        title: &MediaId,
-    ) -> Result<Resolved, ResolveError> {
-        let imp = import::Entity::find_by_id(import_id)
-            .one(&self.db)
-            .await?
-            .ok_or(ResolveError::NoSuchRow)?;
-        let item = find_item(&self.db, import_id, row_number)
-            .await?
-            .ok_or(ResolveError::NoSuchRow)?;
-        let refused = |outcome| ResolveError::NotResolvable {
-            outcome,
-            allowed: "only a row the import has read can be matched",
-        };
-        if !MATCHABLE.contains(&item.outcome) {
-            return Err(refused(item.outcome));
-        }
-        let entry = row_of(&item).map_err(ImportExportError::Internal)?;
-        if let Some(why) = entry.refusal() {
-            return Err(ResolveError::NotApplicable(why));
-        }
-        let media = match MediaService::new(self.db.clone(), self.metadata.clone())
-            .ensure_in_catalog(title)
-            .await
-        {
-            Ok(m) => m,
-            Err(MediaError::NotFound(why)) => return Err(ResolveError::TitleNotFound(why)),
-            Err(e) => return Err(ImportExportError::Internal(e.to_string()).into()),
-        };
-        let chosen = Match {
-            media: &media,
-            confidence: 1.0,
-            // The row keeps the candidates it was shown.
-            candidates: None,
-        };
-        let (item, previous) = self
-            .apply_item(&imp, &item, MATCHABLE, chosen, &entry, false)
-            .await?
-            .map_err(refused)?;
-        tally(&self.db, import_id).await?;
-        Ok(Resolved {
-            item,
-            media,
-            previous,
-        })
-    }
-
-    /// Set a row no title was applied for aside by hand: it becomes
-    /// `skipped`, with no title, and keeps its candidates so it can still be
-    /// matched later. A row already set aside is left as it is; a row with a
-    /// title, or one the import has not read yet, is refused.
-    pub async fn skip_item(
-        &self,
-        import_id: Uuid,
-        row_number: i32,
-    ) -> Result<import_item::Model, ResolveError> {
-        let item = find_item(&self.db, import_id, row_number)
-            .await?
-            .ok_or(ResolveError::NoSuchRow)?;
-        if item.outcome == ImportOutcome::Skipped && item.matched_media_id.is_none() {
-            return Ok(item);
-        }
-        let skipped = self
-            .settle(&item, RESOLVABLE, Outcome::new(ImportOutcome::Skipped))
-            .await?
-            .map_err(|outcome| ResolveError::NotResolvable {
-                outcome,
-                allowed: "only an unmatched, failed or retrying row can be skipped",
-            })?;
-        tally(&self.db, import_id).await?;
-        Ok(skipped)
-    }
-
-    /// Apply a row matched as `chosen` and record its outcome in one
-    /// transaction, with the row locked, if its outcome is still one of
-    /// `expected`; otherwise `Err` with the outcome it has now, and nothing
-    /// is applied.
-    ///
-    /// A row that already has a title is re-pointed: its earlier
-    /// application is taken back first ([`apply::unapply`]), and a row
-    /// already matched to `chosen`'s title is returned as it is.
-    ///
-    /// A row that fails to apply is recorded `failed` with the reason when
-    /// `record_failure`; otherwise the failure is returned and the row is
-    /// left as it was.
-    async fn apply_item(
-        &self,
-        imp: &import::Model,
-        item: &import_item::Model,
-        expected: &[ImportOutcome],
-        chosen: Match<'_>,
-        entry: &ImportEntry,
-        record_failure: bool,
-    ) -> Result<Result<(import_item::Model, Option<Unapplied>), ImportOutcome>, ImportExportError>
-    {
-        let Match {
-            media,
-            confidence,
-            candidates,
-        } = chosen;
-        let txn = self.db.begin().await?;
-        let locked = match lock_if(&txn, item.id, expected).await? {
-            Ok(locked) => locked,
-            Err(now) => {
-                txn.rollback().await?;
-                return Ok(Err(now));
-            }
-        };
-        let mut unapplied = None;
-        if let Some(previous) = locked.matched_media_id
-            && matches!(
-                locked.outcome,
-                ImportOutcome::Applied | ImportOutcome::Skipped
-            )
-        {
-            if previous == media.id {
-                txn.rollback().await?;
-                return Ok(Ok((locked, None)));
-            }
-            unapplied =
-                Some(apply::unapply(&txn, imp.user_id, previous, imp.id, locked.updated_at).await?);
-        }
-        let applied = apply::apply(
-            &txn,
-            imp.user_id,
-            media,
-            entry,
-            imp.conflict_strategy,
-            imp.id,
-        )
-        .await;
-        if let Err(why) = &applied
-            && !record_failure
-        {
-            txn.rollback().await?;
-            return Err(ImportExportError::Internal(why.clone()));
-        }
-        let row = write_outcome(
-            &txn,
-            &locked,
-            Outcome {
-                candidates,
-                ..Outcome::applied(applied, media.id, confidence)
-            },
-        )
-        .await?;
-        txn.commit().await?;
-        Ok(Ok((row, unapplied)))
-    }
-
-    /// Record an outcome that applies nothing, if the row's outcome is still
-    /// one of `expected`; otherwise `Err` with the outcome it has now.
+    /// Record a row's outcome, if the one it has is still one of `expected`;
+    /// otherwise `Err` with the outcome it has now.
     async fn settle(
         &self,
         item: &import_item::Model,
@@ -540,40 +329,44 @@ impl ImportPipeline {
         Ok(Ok(row))
     }
 
-    /// Count the outcomes, and mark the import completed — or, with rows
-    /// still waiting for the metadata provider, pending again. Completing it
-    /// queues its notification in the same transaction.
+    /// Count the outcomes, and mark the import planned, its plans worked out
+    /// from the library as it is now, or, with rows still waiting for the
+    /// metadata provider, pending again. Being planned queues its
+    /// notification in the same transaction. An import discarded meanwhile
+    /// stays so.
     async fn finish(
         &self,
         imp: &import::Model,
         paused: Option<Pause>,
     ) -> Result<(ImportReport, ImportStatus), ImportExportError> {
-        let report = tally(&self.db, imp.id).await?;
-        let status = if report.pending_retry > 0 {
-            ImportStatus::Pending
-        } else {
-            ImportStatus::Completed
-        };
-        let error = (status == ImportStatus::Pending).then(|| {
-            format!(
+        let txn = self.db.begin().await?;
+        let now = stored::lock(&txn, imp.id).await?;
+        let report = tally(&txn, imp.id).await?;
+        if now.status != ImportStatus::Running {
+            txn.commit().await?;
+            return Ok((report, now.status));
+        }
+        if report.pending_retry > 0 {
+            let why = format!(
                 "{} rows are waiting: {}",
                 report.pending_retry,
                 paused.unwrap_or(Pause::Outage)
-            )
-        });
-        let txn = self.db.begin().await?;
-        set_status(&txn, imp.id, status, error).await?;
-        if status == ImportStatus::Completed {
-            let event = NotificationEvent::ImportCompleted {
-                import_id: imp.id,
-                total: report.total,
-                succeeded: report.applied,
-                failed: report.failed + report.unmatched,
-            };
-            outbox::enqueue(&txn, &self.notify, &[imp.user_id], &event).await?;
+            );
+            move_on(&txn, imp.id, ImportStatus::Pending, Some(why)).await?;
+            txn.commit().await?;
+            return Ok((report, ImportStatus::Pending));
         }
+        adoption::take_snapshots(&txn, &now).await?;
+        move_on(&txn, imp.id, ImportStatus::Planned, None).await?;
+        let event = NotificationEvent::ImportCompleted {
+            import_id: imp.id,
+            total: report.total,
+            matched: report.matched,
+            undecided: report.failed + report.unmatched,
+        };
+        outbox::enqueue(&txn, &self.notify, &[imp.user_id], &event).await?;
         txn.commit().await?;
-        Ok((report, status))
+        Ok((report, ImportStatus::Planned))
     }
 }
 
@@ -582,11 +375,12 @@ impl ImportPipeline {
 pub struct RunReport {
     /// The import's counts after the run.
     pub counts: ImportReport,
-    /// Rows this run gave a final outcome (applied, skipped, unmatched or
-    /// failed). A deferred run that settled some has made progress.
+    /// Rows this run read (matched, unmatched or failed). A deferred run that
+    /// settled some has made progress.
     pub settled: u32,
-    /// Where the run left the import: completed, pending (rows wait for the
-    /// metadata provider), or failed (the stored file no longer parses).
+    /// Where the run left the import: planned, pending (rows wait for the
+    /// metadata provider), failed (the stored file no longer parses), or
+    /// discarded meanwhile.
     pub status: ImportStatus,
     /// Why the run stopped with rows still waiting.
     pub paused: Option<Pause>,
@@ -626,56 +420,3 @@ impl fmt::Display for Pause {
 
 /// Rows the import job works on.
 const WAITING: &[ImportOutcome] = &[ImportOutcome::Pending, ImportOutcome::PendingRetry];
-
-/// Rows no title was applied for, which [`ImportPipeline::skip_item`]
-/// accepts.
-const RESOLVABLE: &[ImportOutcome] = &[
-    ImportOutcome::Unmatched,
-    ImportOutcome::Failed,
-    ImportOutcome::PendingRetry,
-];
-
-/// Rows [`ImportPipeline::resolve_item`] accepts: every row the import has
-/// read.
-const MATCHABLE: &[ImportOutcome] = &[
-    ImportOutcome::Unmatched,
-    ImportOutcome::Failed,
-    ImportOutcome::PendingRetry,
-    ImportOutcome::Applied,
-    ImportOutcome::Skipped,
-];
-
-/// The title a row is applied for, and how it was chosen.
-struct Match<'a> {
-    media: &'a media::Model,
-    confidence: f32,
-    /// The candidates to store with the row; `None` keeps the ones it has.
-    candidates: Option<serde_json::Value>,
-}
-
-/// Mark an import failed because its job gave up on it (its attempts are
-/// spent), unless it already finished. Its waiting rows keep their outcome,
-/// so retrying the job resumes it.
-pub async fn give_up(
-    db: &DatabaseConnection,
-    import_id: Uuid,
-    why: &str,
-) -> Result<(), ImportExportError> {
-    import::Entity::update_many()
-        .col_expr(
-            import::Column::Status,
-            Expr::value(ImportStatus::Failed.as_str()),
-        )
-        .col_expr(
-            import::Column::Error,
-            Expr::value(format!(
-                "the import job gave up ({why}); retry the job to resume the waiting rows"
-            )),
-        )
-        .col_expr(import::Column::CompletedAt, Expr::current_timestamp())
-        .filter(import::Column::Id.eq(import_id))
-        .filter(import::Column::Status.ne(ImportStatus::Completed))
-        .exec(db)
-        .await?;
-    Ok(())
-}

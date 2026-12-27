@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use sea_orm::EntityTrait;
 use serde_json::{Value, json};
-use stacks_core::entity::enums::{ConflictStrategy, ImportSource, ImportStatus, JobType};
+use stacks_core::entity::enums::{ImportSource, ImportStatus, JobType};
 use stacks_core::entity::{job, media};
 use stacks_core::import_export::import::ImportPipeline;
 use stacks_core::import_export::import::pipeline::{self, Pause};
@@ -358,7 +358,6 @@ async fn a_long_import_outlasts_a_strict_changing_limit() {
         ImportSource::MalJson,
         None,
         mal_rows(ROWS),
-        ConflictStrategy::Skip,
         1 << 20,
     )
     .await
@@ -379,15 +378,15 @@ async fn a_long_import_outlasts_a_strict_changing_limit() {
         let (mut steps, mut still) = (0, Duration::ZERO);
         loop {
             let imp = read().await;
-            if imp.applied_count != last {
+            if imp.matched_count != last {
                 steps += 1;
-                (last, since) = (imp.applied_count, Instant::now());
+                (last, since) = (imp.matched_count, Instant::now());
             }
             if provider.waiting_until(Provider::AniList).is_some() {
                 since = Instant::now();
             }
             still = still.max(since.elapsed());
-            if imp.status == ImportStatus::Completed {
+            if imp.status == ImportStatus::Planned {
                 return (steps, still);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -406,7 +405,7 @@ async fn a_long_import_outlasts_a_strict_changing_limit() {
 
     let imp = read().await;
     assert_eq!(
-        (imp.total_count, imp.applied_count),
+        (imp.total_count, imp.matched_count),
         (ROWS as i32, ROWS as i32)
     );
     let jobs = job::Entity::find().all(&t.db).await.unwrap();
@@ -448,7 +447,6 @@ async fn an_import_takes_turns_with_other_jobs() {
         ImportSource::MalJson,
         None,
         mal_rows(2),
-        ConflictStrategy::Skip,
         1 << 20,
     )
     .await
@@ -470,7 +468,7 @@ async fn an_import_takes_turns_with_other_jobs() {
     let second = import.run(import_id).await.unwrap();
     assert_eq!(
         (second.status, second.paused),
-        (ImportStatus::Completed, None)
+        (ImportStatus::Planned, None)
     );
     let after = pipeline::find_for_user(&t.db, ada.id, import_id)
         .await

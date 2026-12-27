@@ -19,7 +19,7 @@ import { Meta, SettingsSection } from "./section";
 
 const EVENTS: readonly [keyof NotificationEvents, string][] = [
   ["new_episode", "A new episode is out"],
-  ["import_completed", "An import finished"],
+  ["import_completed", "An import is ready"],
 ];
 
 export const CHANNEL_LABELS: Record<NotificationChannelKind, string> = {

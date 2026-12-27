@@ -81,7 +81,7 @@ async fn an_import_waits_out_a_metadata_outage_row_by_row() {
     // Done: nothing to wait for.
     env.db
         .db
-        .execute_unprepared("UPDATE imports SET status = 'completed'")
+        .execute_unprepared("UPDATE imports SET status = 'planned'")
         .await
         .unwrap();
     assert_eq!(read().await.progress, None);

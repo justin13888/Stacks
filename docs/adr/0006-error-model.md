@@ -266,11 +266,31 @@ after it.
 
 ### import-item-not-resolvable
 
-409. The row cannot take that resolution in its current outcome: a match
-needs a row the import has read (not one still `pending`), and a skip needs
-an unmatched, failed or retrying row. `detail` names the row's outcome. A
-row whose status or media type Stacks cannot read takes no match at all, and
-`detail` says what the file gives.
+409. The row cannot take that decision as it stands: a match, or setting it
+aside, needs a row the import has read; including it needs one that was set
+aside; and choosing a side needs one with a title. `detail` names the row
+and what it is. A row whose status or media type Stacks cannot read takes no
+match at all, and `detail` says what the file gives.
+
+### import-finding-not-found
+
+404. The import has no unexpected part with that number.
+
+### import-closed
+
+409. The import is adopted or discarded, so nothing in it can change.
+
+### import-not-adoptable
+
+409. The import has no plan to adopt (it is not read yet, it failed, or it
+was discarded), or its `readiness` still lists something to decide. `detail`
+says which.
+
+### import-plan-outdated
+
+409. The caller's library changed on a title after the import's plan was made.
+Nothing was applied; those rows are planned again, with `refreshed` set, and
+adopting can be asked for again.
 
 ### unreadable-import
 

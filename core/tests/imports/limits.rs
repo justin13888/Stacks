@@ -12,7 +12,7 @@ async fn queued(
     source: ImportSource,
 ) -> (Uuid, Uuid, JobRunner) {
     let ada = common::user(&t.db).await;
-    let import_id = submit(&t.db, ada.id, source, file, ConflictStrategy::Skip).await;
+    let import_id = submit(&t.db, ada.id, source, file).await;
     let runner = JobRunner::new(JobContext::new(t.db.clone(), Arc::new(mock.clone())));
     (ada.id, import_id, runner)
 }
@@ -36,7 +36,7 @@ async fn waiting_for_a_rate_limit_spends_no_attempt_and_an_outage_does() {
     assert_eq!(
         outcomes(&items),
         [
-            Applied,
+            Matched,
             PendingRetry,
             PendingRetry,
             PendingRetry,
@@ -84,6 +84,7 @@ async fn waiting_for_a_rate_limit_spends_no_attempt_and_an_outage_does() {
     let imp = find(&t.db, ada, import_id).await;
     assert_eq!(imp.status, ImportStatus::Failed);
     assert!(imp.error.as_deref().unwrap().contains("gave up"));
+    assert!(imp.completed_at.is_some());
     assert_accounted(&t.db, ada, import_id).await;
 
     // Retrying the job resumes the waiting rows.
@@ -94,10 +95,11 @@ async fn waiting_for_a_rate_limit_spends_no_attempt_and_an_outage_does() {
     assert_eq!(runner.run_once().await.unwrap(), 1);
     assert_eq!(
         outcomes(&rows(&t.db, import_id).await),
-        [Applied, Applied, Applied, Unmatched, Applied, Failed]
+        [Matched, Matched, Matched, Unmatched, Matched, Failed]
     );
     let imp = find(&t.db, ada, import_id).await;
-    assert_eq!((imp.status, imp.error), (ImportStatus::Completed, None));
+    assert_eq!((imp.status, imp.error), (ImportStatus::Planned, None));
+    assert_eq!(imp.completed_at, None, "it is no longer settled");
     assert_eq!(import_job(&t.db).await.status, JobStatus::Completed);
 }
 
@@ -117,11 +119,11 @@ async fn a_run_that_settles_rows_gives_back_every_attempt() {
         mock.script().budget = Some(2);
         mock.set_down(down);
         assert_eq!(runner.run_once().await.unwrap(), 1);
-        let applied = outcomes(&rows(&t.db, import_id).await)
+        let matched = outcomes(&rows(&t.db, import_id).await)
             .into_iter()
-            .filter(|o| *o == ImportOutcome::Applied)
+            .filter(|o| *o == ImportOutcome::Matched)
             .count();
-        assert_eq!(applied, settled);
+        assert_eq!(matched, settled);
         let job = import_job(&t.db).await;
         assert_eq!((job.status, job.attempts), (JobStatus::Pending, 0));
     }
@@ -163,6 +165,7 @@ async fn a_rate_limit_on_the_details_stores_no_placeholder() {
         mock.script().budget = None;
         make_due(&t.db).await;
         assert_eq!(runner.run_once().await.unwrap(), 1);
+        settle_and_adopt(&t.db, import_id).await;
         let entry = entry_for(&t.db, ada, title).await.expect(title);
         assert_eq!(entry.media.refresh_error, None, "{title}");
         assert_ne!(entry.media.title, title);

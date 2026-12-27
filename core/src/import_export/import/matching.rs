@@ -7,8 +7,9 @@
 //!    links (a fetched title's own ids, AniList's `idMal`), so they hold
 //!    for every account.
 //! 2. **The user's own earlier match**: a row of one of this user's earlier
-//!    imports with the same MAL id, matched or resolved by hand, names the
-//!    title again with the confidence it had then. A match one user makes
+//!    imports with the same MAL id, matched on its own or by hand, names the
+//!    title again with the confidence it had then, whatever became of that
+//!    import's plan. A match one user makes
 //!    is never applied to another user's rows.
 //! 3. **A TMDB id**: `tmdb:<kind>:<id>` names the title outright (the kind
 //!    comes from the row, or from asking TMDB which it is).
@@ -18,8 +19,11 @@
 //!    TMDB for TMDB rows), each result scored for [`confidence`]. The best
 //!    one is matched when it reaches [`AUTO_MATCH`] and no other comes
 //!    within [`MARGIN`] of it; otherwise the row is unmatched and keeps the
-//!    best [`CANDIDATES`] results for resolving it by hand. A match below
-//!    [`REVIEW_BELOW`] keeps them too, so it can be re-pointed by hand.
+//!    best [`CANDIDATES`] results for matching it by hand. A match below
+//!    [`REVIEW_BELOW`] keeps them too, so another can be picked instead.
+//!
+//! Matching writes to the shared catalog and the import's own rows, never to
+//! the library. Each match says how it was found ([`MatchMethod`]).
 //!
 //! A title matched by AniList's link records the row's MAL id as one of its
 //! `media_refs`, so the next import of it, by anyone, is step 1. A title
@@ -40,7 +44,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::entity::enums::{ImportOutcome, MediaKind, RefProvider};
+use crate::entity::enums::{ImportOutcome, MatchMethod, MediaKind, RefProvider};
 use crate::entity::{import, import_item, media};
 use crate::import_export::models::ImportEntry;
 use crate::media::models::MediaWithUserState;
@@ -94,6 +98,7 @@ pub enum Resolution {
         media: Box<media::Model>,
         /// 1 for an id match; the search score otherwise.
         confidence: f32,
+        by: MatchMethod,
         /// For a search match below [`REVIEW_BELOW`], the results it was
         /// chosen from, best first; empty otherwise.
         candidates: Vec<Candidate>,
@@ -175,7 +180,12 @@ impl Matcher {
                     .await
                     .map_err(|e| e.to_string())?
             {
-                return Ok(matched(found));
+                return Ok(Resolution::Matched {
+                    media: Box::new(found),
+                    confidence: 1.0,
+                    by: MatchMethod::CatalogLink,
+                    candidates: Vec::new(),
+                });
             }
         }
 
@@ -187,6 +197,7 @@ impl Matcher {
             return Ok(Resolution::Matched {
                 media: Box::new(found),
                 confidence,
+                by: MatchMethod::EarlierImport,
                 candidates,
             });
         }
@@ -203,7 +214,10 @@ impl Matcher {
                 },
             };
             return self
-                .catalog(&MediaId::new(Provider::Tmdb, kind, tmdb_id), 1.0)
+                .catalog(
+                    &MediaId::new(Provider::Tmdb, kind, tmdb_id),
+                    MatchMethod::TmdbId,
+                )
                 .await;
         }
 
@@ -211,7 +225,7 @@ impl Matcher {
         if let Some(mal) = ids.mal_id.as_deref().and_then(|s| s.parse::<i64>().ok()) {
             match self.metadata.anilist_by_mal_id(mal).await {
                 Ok(id) => {
-                    let resolution = self.catalog(&id, 1.0).await?;
+                    let resolution = self.catalog(&id, MatchMethod::MalLink).await?;
                     if let Resolution::Matched { media, .. } = &resolution {
                         self.link_mal(entry, media).await?;
                     }
@@ -282,6 +296,7 @@ impl Matcher {
         Ok(Resolution::Matched {
             media: Box::new(row),
             confidence: fin,
+            by: MatchMethod::Title,
             candidates: if fin < REVIEW_BELOW {
                 candidates(&scored)
             } else {
@@ -309,10 +324,11 @@ impl Matcher {
                 ),
             )
             .filter(Expr::cust("raw -> 'external_ids' ->> 'mal_id'").eq(mal))
-            .filter(
-                import_item::Column::Outcome
-                    .is_in([ImportOutcome::Applied, ImportOutcome::Skipped]),
-            )
+            .filter(import_item::Column::Outcome.is_in([
+                ImportOutcome::Matched,
+                ImportOutcome::Applied,
+                ImportOutcome::SetAside,
+            ]))
             .filter(import_item::Column::MatchedMediaId.is_not_null())
             .order_by(import_item::Column::UpdatedAt, Order::Desc)
             .one(&self.db)
@@ -335,13 +351,14 @@ impl Matcher {
             .map(|m| (m, confidence, candidates)))
     }
 
-    /// The catalog row for an id the row names.
-    async fn catalog(&self, id: &MediaId, confidence: f32) -> Result<Resolution, String> {
+    /// The catalog row for an id the row names, `by` which it was found.
+    async fn catalog(&self, id: &MediaId, by: MatchMethod) -> Result<Resolution, String> {
         match self.media().ensure_unless_limited(id).await {
             Err(MediaError::Metadata(e)) if transient(&e) => Ok(retry(&e)),
             Ok(row) => Ok(Resolution::Matched {
                 media: Box::new(row),
-                confidence,
+                confidence: 1.0,
+                by,
                 candidates: Vec::new(),
             }),
             // The provider has no such title: nothing to resolve by id.
@@ -373,14 +390,6 @@ impl Matcher {
             }
         }
         Ok(None)
-    }
-}
-
-fn matched(media: media::Model) -> Resolution {
-    Resolution::Matched {
-        media: Box::new(media),
-        confidence: 1.0,
-        candidates: Vec::new(),
     }
 }
 

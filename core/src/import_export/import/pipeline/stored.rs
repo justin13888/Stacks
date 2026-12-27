@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use sea_orm::ActiveValue::{NotSet, Set, Unchanged};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Iterable, Order,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, Iterable, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -90,8 +91,11 @@ pub(super) async fn record(
             outcome: Set(ImportOutcome::Pending),
             matched_media_id: Set(None),
             confidence: Set(None),
+            matched_by: Set(None),
             candidates: Set(None),
             error: Set(None),
+            choices: Set(serde_json::json!({})),
+            snapshot: Set(None),
             created_at: NotSet,
             updated_at: NotSet,
         })
@@ -129,6 +133,21 @@ fn without_file() -> Select<import::Entity> {
         .column_as(Expr::cust("NULL::jsonb"), "findings")
 }
 
+/// An import, locked for the rest of `txn`, without its original file.
+/// Whatever decides about an import or its rows takes this lock first, so
+/// decisions and adoption wait for each other.
+pub(super) async fn lock(
+    txn: &DatabaseTransaction,
+    import_id: Uuid,
+) -> Result<import::Model, ImportExportError> {
+    without_file()
+        .filter(import::Column::Id.eq(import_id))
+        .lock_exclusive()
+        .one(txn)
+        .await?
+        .ok_or_else(|| ImportExportError::Internal(format!("import {import_id} not found")))
+}
+
 /// A user's import, if it is theirs, without its original file.
 pub async fn find_for_user(
     db: &DatabaseConnection,
@@ -162,8 +181,8 @@ pub async fn list_for_user(
 }
 
 /// One row of an import, by its row number.
-pub async fn find_item(
-    db: &DatabaseConnection,
+pub async fn find_item<C: ConnectionTrait>(
+    db: &C,
     import_id: Uuid,
     row_number: i32,
 ) -> Result<Option<import_item::Model>, ImportExportError> {
@@ -204,8 +223,8 @@ pub async fn items_with_matches(
 
 /// The rows of an import in file order, without the words the file has them
 /// in: the import job and a page following it read these over and over.
-pub async fn items(
-    db: &DatabaseConnection,
+pub async fn items<C: ConnectionTrait>(
+    db: &C,
     import_id: Uuid,
 ) -> Result<Vec<import_item::Model>, ImportExportError> {
     Ok(import_item::Entity::find()

@@ -10,14 +10,16 @@ mod support;
 mod findings;
 #[path = "imports/outage.rs"]
 mod outage;
+#[path = "imports/plans.rs"]
+mod plans;
 
 use std::sync::Arc;
 
 use api::app::App;
-use api::catalog::{MetadataSource, Status};
+use api::catalog::MetadataSource;
 use api::imports::{
-    ConflictStrategy, Import, ImportDetail, ImportItem, ImportOutcome, ImportStatus, PreviousEntry,
-    ResolvedImportItem, RestoreAction, RestoreMode, RestoreReport,
+    Import, ImportDetail, ImportOutcome, ImportStatus, MatchMethod, RestoreAction, RestoreMode,
+    RestoreReport,
 };
 use api::page::Page;
 use kynos::http::StatusCode;
@@ -28,7 +30,7 @@ use stacks_core::entity::enums::Role;
 use stacks_core::jobs::{JobContext, JobRunner};
 use stacks_core::library::LibraryService;
 use stacks_core::media::Provider;
-use support::metadata::{BREAKING_BAD, FIGHT_CLUB, REPLY_1988};
+use support::metadata::{BREAKING_BAD, FIGHT_CLUB};
 use support::{Credentials, Env, TestUser};
 use uuid::Uuid;
 
@@ -94,7 +96,7 @@ async fn work(env: &Env) -> u64 {
 }
 
 #[tokio::test]
-async fn an_upload_is_queued_imported_and_followed_row_by_row() {
+async fn an_upload_is_queued_matched_and_followed_row_by_row() {
     let env = env!();
     let client = env.client();
     let ada = env.user(Role::User).await;
@@ -104,7 +106,7 @@ async fn an_upload_is_queued_imported_and_followed_row_by_row() {
     let accepted = upload(
         &client,
         &ada,
-        &[("source", "tmdb_json"), ("conflict_strategy", "overwrite")],
+        &[("source", "tmdb_json")],
         Some(("watchlist.json", TMDB_EXPORT.as_bytes())),
     )
     .send()
@@ -116,7 +118,6 @@ async fn an_upload_is_queued_imported_and_followed_row_by_row() {
         Some(format!("/api/v1/imports/{}", queued.id).as_str())
     );
     assert_eq!(queued.status, ImportStatus::Pending);
-    assert_eq!(queued.conflict_strategy, ConflictStrategy::Overwrite);
     assert_eq!(queued.filename.as_deref(), Some("watchlist.json"));
     assert_eq!(queued.size, TMDB_EXPORT.len() as i64);
     assert_eq!(queued.counts.total, 0);
@@ -132,7 +133,7 @@ async fn an_upload_is_queued_imported_and_followed_row_by_row() {
     assert_eq!(before.import, queued);
     assert!(before.items.is_empty());
 
-    // The upload queued a job; the worker imports it.
+    // The upload queued a job; the worker matches its rows.
     assert!(work(&env).await >= 1);
     let after: ImportDetail = client
         .get(&format!("/api/v1/imports/{}", queued.id))
@@ -141,30 +142,30 @@ async fn an_upload_is_queued_imported_and_followed_row_by_row() {
         .await
         .assert_status(StatusCode::OK)
         .json();
-    assert_eq!(after.import.status, ImportStatus::Completed);
-    assert!(after.import.started_at.is_some() && after.import.completed_at.is_some());
+    assert_eq!(after.import.status, ImportStatus::Planned);
+    assert!(after.import.started_at.is_some() && after.import.completed_at.is_none());
     assert_eq!(after.import.counts.total, 2);
-    assert_eq!(after.import.counts.applied, 1);
+    assert_eq!(after.import.counts.matched, 1);
     assert_eq!(after.import.counts.unmatched, 1);
     let rows: Vec<i32> = after.items.iter().map(|i| i.row).collect();
     assert_eq!(rows, [1, 2]);
     let matched = &after.items[0];
-    assert_eq!(matched.outcome, ImportOutcome::Applied);
+    assert_eq!(matched.outcome, ImportOutcome::Matched);
     let title = matched.title.as_ref().expect("a matched title");
     assert_eq!(title.reference.to_string(), FIGHT_CLUB);
-    // The summary carries the caller's library state, which the import set.
-    let state = title.library.as_ref().expect("in the library now");
-    assert_eq!(state.status, Status::Completed);
-    assert_eq!(state.score, Some(90));
+    assert_eq!(title.library, None, "nothing has changed yet");
     assert_eq!(matched.confidence, Some(1.0));
+    assert_eq!(matched.match_method, Some(MatchMethod::TmdbId));
+    let source = after.items[1]
+        .source
+        .as_ref()
+        .expect("the file's own words");
+    assert_eq!(source.title.as_deref(), Some("Lost"));
+    assert_eq!(source.source_id.as_deref(), Some("tmdb:999999"));
     assert_eq!(after.items[1].outcome, ImportOutcome::Unmatched);
-    assert!(after.items[1].title.is_none());
-    // And the library holds it.
-    let held = LibraryService::new(env.db.db.clone())
-        .all(ada.id())
-        .await
-        .unwrap();
-    assert_eq!(held.len(), 1);
+    assert!(after.items[1].title.is_none() && after.items[1].plan.is_none());
+    let library = LibraryService::new(env.db.db.clone());
+    assert!(library.all(ada.id()).await.unwrap().is_empty());
 
     // Listing, newest first, paged.
     let second: Import = upload(
@@ -177,7 +178,6 @@ async fn an_upload_is_queued_imported_and_followed_row_by_row() {
     .await
     .assert_status(StatusCode::ACCEPTED)
     .json();
-    assert_eq!(second.conflict_strategy, ConflictStrategy::Skip);
     let first: Page<Import> = client
         .get("/api/v1/imports?limit=1")
         .session(&ada)
@@ -222,141 +222,6 @@ async fn an_upload_is_queued_imported_and_followed_row_by_row() {
             .assert_problem_type(&support::problem("import-not-found"));
     }
 
-    // Resolving the unmatched row by hand: a title that does not exist is
-    // refused, a real one is applied and answered with the row.
-    client
-        .patch(&format!("/api/v1/imports/{}/items/2", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "match", "title": "tmdb:movie:999999" }))
-        .send()
-        .await
-        .assert_status(StatusCode::NOT_FOUND)
-        .assert_problem_type(&support::problem("title-not-found"));
-    let resolved: ResolvedImportItem = client
-        .patch(&format!("/api/v1/imports/{}/items/2", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "match", "title": BREAKING_BAD }))
-        .send()
-        .await
-        .assert_status(StatusCode::OK)
-        .json();
-    assert_eq!(resolved.previous_entry, None, "it had no title before");
-    let resolved = resolved.item;
-    assert_eq!(resolved.row, 2);
-    assert_eq!(resolved.outcome, ImportOutcome::Applied);
-    assert_eq!(resolved.confidence, Some(1.0));
-    let source = resolved.source.expect("the row as the file has it");
-    assert_eq!(source.title.as_deref(), Some("Lost"));
-    assert_eq!(source.source_id.as_deref(), Some("tmdb:999999"));
-    let title = resolved.title.expect("the title it now is");
-    assert_eq!(title.reference.to_string(), BREAKING_BAD);
-    assert_eq!(
-        title.library.expect("in the library").status,
-        Status::Planning
-    );
-    let after: ImportDetail = client
-        .get(&format!("/api/v1/imports/{}", queued.id))
-        .session(&ada)
-        .send()
-        .await
-        .json();
-    assert_eq!(
-        (after.import.counts.applied, after.import.counts.unmatched),
-        (2, 0)
-    );
-    // A row matched to the wrong title is re-pointed: the entry it added
-    // goes to the trash, and the row applies to the right title instead.
-    let fight_club = held[0].media.id;
-    let moved: ResolvedImportItem = client
-        .patch(&format!("/api/v1/imports/{}/items/1", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "match", "title": REPLY_1988 }))
-        .send()
-        .await
-        .assert_status(StatusCode::OK)
-        .json();
-    assert_eq!(moved.previous_entry, Some(PreviousEntry::Trashed));
-    let moved = moved.item;
-    assert_eq!(
-        (moved.outcome, moved.confidence),
-        (ImportOutcome::Applied, Some(1.0))
-    );
-    let title = moved.title.expect("the title it now is");
-    assert_eq!(title.reference.to_string(), REPLY_1988);
-    assert_eq!(title.library.expect("in the library").score, Some(90));
-    let library = LibraryService::new(env.db.db.clone());
-    let trash = library.trash(ada.id()).await.unwrap();
-    assert_eq!(
-        trash.iter().map(|e| e.media.id).collect::<Vec<_>>(),
-        [fight_club]
-    );
-    assert!(
-        library
-            .plays(ada.id(), fight_club)
-            .await
-            .unwrap()
-            .iter()
-            .all(|p| p.voided_at.is_some())
-    );
-    // Re-pointed at the title it has, the row is answered as it is.
-    let same: ImportItem = client
-        .patch(&format!("/api/v1/imports/{}/items/1", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "match", "title": REPLY_1988 }))
-        .send()
-        .await
-        .assert_status(StatusCode::OK)
-        .json();
-    assert_eq!(same.outcome, ImportOutcome::Applied);
-    assert_eq!(library.trash(ada.id()).await.unwrap().len(), 1);
-    // A row with a title is not skipped, and a resolution is exactly one
-    // action: no title on a skip, a title on a match, and no bare title.
-    client
-        .patch(&format!("/api/v1/imports/{}/items/1", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "skip" }))
-        .send()
-        .await
-        .assert_status(StatusCode::CONFLICT)
-        .assert_problem_type(&support::problem("import-item-not-resolvable"));
-    for body in [
-        json!({ "action": "skip", "title": FIGHT_CLUB }),
-        json!({ "action": "match" }),
-        json!({ "title": FIGHT_CLUB }),
-        json!({ "action": "forget" }),
-    ] {
-        client
-            .patch(&format!("/api/v1/imports/{}/items/1", queued.id))
-            .session(&ada)
-            .json(&body)
-            .send()
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-    }
-    client
-        .patch(&format!("/api/v1/imports/{}/items/9", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "match", "title": FIGHT_CLUB }))
-        .send()
-        .await
-        .assert_status(StatusCode::NOT_FOUND)
-        .assert_problem_type(&support::problem("import-item-not-found"));
-    client
-        .patch(&format!("/api/v1/imports/{}/items/1", queued.id))
-        .session(&eve)
-        .json(&json!({ "action": "match", "title": FIGHT_CLUB }))
-        .send()
-        .await
-        .assert_status(StatusCode::NOT_FOUND)
-        .assert_problem_type(&support::problem("import-not-found"));
-    client
-        .patch(&format!("/api/v1/imports/{}/items/0", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "match", "title": FIGHT_CLUB }))
-        .send()
-        .await
-        .assert_status(StatusCode::BAD_REQUEST);
-
     client.assert_conformance();
 }
 
@@ -391,16 +256,12 @@ async fn the_upload_refuses_what_it_cannot_import() {
     assert!(none.items.is_empty());
     assert_eq!(work(&env).await, 0, "nothing was queued");
 
-    // A source or strategy no importer has is the body's 422.
-    for fields in [
-        [("source", "letterboxd_csv"), ("conflict_strategy", "skip")],
-        [("source", "tmdb_json"), ("conflict_strategy", "replace")],
-    ] {
-        upload(&client, &ada, &fields, Some(("f", b"[]")))
-            .send()
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    // A source no importer has is the body's 422.
+    let unknown = [("source", "letterboxd_csv")];
+    upload(&client, &ada, &unknown, Some(("f", b"[]")))
+        .send()
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     // Malformed multipart, and multipart with no boundary, are 400s.
     client
         .post("/api/v1/imports")
@@ -496,44 +357,6 @@ async fn the_upload_refuses_what_it_cannot_import() {
         .await
         .assert_status(StatusCode::OK);
     work(&env).await;
-    client
-        .patch(&format!("/api/v1/imports/{}/items/1", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "skip" }))
-        .send()
-        .await
-        .assert_status(StatusCode::CONFLICT);
-    // Skipping the unmatched row sets it aside, and the counts move with it.
-    let skipped: ImportItem = client
-        .patch(&format!("/api/v1/imports/{}/items/2", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "skip" }))
-        .send()
-        .await
-        .assert_status(StatusCode::OK)
-        .json();
-    assert_eq!(skipped.outcome, ImportOutcome::Skipped);
-    assert!(skipped.title.is_none());
-    let counts = client
-        .get(&format!("/api/v1/imports/{}", queued.id))
-        .session(&ada)
-        .send()
-        .await
-        .json::<ImportDetail>()
-        .import
-        .counts;
-    assert_eq!(
-        (counts.applied, counts.skipped, counts.unmatched),
-        (1, 1, 0)
-    );
-    // A skipped row can still be matched.
-    client
-        .patch(&format!("/api/v1/imports/{}/items/2", queued.id))
-        .session(&ada)
-        .json(&json!({ "action": "match", "title": FIGHT_CLUB }))
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
     client.assert_conformance();
 
     // Restoring a backup: what it refuses, and a failing database.
@@ -591,6 +414,7 @@ async fn the_upload_refuses_what_it_cannot_import() {
     degraded.assert_conformance();
 
     findings::cover(&env, &client, &ada, queued.id).await;
+    plans::cover(&env, &client, &ada, queued.id).await;
     support::sweep::sweep(&env, "imports").await;
     env.assert_covered("imports");
 }

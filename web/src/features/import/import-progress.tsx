@@ -7,29 +7,26 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatInstant, formatTime, humanizeMinutes } from "@/lib/format";
 import { ImportFindings } from "./import-findings";
 import { IMPORT_STEPS, Steps } from "./import-wizard";
-import { MatchResolution, ResolveRow } from "./match-resolution";
-import {
-  isActive,
-  lowConfidenceRows,
-  SOURCE_LABELS,
-  STATUS_LABELS,
-} from "./sources";
+import { PlanReview } from "./plan-review";
+import { isActive, SOURCE_LABELS, STATUS_LABELS } from "./sources";
+import { usePlan } from "./use-plan";
 
 /** How often a running import is read again. */
 export const POLL_MS = 2000;
 
 const COUNT_LABELS: readonly [keyof ImportCounts, string][] = [
-  ["applied", "Matched"],
+  ["matched", "Matched"],
+  ["applied", "Applied"],
   ["unmatched", "Unmatched"],
   ["failed", "Failed"],
-  ["skipped", "Skipped"],
+  ["set_aside", "Set aside"],
   ["pending_retry", "Waiting to retry"],
 ];
 
 /**
- * Steps 2 to 4 of an import: its progress while the worker reads it (the
- * import named by the 202's `Location`, polled until it settles), then the
- * summary and the rows to resolve by hand.
+ * Steps 2 and 3 of an import: its progress while the worker matches it (the
+ * import named by the 202's `Location`, polled until it settles), then its
+ * plan, to go over and adopt.
  */
 export function ImportProgress({
   importId,
@@ -76,9 +73,14 @@ export function ImportProgress({
 
 function ImportBody({ detail }: { detail: ImportDetail }) {
   const active = isActive(detail.status);
+  const actions = usePlan(detail.id);
   const { counts } = detail;
   const done =
-    counts.applied + counts.skipped + counts.unmatched + counts.failed;
+    counts.matched +
+    counts.applied +
+    counts.set_aside +
+    counts.unmatched +
+    counts.failed;
   return (
     <>
       <Steps labels={IMPORT_STEPS} current={active ? 1 : 2} />
@@ -91,7 +93,7 @@ function ImportBody({ detail }: { detail: ImportDetail }) {
           {STATUS_LABELS[detail.status]} · started{" "}
           {formatInstant(detail.started_at ?? detail.created_at)}
           {detail.completed_at
-            ? ` · finished ${formatInstant(detail.completed_at)}`
+            ? ` · settled ${formatInstant(detail.completed_at)}`
             : ""}
         </p>
       </div>
@@ -118,7 +120,7 @@ function ImportBody({ detail }: { detail: ImportDetail }) {
       )}
       <dl
         aria-label="Import summary"
-        className="grid grid-cols-2 gap-3 sm:grid-cols-5"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-3"
       >
         {COUNT_LABELS.map(([key, label]) => (
           <div key={key} className="rounded-lg border border-line p-3">
@@ -129,14 +131,11 @@ function ImportBody({ detail }: { detail: ImportDetail }) {
           </div>
         ))}
       </dl>
-      <ImportFindings detail={detail} />
-      {!active && (
-        <>
-          <MatchResolution detail={detail} />
-          <LowConfidence detail={detail} />
-          <FailedRows detail={detail} />
-        </>
-      )}
+      <ImportFindings
+        detail={detail}
+        actions={detail.status === "planned" ? actions : undefined}
+      />
+      {!active && <PlanReview detail={detail} actions={actions} />}
     </>
   );
 }
@@ -180,56 +179,4 @@ function Pace({ detail }: { detail: ImportDetail }) {
 function rows(perMinute: number): string {
   const n = Math.round(perMinute);
   return `${n} ${n === 1 ? "row" : "rows"} a minute`;
-}
-
-/**
- * Rows matched with little certainty, each with the other titles it might
- * be: choosing one re-points the row, and the entry it added goes to the
- * trash.
- */
-function LowConfidence({ detail }: { detail: ImportDetail }) {
-  const rows = lowConfidenceRows(detail.items);
-  if (rows.length === 0) return null;
-  return (
-    <section
-      aria-label="Low-confidence matches"
-      className="flex flex-col gap-3"
-    >
-      <h3 className="font-semibold text-fg">Worth a check</h3>
-      <p className="text-sm text-fg-muted">
-        These were matched, but not with certainty. If one is the wrong title,
-        pick the right one: the entry the import added moves to the trash.
-      </p>
-      <ul className="flex flex-col gap-3">
-        {rows.map((item) => (
-          <ResolveRow
-            key={item.row}
-            importId={detail.id}
-            item={item}
-            mode="review"
-          />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function FailedRows({ detail }: { detail: ImportDetail }) {
-  const rows = detail.items.filter((item) => item.outcome === "failed");
-  if (rows.length === 0) return null;
-  return (
-    <section aria-label="Failed rows" className="flex flex-col gap-2">
-      <h3 className="font-semibold text-fg">Couldn't import</h3>
-      <ul className="flex flex-col divide-y divide-line text-sm">
-        {rows.map((item) => (
-          <li key={item.row} className="flex flex-col py-2">
-            <span>{item.source?.title ?? `Row ${item.row}`}</span>
-            {item.error && (
-              <span className="text-xs text-fg-muted">{item.error}</span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
 }

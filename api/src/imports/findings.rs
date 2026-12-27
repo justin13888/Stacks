@@ -1,5 +1,7 @@
 //! The parts of an imported file Stacks did not keep.
 
+use std::collections::HashMap;
+
 use kynos::prelude::*;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
@@ -13,8 +15,9 @@ use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
 use crate::security::{Caller, Reader};
 
-/// How many parts of a file Stacks did not keep. Every other part was used.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+/// How many parts of a file, or of one of its rows, Stacks did not keep.
+/// Every other part was used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Schema, Serialize, Deserialize)]
 pub struct FindingCounts {
     /// Fields the source is known to write, which Stacks has no place for.
     pub no_place: i32,
@@ -28,6 +31,29 @@ impl FindingCounts {
             no_place: import.no_place_count?,
             unexpected: import.unexpected_count?,
         })
+    }
+
+    /// Each row's own, for the rows that have any; `None` for an import read
+    /// before findings were recorded.
+    pub(super) async fn by_row(
+        db: &DatabaseConnection,
+        import_id: Uuid,
+    ) -> Result<Option<HashMap<i32, Self>>, Internal> {
+        let findings = pipeline::findings(db, import_id)
+            .await
+            .map_err(Internal::log)?;
+        Ok(findings.map(|findings| {
+            let mut rows: HashMap<i32, Self> = HashMap::new();
+            for finding in findings {
+                let Some(row) = finding.row else { continue };
+                let counts = rows.entry(row).or_default();
+                match finding.group {
+                    report::FindingGroup::NoPlace => counts.no_place += 1,
+                    report::FindingGroup::Unexpected => counts.unexpected += 1,
+                }
+            }
+            rows
+        }))
     }
 }
 
@@ -53,6 +79,8 @@ impl From<report::FindingGroup> for FindingGroup {
 /// A part of an imported file Stacks did not keep.
 #[derive(Clone, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
 pub struct ImportFinding {
+    /// Its place among the import's findings, from 1.
+    pub number: i32,
     pub group: FindingGroup,
     /// The row it belongs to, from 1; `null` for a part of the file itself.
     pub row: Option<i32>,
@@ -63,16 +91,23 @@ pub struct ImportFinding {
     pub value: String,
     /// Why it is unexpected; `null` for a part with no place.
     pub reason: Option<String>,
+    /// Whether the caller has acknowledged it, with
+    /// `acknowledgeImportFindings`. Only an unexpected part needs it.
+    pub acknowledged: bool,
 }
 
-impl From<report::Finding> for ImportFinding {
-    fn from(f: report::Finding) -> Self {
+impl ImportFinding {
+    fn new(at: usize, f: report::Finding, acknowledged: &[i32]) -> Self {
+        let at = i32::try_from(at).unwrap_or(i32::MAX);
         Self {
+            number: at.saturating_add(1),
             group: f.group.into(),
             row: f.row,
             path: f.path,
             value: f.value,
             reason: f.reason,
+            // Kept in order.
+            acknowledged: acknowledged.binary_search(&at).is_ok(),
         }
     }
 }
@@ -88,6 +123,10 @@ pub struct ImportFindingsPath {
 pub struct ImportFindingsParams {
     /// Only this group; both when left out.
     pub group: Option<FindingGroup>,
+    /// Only this row's, from 1; every row's, and the file's own, when left
+    /// out.
+    #[schema(minimum = 1)]
+    pub row: Option<i32>,
     /// The `next_cursor` of the previous page. Omit for the first page.
     pub cursor: Option<String>,
     /// At most this many items (default 50).
@@ -112,8 +151,8 @@ pub enum ListImportFindingsError {
 /// List the parts of an import's file that Stacks did not keep.
 ///
 /// Every part of the file is either used or listed here, in the order it was
-/// read. The list is complete from the upload on, and never changes. It is
-/// empty for an import read before Stacks recorded findings, whose
+/// read. The list is complete from the upload on, and only what is
+/// acknowledged ever changes. It is empty for an import read before Stacks recorded findings, whose
 /// `findings` is `null`.
 #[kynos::get("/imports/{id}/findings", operation_id = "listImportFindings")]
 pub(super) async fn list_import_findings(
@@ -143,7 +182,8 @@ pub(super) async fn list_import_findings(
         .into_iter()
         .enumerate()
         .filter(|(at, _)| after.is_none_or(|after| *at > after))
-        .map(|(at, f)| (at, ImportFinding::from(f)))
+        .filter(|(_, f)| params.row.is_none_or(|row| f.row == Some(row)))
+        .map(|(at, f)| (at, ImportFinding::new(at, f, &found.acknowledged)))
         .filter(|(_, f)| params.group.is_none_or(|group| f.group == group))
         .take(paging.limit() as usize + 1)
         .collect();

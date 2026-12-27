@@ -7,25 +7,33 @@ import {
 import type {
   FindingGroup,
   ImportDetail,
+  ImportItem,
   PageImportFinding,
 } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { PlanActions } from "./use-plan";
 
 const PAGE_SIZE = 50;
 
-/** What a file says is fixed once it is uploaded, so a page never goes stale. */
-function findingPagesOptions(importId: string, group: FindingGroup) {
+/** Which of a file's findings to list: a group's, or a row's. */
+type Which = { group: FindingGroup } | { row: number };
+
+/**
+ * What a file says is fixed once it is uploaded, so a page never goes stale;
+ * acknowledging a part asks for the pages again.
+ */
+function findingPagesOptions(importId: string, of: Which) {
   return infiniteQueryOptions({
     queryKey: [
-      ...getListImportFindingsQueryKey(importId, { group }),
+      ...getListImportFindingsQueryKey(importId, of),
       "pages",
     ] as const,
     queryFn: ({ pageParam, signal }) =>
       listImportFindings(
         importId,
-        { group, cursor: pageParam, limit: PAGE_SIZE },
+        { ...of, cursor: pageParam, limit: PAGE_SIZE },
         { signal },
       ),
     initialPageParam: undefined as string | undefined,
@@ -38,9 +46,16 @@ function findingPagesOptions(importId: string, group: FindingGroup) {
 /**
  * The parts of an import's file Stacks did not keep: what it could not make
  * sense of, open, and what it read but has no place for, folded away.
- * Everything else in the file was used.
+ * Everything else in the file was used. The unexpected parts have to be
+ * acknowledged, one by one or at once, before the import can be adopted.
  */
-export function ImportFindings({ detail }: { detail: ImportDetail }) {
+export function ImportFindings({
+  detail,
+  actions,
+}: {
+  detail: ImportDetail;
+  actions?: PlanActions;
+}) {
   const { findings } = detail;
   if (!findings) return null;
   return (
@@ -57,7 +72,21 @@ export function ImportFindings({ detail }: { detail: ImportDetail }) {
             Stacks doesn't know these fields, or can't read their values. It
             left them out rather than guess.
           </p>
-          <FindingList importId={detail.id} group="unexpected" />
+          {actions && detail.readiness.unacknowledged > 0 && (
+            <Button
+              size="sm"
+              className="self-start"
+              disabled={actions.busy}
+              onClick={() => actions.acknowledge()}
+            >
+              Acknowledge all {detail.readiness.unacknowledged}
+            </Button>
+          )}
+          <FindingList
+            importId={detail.id}
+            of={{ group: "unexpected" }}
+            actions={actions}
+          />
         </section>
       )}
       {findings.no_place > 0 && <NoPlace detail={detail} />}
@@ -82,8 +111,49 @@ function NoPlace({ detail }: { detail: ImportDetail }) {
           Stacks read these and keeps nothing like them. They stay in the copy
           of the file it stores with the import.
         </p>
-        {opened && <FindingList importId={detail.id} group="no_place" />}
+        {opened && (
+          <FindingList importId={detail.id} of={{ group: "no_place" }} />
+        )}
       </div>
+    </details>
+  );
+}
+
+/**
+ * The parts of one row Stacks did not keep: how many, and, once opened, each
+ * of them. Nothing for a row that was kept whole.
+ */
+export function RowFindings({
+  importId,
+  item,
+  actions,
+}: {
+  importId: string;
+  item: ImportItem;
+  actions?: PlanActions;
+}) {
+  const [opened, setOpened] = useState(false);
+  const { unexpected = 0, no_place = 0 } = item.findings ?? {};
+  if (unexpected + no_place === 0) return null;
+  const said = [
+    unexpected > 0 && `${parts(unexpected)} of this row couldn't be read`,
+    no_place > 0 && `${parts(no_place)} of this row with no place in Stacks`,
+  ];
+  return (
+    <details
+      className="text-sm"
+      onToggle={(event) => event.currentTarget.open && setOpened(true)}
+    >
+      <summary className="cursor-pointer text-fg-muted">
+        {said.filter(Boolean).join(" · ")}
+      </summary>
+      {opened && (
+        <FindingList
+          importId={importId}
+          of={{ row: item.row }}
+          actions={actions}
+        />
+      )}
     </details>
   );
 }
@@ -94,27 +164,28 @@ function parts(n: number): string {
 
 function FindingList({
   importId,
-  group,
+  of,
+  actions,
 }: {
   importId: string;
-  group: FindingGroup;
+  of: Which;
+  actions?: PlanActions;
 }) {
-  const pages = useInfiniteQuery(findingPagesOptions(importId, group));
+  const pages = useInfiniteQuery(findingPagesOptions(importId, of));
   if (pages.isPending) return <Skeleton className="h-20" />;
   if (pages.isError)
     return (
       <ErrorState error={pages.error} onRetry={() => void pages.refetch()} />
     );
-  // A repeated field has the same path and may have the same value, so each
-  // finding is named by its place in the list, which never changes.
-  const findings = pages.data.pages.flatMap((page, at) =>
-    page.items.map((finding, nth) => ({ ...finding, id: `${at}.${nth}` })),
-  );
+  const findings = pages.data.pages.flatMap((page) => page.items);
   return (
     <>
       <ul className="flex flex-col divide-y divide-line text-sm">
         {findings.map((finding) => (
-          <li key={finding.id} className="flex min-w-0 flex-col gap-0.5 py-2">
+          <li
+            key={finding.number}
+            className="flex min-w-0 flex-col gap-0.5 py-2"
+          >
             <span className="text-xs text-fg-muted">
               {finding.row == null ? "The file itself" : `Row ${finding.row}`}
               {" · "}
@@ -126,6 +197,22 @@ function FindingList({
             {finding.reason && (
               <span className="text-xs text-fg-muted">{finding.reason}</span>
             )}
+            {actions &&
+              finding.group === "unexpected" &&
+              (finding.acknowledged ? (
+                <span className="text-xs text-fg-muted">Acknowledged</span>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="self-start"
+                  aria-label={`Acknowledge ${finding.path}`}
+                  disabled={actions.busy}
+                  onClick={() => actions.acknowledge([finding.number])}
+                >
+                  Acknowledge
+                </Button>
+              ))}
           </li>
         ))}
       </ul>

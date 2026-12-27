@@ -29,15 +29,15 @@ pub async fn give_up(ctx: &JobContext, payload: Option<&serde_json::Value>, why:
     }
 }
 
-/// Run the import. The run that completes it queues its notification in the
-/// same transaction.
+/// Match the import's rows. The run that reads the last one leaves a plan for
+/// its owner to adopt, and queues its notification in the same transaction.
 ///
 /// An import with rows still waiting for the metadata provider is not done:
 /// the job answers [`JobError::Deferred`], so the runner reschedules it, and
 /// the next run picks up exactly the waiting rows. Only an outage in which
 /// the run settled no row spends an attempt; waiting for a rate limit, or
 /// letting other jobs have a turn, does not. An import whose stored file no longer parses
-/// is failed for good, with no completion notification.
+/// is failed for good, with no notification.
 pub async fn handle(ctx: &JobContext, payload: ImportPayload) -> Result<(), JobError> {
     let pipeline = ImportPipeline::new(ctx.db.clone(), ctx.metadata.clone())
         .notifying(ctx.channels.configured());
@@ -71,13 +71,16 @@ pub async fn handle(ctx: &JobContext, payload: ImportPayload) -> Result<(), JobE
                 resume_in: run.paused.and_then(Pause::resume_in),
             });
         }
-        ImportStatus::Completed | ImportStatus::Running => {}
+        ImportStatus::Planned
+        | ImportStatus::Adopted
+        | ImportStatus::Discarded
+        | ImportStatus::Running => {}
     }
     tracing::info!(
         import_id = %payload.import_id,
         total = report.total,
-        applied = report.applied,
-        skipped = report.skipped,
+        status = %run.status,
+        matched = report.matched,
         unmatched = report.unmatched,
         failed = report.failed,
         "import job complete"

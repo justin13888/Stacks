@@ -16,11 +16,13 @@ pub enum NotificationEvent {
         title: String,
         episode: EpisodeId,
     },
+    /// Every row of an import is read, and its plan waits to be adopted.
     ImportCompleted {
         import_id: Uuid,
         total: u32,
-        succeeded: u32,
-        failed: u32,
+        matched: u32,
+        /// Rows with no title, or that could not be read.
+        undecided: u32,
     },
 }
 
@@ -53,12 +55,15 @@ impl NotificationEvent {
             ),
             Self::ImportCompleted {
                 total,
-                succeeded,
-                failed,
+                matched,
+                undecided,
                 ..
             } => (
-                "Import finished".to_owned(),
-                format!("{succeeded} of {total} titles imported, {failed} need a look."),
+                "Import ready to review".to_owned(),
+                format!(
+                    "{matched} of {total} titles matched, {undecided} need a look. \
+                     Your library changes once you adopt the import."
+                ),
             ),
         }
     }

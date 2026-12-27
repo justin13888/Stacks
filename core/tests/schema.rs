@@ -146,10 +146,8 @@ async fn every_enum_column_has_a_check_constraint() {
             "UPDATE imports SET status = '{v}'".into(),
         ),
         (
-            ConflictStrategy::iter()
-                .map(ConflictStrategy::as_str)
-                .collect(),
-            "UPDATE imports SET conflict_strategy = '{v}'".into(),
+            MatchMethod::iter().map(MatchMethod::as_str).collect(),
+            "UPDATE import_items SET matched_by = '{v}'".into(),
         ),
         (
             ImportOutcome::iter().map(ImportOutcome::as_str).collect(),
@@ -357,7 +355,7 @@ async fn updated_at_is_maintained_by_trigger() {
 async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(1)).await.expect("down");
+    migration::Migrator::down(db, Some(2)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)
