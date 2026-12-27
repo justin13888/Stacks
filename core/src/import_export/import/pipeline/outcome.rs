@@ -192,11 +192,14 @@ pub(super) async fn move_on<C: ConnectionTrait>(
         .filter(import::Column::Status.is_in(from.iter().copied()));
     update = match status {
         // Kept from the first run: an import that comes back is still the one
-        // that began then.
-        Running => update.col_expr(
-            import::Column::StartedAt,
-            Expr::cust("coalesce(started_at, now())"),
-        ),
+        // that began then. One that had failed is no longer settled, and this
+        // is the only way back from there.
+        Running => update
+            .col_expr(
+                import::Column::StartedAt,
+                Expr::cust("coalesce(started_at, now())"),
+            )
+            .col_expr(import::Column::CompletedAt, Expr::cust("NULL")),
         Adopted | Discarded | Failed => {
             update.col_expr(import::Column::CompletedAt, Expr::current_timestamp())
         }

@@ -84,6 +84,7 @@ async fn waiting_for_a_rate_limit_spends_no_attempt_and_an_outage_does() {
     let imp = find(&t.db, ada, import_id).await;
     assert_eq!(imp.status, ImportStatus::Failed);
     assert!(imp.error.as_deref().unwrap().contains("gave up"));
+    assert!(imp.completed_at.is_some());
     assert_accounted(&t.db, ada, import_id).await;
 
     // Retrying the job resumes the waiting rows.
@@ -98,6 +99,7 @@ async fn waiting_for_a_rate_limit_spends_no_attempt_and_an_outage_does() {
     );
     let imp = find(&t.db, ada, import_id).await;
     assert_eq!((imp.status, imp.error), (ImportStatus::Planned, None));
+    assert_eq!(imp.completed_at, None, "it is no longer settled");
     assert_eq!(import_job(&t.db).await.status, JobStatus::Completed);
 }
 
