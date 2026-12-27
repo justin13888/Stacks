@@ -11,9 +11,10 @@
 # for readers and Dependabot, which refreshes the digests.
 
 # --- builder ---
-# `rust:1` is the latest stable release, as rust-toolchain.toml's `stable` is;
-# Dependabot refreshes the digest when a new release is published.
-FROM docker.io/library/rust:1-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS builder
+# `rust:1` follows the latest stable release, as rust-toolchain.toml's `stable`
+# does, though Docker Hub can publish a release some days after rustup does;
+# Dependabot refreshes the digest when the tag moves.
+FROM docker.io/library/rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
 WORKDIR /build
 
 # System packages needed to compile the workspace's native deps (ring, etc.).
