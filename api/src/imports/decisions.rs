@@ -15,7 +15,7 @@ use super::plan::{ImportField, ImportSide};
 use super::{ImportDetail, ImportError, ImportItemPath, ImportNotFound, ImportPath, own_import};
 use crate::ids::TitleRef;
 use crate::problem::{Internal, TitleNotFound};
-use crate::security::{Caller, Writer};
+use crate::security::SignedIn;
 
 /// The import is adopted or discarded, so nothing in it can change.
 #[derive(Debug, thiserror::Error, ApiError)]
@@ -299,13 +299,13 @@ pub struct ImportAcknowledgement {
 /// import is adopted.
 #[kynos::patch("/imports/{id}/items/{row}", operation_id = "matchImportItem")]
 pub(super) async fn match_import_item(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ImportItemPath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
     Json(chosen): Json<ImportItemMatch>,
 ) -> Result<Json<ImportDetail>, MatchImportItemError> {
-    let user = Caller::from(caller).id();
+    let user = caller.id();
     own_import(&db, user, path.id).await?;
     ImportPipeline::new(db.clone(), metadata.clone())
         .match_by_hand(path.id, path.row, chosen.title.media_id())
@@ -323,13 +323,13 @@ pub(super) async fn match_import_item(
 /// with the import. The library does not change until the import is adopted.
 #[kynos::patch("/imports/{id}/items", operation_id = "decideImportItems")]
 pub(super) async fn decide_import_items(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ImportPath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
     Json(decision): Json<ImportDecision>,
 ) -> Result<Json<ImportDetail>, DecideImportItemsError> {
-    let user = Caller::from(caller).id();
+    let user = caller.id();
     own_import(&db, user, path.id).await?;
     let (rows, decision) = decision.into_core();
     pipeline::decide(&db, path.id, rows.as_deref(), &decision).await?;
@@ -344,13 +344,13 @@ pub(super) async fn decide_import_items(
 /// acknowledged. Parts with no place in Stacks need no acknowledgement.
 #[kynos::patch("/imports/{id}/findings", operation_id = "acknowledgeImportFindings")]
 pub(super) async fn acknowledge_import_findings(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ImportFindingsPath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
     Json(seen): Json<ImportAcknowledgement>,
 ) -> Result<Json<ImportDetail>, AcknowledgeImportFindingsError> {
-    let user = Caller::from(caller).id();
+    let user = caller.id();
     own_import(&db, user, path.id).await?;
     // Numbered from 1 here, as rows are, and from 0 where they are stored.
     let places: Option<Vec<i32>> = seen
@@ -383,12 +383,12 @@ pub(super) async fn acknowledge_import_findings(
 /// Adopting an adopted import changes nothing.
 #[kynos::post("/imports/{id}/adoptions", operation_id = "adoptImport")]
 pub(super) async fn adopt_import(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ImportPath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<ImportDetail>, AdoptImportError> {
-    let user = Caller::from(caller).id();
+    let user = caller.id();
     own_import(&db, user, path.id).await?;
     pipeline::adopt(&db, path.id).await.map_err(|e| match e {
         AdoptError::NoPlan(_) | AdoptError::NotReady(_) => {
@@ -408,11 +408,11 @@ pub(super) async fn adopt_import(
 /// cannot be discarded.
 #[kynos::delete("/imports/{id}", operation_id = "discardImport")]
 pub(super) async fn discard_import(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ImportPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, DiscardImportError> {
-    own_import(&db, Caller::from(caller).id(), path.id).await?;
+    own_import(&db, caller.id(), path.id).await?;
     pipeline::discard(&db, path.id).await.map_err(|e| match e {
         DecideError::Settled(_) => DiscardImportError::from(ImportClosed(e.to_string())),
         e => Internal::log(e).into(),

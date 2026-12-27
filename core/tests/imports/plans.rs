@@ -364,7 +364,7 @@ async fn imports_from_before_plans_are_carried_over() {
     pipeline_for(&t.db, &mock).run(failed).await.unwrap();
 
     // Down, the plan nobody adopted has failed, and its rows lose their titles.
-    migration::Migrator::down(&t.db, Some(2)).await.unwrap();
+    migration::Migrator::down(&t.db, Some(3)).await.unwrap();
     let undone = format!(
         "imports m WHERE id = '{failed}' AND status = 'failed' \
          AND error = 'the plan was not adopted' AND unmatched_count = 2 \

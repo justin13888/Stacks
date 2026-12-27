@@ -245,11 +245,6 @@ text_enum! {
     }
 }
 
-text_enum! {
-    /// An API-token scope.
-    Scope { Read = "read", Write = "write", Admin = "admin" }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,7 +265,6 @@ mod tests {
         check(Category::as_str, Category::parse);
         check(RefProvider::as_str, RefProvider::parse);
         check(EntryEventKind::as_str, EntryEventKind::parse);
-        check(Scope::as_str, Scope::parse);
     }
 
     #[test]

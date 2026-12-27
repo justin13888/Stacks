@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::catalog::{Category, Status, TitleSummary, snapshot_summaries};
 use crate::problem::Internal;
-use crate::security::{Caller, Reader};
+use crate::security::SignedIn;
 
 /// The caller's statistics.
 #[derive(Tag)]
@@ -242,11 +242,10 @@ pub enum StatsError {
 /// Read the caller's statistics.
 #[kynos::get("/stats", operation_id = "getStats")]
 async fn get_stats(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<StatsParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Stats>, StatsError> {
-    let caller = Caller::from(caller);
     let stats = StatsService::new(db.clone())
         .get_user_stats(caller.id(), params.year)
         .await

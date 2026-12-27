@@ -31,9 +31,9 @@ backup gives all of it back, row for row.
 - **Bring your history.** Import MyAnimeList (XML or JSON) and TMDB exports
   or a MyDramaList list copied off its page, with a screen to resolve low-confidence matches. Export a lossless Stacks
   backup (JSON) or CSV.
-- **Yours to run.** OpenID Connect sign-in with your own provider, API tokens
-  with scopes for scripts, notifications over Matrix and email, Prometheus
-  metrics, signed and attested release images.
+- **Yours to run.** OpenID Connect sign-in with your own provider,
+  notifications over Matrix and email, Prometheus metrics, signed and attested
+  release images.
 
 ## Quick start (release bundle)
 
@@ -193,13 +193,9 @@ committed as [`web/openapi.json`](web/openapi.json). Errors are RFC 9457
 problem documents ([ADR 0006](docs/adr/0006-error-model.md)). Titles are
 named by refs such as `tmdb:movie:550` or `anilist:show:21`.
 
-Scripts authenticate with an API token created under Settings (or
-`POST /api/v1/me/api-tokens`), with `read`, `write` or `admin` scope:
-
-```bash
-curl -H "Authorization: Bearer stk_…" "https://stacks.example.com/api/v1/library?status=watching"
-curl -H "Authorization: Bearer stk_…" -o backup.json https://stacks.example.com/api/v1/exports/backup
-```
+The session cookie a sign-in sets is the only credential. There are no API
+tokens, so nothing outside a signed-in browser is given access
+([ADR 0004](docs/adr/0004-auth-sessions.md)).
 
 ## License
 

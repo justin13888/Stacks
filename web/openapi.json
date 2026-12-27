@@ -309,15 +309,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -566,11 +557,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -1823,15 +1809,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1998,11 +1975,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -2058,15 +2030,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2406,1381 +2369,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
-          }
-        ]
-      }
-    },
-    "/api/v1/me/api-tokens": {
-      "get": {
-        "tags": [
-          "account"
-        ],
-        "summary": "List the caller's live API tokens, newest first.",
-        "operationId": "listApiTokens",
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "description": "The `next_cursor` of the previous page. Omit for the first page.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "At most this many items (default 50).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 200.0,
-              "minimum": 1.0,
-              "format": "uint32"
-            }
-          }
-        ],
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request; Invalid cursor",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "about:blank"
-                            },
-                            "errors": {
-                              "items": {
-                                "properties": {
-                                  "pointer": {
-                                    "type": "string",
-                                    "format": "json-pointer"
-                                  },
-                                  "detail": {
-                                    "type": "string"
-                                  }
-                                },
-                                "type": "object",
-                                "required": [
-                                  "pointer",
-                                  "detail"
-                                ]
-                              },
-                              "type": "array"
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-cursor"
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_ApiToken"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "account"
-        ],
-        "summary": "Create an API token.",
-        "description": "The secret is in the response and nowhere else, ever. Only a signed-in\nbrowser can create a token, so a leaked token cannot mint another.",
-        "operationId": "createApiToken",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewApiToken"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "Request Timeout",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Payload Too Large",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "Unsupported Media Type",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Entity; Invalid API token; Scope not permitted",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "about:blank"
-                            },
-                            "errors": {
-                              "items": {
-                                "properties": {
-                                  "pointer": {
-                                    "type": "string",
-                                    "format": "json-pointer"
-                                  },
-                                  "detail": {
-                                    "type": "string"
-                                  }
-                                },
-                                "type": "object",
-                                "required": [
-                                  "pointer",
-                                  "detail"
-                                ]
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "errors"
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-api-token"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Invalid API token"
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Problem"
-                        },
-                        {
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#scope-not-permitted"
-                            }
-                          }
-                        }
-                      ],
-                      "title": "Scope not permitted"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "201": {
-            "description": "the resource was created",
-            "headers": {
-              "Location": {
-                "description": "Where the created resource lives",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreatedApiToken"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          }
-        ]
-      }
-    },
-    "/api/v1/me/api-tokens/{id}": {
-      "get": {
-        "tags": [
-          "account"
-        ],
-        "summary": "Read one of the caller's API tokens.",
-        "operationId": "getApiToken",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "OK",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiToken"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API token not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#api-token-not-found"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "account"
-        ],
-        "summary": "Revoke an API token. It stops working at once.",
-        "operationId": "revokeApiToken",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "401": {
-            "description": "Unauthorized",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                },
-                "example": "ApiKey"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden; the request came from another site",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        },
-                        "errors": {
-                          "items": {
-                            "properties": {
-                              "pointer": {
-                                "type": "string",
-                                "format": "json-pointer"
-                              },
-                              "detail": {
-                                "type": "string"
-                              }
-                            },
-                            "type": "object",
-                            "required": [
-                              "pointer",
-                              "detail"
-                            ]
-                          },
-                          "type": "array"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "the request succeeded and there is no content to send",
-            "headers": {
-              "Cache-Control": {
-                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-store"
-                    }
-                  }
-                }
-              },
-              "Referrer-Policy": {
-                "description": "A request this response causes carries no `Referer`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "no-referrer"
-                    }
-                  }
-                }
-              },
-              "X-Content-Type-Options": {
-                "description": "The response is not to be read as any type but its `Content-Type`",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "nosniff"
-                    }
-                  }
-                }
-              },
-              "X-Frame-Options": {
-                "description": "The response is not to be rendered in a frame",
-                "required": true,
-                "content": {
-                  "text/plain": {
-                    "schema": {
-                      "type": "string",
-                      "const": "DENY"
-                    }
-                  }
-                }
-              },
-              "X-Request-Id": {
-                "description": "The identifier this request is correlated by",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "API token not found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#api-token-not-found"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "406": {
-            "description": "no representation has a content coding the request accepts",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "the client has exceeded its request rate",
-            "headers": {
-              "Retry-After": {
-                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Limit": {
-                "description": "Requests permitted per window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "Requests remaining in the current window",
-                "schema": {
-                  "type": "integer"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "Seconds until the current window resets",
-                "schema": {
-                  "type": "integer"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "about:blank"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SessionCookie": []
           }
         ]
       }
@@ -3868,15 +2456,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4221,11 +2800,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -4284,15 +2858,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4640,11 +3205,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -4702,15 +3262,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5058,11 +3609,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -5132,15 +3678,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5488,11 +4025,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -5559,15 +4091,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5934,11 +4457,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -6014,15 +4532,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6367,11 +4876,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -6508,15 +5012,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6765,11 +5260,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -6828,15 +5318,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7088,11 +5569,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -7168,15 +5644,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7651,11 +6118,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       },
@@ -7712,15 +6174,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7965,11 +6418,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       },
@@ -8036,15 +6484,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8425,11 +6864,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -8488,15 +6922,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8770,11 +7195,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -8843,15 +7263,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9239,11 +7650,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -9324,15 +7730,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9732,11 +8129,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -9805,15 +8197,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10331,11 +8714,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -10394,15 +8772,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10669,11 +9038,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -10732,15 +9096,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11014,11 +9369,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -11098,15 +9448,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11377,11 +9718,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -11452,15 +9788,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11709,11 +10036,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -11784,15 +10106,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12041,11 +10354,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -12136,15 +10444,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12415,11 +10714,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -12499,15 +10793,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12756,11 +11041,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -12816,15 +11096,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13171,11 +11442,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -13233,15 +11499,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13493,11 +11750,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -13554,15 +11806,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13807,11 +12050,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       },
@@ -13878,15 +12116,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14267,11 +12496,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -14330,15 +12554,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14590,11 +12805,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -14674,15 +12884,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15049,11 +13250,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -15120,15 +13316,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15587,11 +13774,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -15658,15 +13840,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15930,11 +14103,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       },
@@ -16010,15 +14178,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16418,11 +14577,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -16492,15 +14646,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16749,11 +14894,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -16808,15 +14948,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17185,11 +15316,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -17247,15 +15373,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17507,11 +15624,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -17568,15 +15680,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17821,11 +15924,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       },
@@ -17892,15 +15990,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18303,11 +16392,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -18376,15 +16460,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18648,11 +16723,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       },
@@ -18719,15 +16789,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18991,11 +17052,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -19065,15 +17121,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19322,11 +17369,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -19385,15 +17427,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19638,11 +17671,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       },
@@ -19699,15 +17727,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19930,11 +17949,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -20004,15 +18018,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20261,11 +18266,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -20321,15 +18321,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20676,11 +18667,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -20758,15 +18744,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21158,11 +19135,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -21220,15 +19192,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21480,11 +19443,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -21541,15 +19499,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21816,11 +19765,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -21921,15 +19865,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22200,11 +20135,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -22271,15 +20201,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22682,11 +20603,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -22767,15 +20683,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23212,11 +21119,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -23285,15 +21187,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23715,11 +21608,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -23778,15 +21666,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24081,11 +21960,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -24133,15 +22007,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24335,11 +22200,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -24387,15 +22247,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24589,11 +22440,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -24654,15 +22500,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24892,11 +22729,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       }
@@ -24943,15 +22775,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25140,11 +22963,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "read"
-            ]
           }
         ]
       },
@@ -25199,15 +23017,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25528,11 +23337,6 @@
         "security": [
           {
             "SessionCookie": []
-          },
-          {
-            "ApiToken": [
-              "write"
-            ]
           }
         ]
       }
@@ -25602,15 +23406,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25861,11 +23656,6 @@
             "SessionCookie": [
               "admin"
             ]
-          },
-          {
-            "ApiToken": [
-              "admin"
-            ]
           }
         ]
       }
@@ -25876,7 +23666,7 @@
           "admin"
         ],
         "summary": "Permanently delete an account and everything it owns.",
-        "description": "The account must already be deactivated, and `confirm` must repeat its\nid. Its library, history, lists, tags, blocklist, imports, notification\nsettings, queued jobs, sessions and API tokens are all removed in one\ntransaction; the shared catalog stays. This cannot be undone, and an\nadministrator cannot purge their own account.",
+        "description": "The account must already be deactivated, and `confirm` must repeat its\nid. Its library, history, lists, tags, blocklist, imports, notification\nsettings, queued jobs and sessions are all removed in one\ntransaction; the shared catalog stays. This cannot be undone, and an\nadministrator cannot purge their own account.",
         "operationId": "purgeUser",
         "parameters": [
           {
@@ -25934,15 +23724,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26254,11 +24035,6 @@
             "SessionCookie": [
               "admin"
             ]
-          },
-          {
-            "ApiToken": [
-              "admin"
-            ]
           }
         ]
       },
@@ -26267,7 +24043,7 @@
           "admin"
         ],
         "summary": "Change an account's role, or deactivate or reactivate it.",
-        "description": "Deactivating ends every session of the account at once, and its API\ntokens are refused while it stays deactivated. An administrator cannot\ndemote or deactivate their own account.",
+        "description": "Deactivating ends every session of the account at once, and it cannot\nsign in while it stays deactivated. An administrator cannot\ndemote or deactivate their own account.",
         "operationId": "updateUser",
         "parameters": [
           {
@@ -26325,15 +24101,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26719,11 +24486,6 @@
             "SessionCookie": [
               "admin"
             ]
-          },
-          {
-            "ApiToken": [
-              "admin"
-            ]
           }
         ]
       }
@@ -26811,15 +24573,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27070,11 +24823,6 @@
             "SessionCookie": [
               "admin"
             ]
-          },
-          {
-            "ApiToken": [
-              "admin"
-            ]
           }
         ]
       }
@@ -27132,15 +24880,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27422,11 +25161,6 @@
             "SessionCookie": [
               "admin"
             ]
-          },
-          {
-            "ApiToken": [
-              "admin"
-            ]
           }
         ]
       }
@@ -27473,15 +25207,6 @@
           },
           "403": {
             "description": "Forbidden; the request came from another site",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "Bearer error=\"insufficient_scope\""
-              }
-            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27670,11 +25395,6 @@
         "security": [
           {
             "SessionCookie": [
-              "admin"
-            ]
-          },
-          {
-            "ApiToken": [
               "admin"
             ]
           }
@@ -28451,136 +26171,6 @@
         },
         "type": "object",
         "description": "A change to the caller's account. Members left out are unchanged."
-      },
-      "TokenScope": {
-        "type": "string",
-        "enum": [
-          "read",
-          "write",
-          "admin"
-        ],
-        "description": "A scope an API token can be granted."
-      },
-      "ApiToken": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "prefix": {
-            "type": "string",
-            "description": "The first characters of the token, to recognise it by."
-          },
-          "scopes": {
-            "items": {
-              "$ref": "#/components/schemas/TokenScope"
-            },
-            "type": "array"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "expires_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "`null` for a token that never expires."
-          },
-          "last_used_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "`null` until first used."
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "prefix",
-          "scopes",
-          "created_at"
-        ],
-        "description": "An API token, without its secret."
-      },
-      "Page_ApiToken": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ApiToken"
-            },
-            "type": "array"
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Pass as `cursor` to fetch the next page; `null` on the last page."
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "description": "One page of a collection."
-      },
-      "NewApiToken": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "description": "What the token is for."
-          },
-          "scopes": {
-            "items": {
-              "$ref": "#/components/schemas/TokenScope"
-            },
-            "type": "array",
-            "minItems": 1,
-            "description": "At least one scope."
-          },
-          "expires_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "When the token stops working; `null` or absent for never."
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "scopes"
-        ],
-        "description": "A token to create."
-      },
-      "CreatedApiToken": {
-        "properties": {
-          "token": {
-            "$ref": "#/components/schemas/ApiToken"
-          },
-          "secret": {
-            "type": "string",
-            "description": "The secret, shown this once and never again. Send it as\n`Authorization: Bearer <secret>`."
-          }
-        },
-        "type": "object",
-        "required": [
-          "token",
-          "secret"
-        ],
-        "description": "A token just created, with its secret."
       },
       "Kind": {
         "type": "string",
@@ -33001,11 +30591,6 @@
         "name": "stacks_session",
         "in": "cookie",
         "description": "The web app's session: an opaque token in an httpOnly cookie, set by `createSession`."
-      },
-      "ApiToken": {
-        "type": "http",
-        "scheme": "bearer",
-        "description": "A personal API token (`stk_…`), created with `createApiToken`. Each operation names the scope it needs."
       }
     }
   },
@@ -33016,7 +30601,7 @@
     },
     {
       "name": "account",
-      "description": "The caller's profile, preferences and API tokens."
+      "description": "The caller's profile and preferences."
     },
     {
       "name": "catalog",

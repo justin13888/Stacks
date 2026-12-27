@@ -31,7 +31,7 @@ async fn settings_show_the_administrators_channels_and_switch_events() {
     let client = env.client();
     let read: NotificationSettings = client
         .get(SETTINGS)
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -80,7 +80,7 @@ async fn settings_show_the_administrators_channels_and_switch_events() {
     let switch = async |events: serde_json::Value| -> NotificationSettings {
         client
             .patch(SETTINGS)
-            .bearer(&ada.write)
+            .session(&ada)
             .json(&json!({ "events": events }))
             .send()
             .await

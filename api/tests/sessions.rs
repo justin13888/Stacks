@@ -464,27 +464,28 @@ async fn sessions_are_listed_and_revoked() {
         .json();
     assert_eq!(page.items.len(), 2);
     assert_eq!(page.items.iter().filter(|s| s.current).count(), 1);
-    // Through a token no session is current.
+    // The newest session, the phone's, comes first.
     let page: Page<Session> = client
         .get("/api/v1/sessions?limit=1")
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
         .json();
     assert_eq!(page.items.len(), 1);
-    assert!(page.items.iter().all(|s| !s.current));
+    assert!(!page.items[0].current);
     let next_page: Page<Session> = client
         .get(&format!(
             "/api/v1/sessions?limit=1&cursor={}",
             page.next_cursor.expect("a second page")
         ))
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
         .json();
     assert_eq!(next_page.items.len(), 1);
+    assert!(next_page.items[0].current);
     assert_eq!(next_page.next_cursor, None);
     client
         .get("/api/v1/sessions?cursor=not-a-cursor")
@@ -536,19 +537,6 @@ async fn sessions_are_listed_and_revoked() {
     client
         .get("/api/v1/me")
         .session(&ada)
-        .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-    // Tokens are not sessions: they outlive signing out, and cannot end one.
-    client
-        .get("/api/v1/me")
-        .bearer(&ada.read)
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
-    client
-        .delete("/api/v1/sessions/current")
-        .bearer(&ada.read_write)
         .send()
         .await
         .assert_status(StatusCode::UNAUTHORIZED);

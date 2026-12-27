@@ -6,7 +6,7 @@ use stacks_core::entity::enums::Role;
 use uuid::Uuid;
 
 use super::{RestoreReport, empty_backup, form, multipart};
-use crate::support;
+use crate::support::{self, Credentials};
 
 /// A backup from before the administrator owned the channels says which of
 /// them it left out.
@@ -25,7 +25,7 @@ async fn an_older_backups_channels_are_named_in_the_report() {
     let file = form(&[], Some(("backup.json", older.as_bytes())));
     let report: RestoreReport = client
         .post("/api/v1/imports/backup")
-        .bearer(&eve.write)
+        .session(&eve)
         .body(&multipart(), file)
         .send()
         .await

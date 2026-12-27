@@ -37,7 +37,7 @@ use stacks_core::config::models::{
     AuthConfig, ClientCredential, MatrixConfig, NotificationsConfig, OidcConfig, SmtpConfig,
     SmtpSecurity,
 };
-use stacks_core::entity::enums::{Role, Scope};
+use stacks_core::entity::enums::Role;
 use stacks_core::entity::{session, user};
 use stacks_core::notifications::Channels;
 use uuid::Uuid;
@@ -103,20 +103,12 @@ pub struct Env {
     oidc: OidcConfig,
 }
 
-/// A signed-in account and its credentials.
+/// A signed-in account.
 #[derive(Clone, Debug)]
 pub struct TestUser {
     pub user: user::Model,
     /// The session cookie's value.
     pub session: String,
-    /// A token holding `read` only.
-    pub read: String,
-    /// A token holding `write` only.
-    pub write: String,
-    /// A token holding `read` and `write`.
-    pub read_write: String,
-    /// A token holding `admin`, for an administrator.
-    pub admin: Option<String>,
 }
 
 impl TestUser {
@@ -128,16 +120,11 @@ impl TestUser {
 /// Credentials on a request.
 pub trait Credentials: Sized {
     fn session(self, user: &TestUser) -> Self;
-    fn bearer(self, token: &str) -> Self;
 }
 
 impl<C> Credentials for TestRequest<'_, C> {
     fn session(self, user: &TestUser) -> Self {
         self.cookie(api::security::SESSION_COOKIE, &user.session)
-    }
-
-    fn bearer(self, token: &str) -> Self {
-        self.header("authorization", &format!("Bearer {token}"))
     }
 }
 
@@ -236,12 +223,12 @@ impl Env {
     }
 
     /// A client of a service whose database fails every query, except that
-    /// its credential store can still authenticate `credential` callers.
+    /// its credential store can still authenticate a session.
     ///
     /// Every operation's own queries fail, so this is how each declared 500
     /// is exercised without a fault hook in the server.
-    pub async fn degraded_client(&self, credential: db::Credential) -> TestClient<App> {
-        let restricted = self.db.restricted_pool(credential).await;
+    pub async fn degraded_client(&self) -> TestClient<App> {
+        let restricted = self.db.restricted_pool().await;
         let app = self.app(
             self.db.closed_pool().await,
             self.auth(&restricted),
@@ -282,7 +269,7 @@ impl Env {
         })
     }
 
-    /// A new account with a session and one token per scope set.
+    /// A new account with a session.
     pub async fn user(&self, role: Role) -> TestUser {
         let db = &self.db.db;
         let id = Uuid::now_v7();
@@ -317,36 +304,10 @@ impl Env {
         .insert(db)
         .await
         .expect("insert a session");
-        let auth = self.auth(db);
-        let token = |scopes: &'static [Scope]| {
-            let auth = &auth;
-            let user = &user;
-            async move {
-                auth.create_api_token(user, "test", scopes, None)
-                    .await
-                    .expect("create a token")
-                    .1
-            }
-        };
-        let read = token(&[Scope::Read]).await;
-        let write = token(&[Scope::Write]).await;
-        let read_write = token(&[Scope::Read, Scope::Write]).await;
-        let admin = if role == Role::Admin {
-            Some(token(&[Scope::Read, Scope::Write, Scope::Admin]).await)
-        } else {
-            None
-        };
-        TestUser {
-            user,
-            session,
-            read,
-            write,
-            read_write,
-            admin,
-        }
+        TestUser { user, session }
     }
 
-    /// Deactivate an account, so its credentials are genuine and refused.
+    /// Deactivate an account, so its session is genuine and refused.
     pub async fn deactivate(&self, user: &TestUser) {
         stacks_core::user::UserService::new(self.db.db.clone())
             .deactivate(user.id())

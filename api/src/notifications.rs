@@ -16,7 +16,7 @@ use stacks_core::notifications::{Channels, preferences};
 
 use crate::app::App;
 use crate::problem::Internal;
-use crate::security::{Caller, Reader, Writer};
+use crate::security::SignedIn;
 
 /// What the caller is told about, and where.
 #[derive(Tag)]
@@ -146,23 +146,21 @@ async fn settings(
 /// Read what the caller is told about, and where.
 #[kynos::get("/notification-settings", operation_id = "getNotificationSettings")]
 async fn get_settings(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Inject(db): Inject<DatabaseConnection>,
     Inject(channels): Inject<Arc<Channels>>,
 ) -> Result<Json<NotificationSettings>, NotificationSettingsError> {
-    let caller = Caller::from(caller);
     Ok(Json(settings(&db, &channels, &caller.user).await?))
 }
 
 /// Switch events on or off for the caller.
 #[kynos::patch("/notification-settings", operation_id = "updateNotificationSettings")]
 async fn update_settings(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Inject(db): Inject<DatabaseConnection>,
     Inject(channels): Inject<Arc<Channels>>,
     Json(patch): Json<NotificationSettingsPatch>,
 ) -> Result<Json<NotificationSettings>, NotificationSettingsError> {
-    let caller = Caller::from(caller);
     let events = patch.events.unwrap_or_default();
     let txn = db.begin().await.map_err(Internal::log)?;
     for (event, on) in [

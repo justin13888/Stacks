@@ -2,7 +2,7 @@
 //! whether notifications are getting out.
 //!
 //! Every operation here takes the [`Administrator`] guard: an administrator's
-//! session, or an administrator's API token holding `admin`.
+//! session.
 
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ use crate::app::App;
 use crate::notifications::NotificationChannelKind;
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
-use crate::security::{Administrator, Caller};
+use crate::security::Administrator;
 
 /// Administering the deployment.
 #[derive(Tag)]
@@ -160,8 +160,8 @@ async fn list_users(
 
 /// Change an account's role, or deactivate or reactivate it.
 ///
-/// Deactivating ends every session of the account at once, and its API
-/// tokens are refused while it stays deactivated. An administrator cannot
+/// Deactivating ends every session of the account at once, and it cannot
+/// sign in while it stays deactivated. An administrator cannot
 /// demote or deactivate their own account.
 #[kynos::patch("/admin/users/{id}", operation_id = "updateUser")]
 async fn update_user(
@@ -171,7 +171,6 @@ async fn update_user(
     Inject(auth): Inject<Arc<AuthService>>,
     Json(patch): Json<AdminUserPatch>,
 ) -> Result<Json<AdminUser>, UpdateUserError> {
-    let caller = Caller::from(caller);
     let updated = UserService::new(db)
         .administer(
             caller.id(),
@@ -197,7 +196,7 @@ async fn update_user(
 ///
 /// The account must already be deactivated, and `confirm` must repeat its
 /// id. Its library, history, lists, tags, blocklist, imports, notification
-/// settings, queued jobs, sessions and API tokens are all removed in one
+/// settings, queued jobs and sessions are all removed in one
 /// transaction; the shared catalog stays. This cannot be undone, and an
 /// administrator cannot purge their own account.
 #[kynos::delete("/admin/users/{id}", operation_id = "purgeUser")]
@@ -207,7 +206,6 @@ async fn purge_user(
     Query(params): Query<PurgeParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, PurgeUserError> {
-    let caller = Caller::from(caller);
     let confirm = PurgeConfirmation {
         user_id: path.id,
         confirmed_id: params.confirm,

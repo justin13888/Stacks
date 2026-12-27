@@ -1,11 +1,10 @@
 // Settings in the real app: preferences that change rendering everywhere,
-// sessions, API tokens shown once, and notifications.
+// sessions and notifications.
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import type {
-  ApiToken,
   LibraryEntry,
   NotificationSettings,
   Session,
@@ -62,28 +61,14 @@ const PHONE: Session = {
   expires_at: "2026-11-01T00:00:00Z",
 };
 
-const OLD_TOKEN: ApiToken = {
-  id: "0190a8e0-0000-7000-8000-0000000000d1",
-  name: "Old script",
-  prefix: "stk_ab12",
-  scopes: ["read"],
-  created_at: "2026-01-01T00:00:00Z",
-  last_used_at: null,
-  expires_at: null,
-};
-
-const NOW = "2026-10-20T12:00:00Z";
-
 interface Server {
   sessions?: Session[];
-  tokens?: ApiToken[];
   notifications?: NotificationSettings;
 }
 
-/** A settings API: a stateful store of sessions, tokens and switches. */
+/** A settings API: a stateful store of sessions and switches. */
 function settingsServer(seed: Server = {}) {
   const sessions = [...(seed.sessions ?? [THIS_BROWSER])];
-  let tokens = [...(seed.tokens ?? [])];
   let notifications = seed.notifications ?? {
     channels: [],
     events: { new_episode: false, import_completed: false },
@@ -114,27 +99,6 @@ function settingsServer(seed: Server = {}) {
       if (method === "DELETE" && sessionMatch) {
         const at = sessions.findIndex((s) => s.id === sessionMatch[1]);
         sessions.splice(at, 1);
-        return new Response(null, { status: 204 });
-      }
-      if (method === "GET" && path === "/me/api-tokens") {
-        return json({ items: tokens, next_cursor: null });
-      }
-      if (method === "POST" && path === "/me/api-tokens") {
-        const token: ApiToken = {
-          id: "0190a8e0-0000-7000-8000-0000000000d2",
-          name: body.name,
-          prefix: "stk_9f8e",
-          scopes: body.scopes,
-          created_at: NOW,
-          expires_at: body.expires_at ?? null,
-          last_used_at: null,
-        };
-        tokens = [token, ...tokens];
-        return json({ token, secret: "stk_9f8e_secret-value-shown-once" }, 201);
-      }
-      const tokenMatch = path.match(/^\/me\/api-tokens\/([^/]+)$/);
-      if (method === "DELETE" && tokenMatch) {
-        tokens = tokens.filter((t) => t.id !== tokenMatch[1]);
         return new Response(null, { status: 204 });
       }
       if (path === "/notification-settings") {
@@ -277,96 +241,6 @@ describe("settings", () => {
     ]);
   });
 
-  test("a new API token is shown once, and can't be read back after the dialog closes", async () => {
-    const fake = settingsServer();
-    renderApp("/settings");
-    await userEvent.click(
-      await screen.findByRole(
-        "button",
-        { name: "New token" },
-        { timeout: 5000 },
-      ),
-    );
-    const form = await screen.findByRole("dialog", { name: "New API token" });
-    await userEvent.type(within(form).getByLabelText("Name"), "Home sync");
-    await userEvent.click(
-      within(form).getByRole("checkbox", { name: /^Write/ }),
-    );
-    await chooseOption("Expires", "Never");
-    await userEvent.click(
-      within(form).getByRole("button", { name: "Create token" }),
-    );
-
-    const shown = await screen.findByRole("dialog", {
-      name: "Copy your token",
-    });
-    expect(within(shown).getByLabelText("Token")).toHaveValue(
-      "stk_9f8e_secret-value-shown-once",
-    );
-    expect(within(shown).getByRole("alert")).toHaveTextContent(
-      "can't be shown again",
-    );
-    expect(fake.writesTo("/me/api-tokens")).toEqual([
-      {
-        method: "POST",
-        path: "/me/api-tokens",
-        body: {
-          name: "Home sync",
-          scopes: ["read", "write"],
-          expires_at: null,
-        },
-      },
-    ]);
-
-    await userEvent.click(within(shown).getByRole("button", { name: "Done" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    // The listing shows the token by its prefix, never its secret.
-    expect(await screen.findByText("Home sync")).toBeInTheDocument();
-    expect(
-      screen.queryByDisplayValue("stk_9f8e_secret-value-shown-once"),
-    ).not.toBeInTheDocument();
-    expect(document.body.textContent?.includes("secret-value-shown-once")).toBe(
-      false,
-    );
-
-    // Opening the dialog again starts a new token rather than showing the old.
-    await userEvent.click(screen.getByRole("button", { name: "New token" }));
-    expect(
-      await screen.findByRole("dialog", { name: "New API token" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByDisplayValue("stk_9f8e_secret-value-shown-once"),
-    ).not.toBeInTheDocument();
-  });
-
-  test("revoking a token asks first, then removes it", async () => {
-    const fake = settingsServer({ tokens: [OLD_TOKEN] });
-    renderApp("/settings");
-    await userEvent.click(
-      await screen.findByRole(
-        "button",
-        { name: "Revoke Old script" },
-        { timeout: 5000 },
-      ),
-    );
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Revoke token" }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByText("Old script")).not.toBeInTheDocument(),
-    );
-    expect(fake.writesTo("/me/api-tokens")).toEqual([
-      {
-        method: "DELETE",
-        path: `/me/api-tokens/${OLD_TOKEN.id}`,
-        body: undefined,
-      },
-    ]);
-    expect(screen.getByText("No API tokens")).toBeInTheDocument();
-  });
-
   test("notifications show each channel's address, or why there is none, and switch events", async () => {
     const fake = settingsServer({
       notifications: {
@@ -419,9 +293,9 @@ describe("settings", () => {
   });
 
   test("the page has no serious accessibility violations", async () => {
-    settingsServer({ sessions: [THIS_BROWSER, PHONE], tokens: [OLD_TOKEN] });
+    settingsServer({ sessions: [THIS_BROWSER, PHONE] });
     const { container } = renderApp("/settings");
-    await screen.findByText("Old script", undefined, { timeout: 5000 });
+    await screen.findByText("Safari on iOS", undefined, { timeout: 5000 });
     await expectNoSeriousA11yViolations(container);
   });
 });

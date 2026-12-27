@@ -272,7 +272,7 @@ async fn stats_count_the_library_and_limit_activity_to_a_year() {
     for bad in ["?year=1800", "?year=3001", "?year=soon"] {
         client
             .get(&format!("/api/v1/stats{bad}"))
-            .bearer(&ada.read)
+            .session(&ada)
             .send()
             .await
             .assert_status(StatusCode::BAD_REQUEST);

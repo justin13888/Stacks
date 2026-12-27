@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use stacks_core::import_export::backup::{self, restore};
 
 use crate::problem::Internal;
-use crate::security::{Caller, Writer};
+use crate::security::SignedIn;
 
 /// What a restore does to what the caller already has.
 #[derive(
@@ -234,12 +234,11 @@ pub enum RestoreBackupError {
 /// at the deployment's import size limit.
 #[kynos::post("/imports/backup", operation_id = "restoreBackup")]
 pub(super) async fn restore_backup(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Query(params): Query<RestoreParams>,
     Inject(db): Inject<DatabaseConnection>,
     MultipartForm(upload): MultipartForm<BackupUpload>,
 ) -> Result<Json<RestoreReport>, RestoreBackupError> {
-    let caller = Caller::from(caller);
     let options = backup::RestoreOptions {
         mode: params.mode.unwrap_or_default().into(),
         dry_run: params.dry_run.unwrap_or(false),

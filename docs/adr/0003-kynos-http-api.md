@@ -62,8 +62,7 @@ contract.
 - `PATCH` has merge semantics (`Nullable<T>` tells "absent" from `null`),
   `PUT` creates or replaces, and deletes are soft where the data model is.
 - Errors are RFC 9457 problem documents, per operation (ADR 0006).
-- Guards are types: `Reader`, `Writer`, `Administrator`, `SessionOnly`
-  (ADR 0004).
+- Guards are types: `SignedIn` and `Administrator` (ADR 0004).
 
 ### Interceptors
 
@@ -109,7 +108,7 @@ the workarounds that remain are candidates to remove.
 
 | Gap | Upstream | In Stacks |
 | --- | --- | --- |
-| `Scoped<S, R>` takes one scheme, so "a session, or a token with `write`" cannot be a scope set | [getkono/kynos#1000](https://github.com/getkono/kynos/issues/1000) | One scheme type per scope set (`ReadToken`, `WriteToken`, `AdminToken`, `AdminSession`) registered under shared component keys as default scopes |
+| `Scoped<S, R>` takes one scheme, so "a session, or a token with `write`" cannot be a scope set | [getkono/kynos#1000](https://github.com/getkono/kynos/issues/1000) | Nothing to work around since #184 left the session as the one scheme; `AdminSession` still carries `admin` as its default scope, which keeps `Auth(caller)` destructuring |
 | Every guard declares a 403, even one whose authenticator cannot forbid | [getkono/kynos#1001](https://github.com/getkono/kynos/issues/1001) | The metrics test leaves that one 403 out of its coverage check, with the issue linked |
 | An authenticator can answer only 401 or 403 when its store fails | [getkono/kynos#993](https://github.com/getkono/kynos/issues/993) (fixed in 0.5) | A 403 with its own problem type, `credential-store-unavailable` (ADR 0004) |
 | `Option<T>` parameters are described as nullable | [getkono/kynos#992](https://github.com/getkono/kynos/issues/992) (fixed in 0.5) | The document now describes them as not required and not nullable; the web client still drops `null` query values (ADR 0002) |

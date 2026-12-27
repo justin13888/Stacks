@@ -14,7 +14,7 @@ use super::{
 use crate::catalog::snapshot_summaries;
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
-use crate::security::{Caller, Reader};
+use crate::security::SignedIn;
 
 /// What listing an entry's events can fail with.
 #[derive(Debug, thiserror::Error, ApiError)]
@@ -61,12 +61,11 @@ pub enum CalendarError {
 /// trash or before it went there.
 #[kynos::get("/library/{ref}/events", operation_id = "listEntryEvents")]
 pub(super) async fn list_entry_events(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryPath>,
     Query(params): Query<PageParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<EntryEvent>>, ListEntryEventsError> {
-    let caller = Caller::from(caller);
     let after: Option<Uuid> = params.after()?;
     let row = stored_title(&db, &path.reference)
         .await?
@@ -95,11 +94,10 @@ pub(super) async fn list_entry_events(
 /// Every change to every entry, each with the title it concerns.
 #[kynos::get("/history", operation_id = "listHistory")]
 pub(super) async fn list_history(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<PageParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<HistoryEvent>>, FeedError> {
-    let caller = Caller::from(caller);
     let after: Option<Uuid> = params.after()?;
     let service = LibraryService::new(db.clone());
     let window = service
@@ -140,11 +138,10 @@ pub(super) async fn list_history(
 /// listed.
 #[kynos::get("/up-next", operation_id = "listUpNext")]
 pub(super) async fn list_up_next(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<PageParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<UpNextItem>>, FeedError> {
-    let caller = Caller::from(caller);
     // Check the cursor before doing the work it would page.
     params.after::<UpNextPosition>()?;
     let all = LibraryService::new(db.clone())
@@ -182,11 +179,10 @@ pub(super) async fn list_up_next(
 /// most 62 days.
 #[kynos::get("/calendar", operation_id = "listCalendar")]
 pub(super) async fn list_calendar(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<CalendarParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<CalendarEpisode>>, CalendarError> {
-    let caller = Caller::from(caller);
     let (from, to) = (
         crate::temporal::naive_date(params.from),
         crate::temporal::naive_date(params.to),

@@ -95,13 +95,11 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
 /// notification, and the Matrix room it went to.
 async fn credentials_and_ops(db: &sea_orm::DatabaseConnection, user_id: uuid::Uuid) {
     use sea_orm::ConnectionTrait;
-    // Unique per user, and the 64 hex digits both hash columns require.
+    // Unique per user, and the 64 hex digits the hash column requires.
     let hash = user_id.simple().to_string().repeat(2);
     db.execute_unprepared(&format!(
         "INSERT INTO sessions (user_id, token_hash, expires_at) \
          VALUES ('{user_id}', '{hash}', now() + interval '1 day');
-         INSERT INTO api_tokens (user_id, name, token_prefix, lookup_hash, scopes) \
-         VALUES ('{user_id}', 'cli', 'stk_abc', '{hash}', ARRAY['read']);
          WITH i AS (INSERT INTO imports (user_id, source, original_size) \
                     VALUES ('{user_id}', 'mal_xml', 0) RETURNING id), \
               item AS (INSERT INTO import_items (import_id, row_number, raw) \

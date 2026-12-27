@@ -1,11 +1,10 @@
-//! Sign-in, sessions and API tokens.
+//! Sign-in and sessions.
 //!
 //! A browser signs in through OpenID Connect and gets an opaque session
-//! token; a script uses a scoped API token. Both are 256-bit random secrets of
-//! which only the SHA-256 is stored, so a database read discloses no usable
-//! credential. There are no signed tokens and nothing to refresh: revoking a
-//! session or a token is deleting or flagging one row, and takes effect on the
-//! next request.
+//! token: a 256-bit random secret of which only the SHA-256 is stored, so a
+//! database read discloses no usable credential. There are no signed tokens
+//! and nothing to refresh: revoking a session is deleting one row, and takes
+//! effect on the next request.
 
 use std::sync::Arc;
 
@@ -15,12 +14,11 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::config::models::{AuthConfig, OidcConfig};
-use crate::entity::enums::{Role, Scope};
-use crate::entity::{api_token, oidc_login_state, session, user};
+use crate::entity::enums::Role;
+use crate::entity::{oidc_login_state, session, user};
 use crate::notifications::address::is_email;
 use crate::user::repo as user_repo;
 
-use super::api_token::{generate as generate_api_token, lookup_hash};
 use super::error::AuthError;
 use super::oidc::{OidcProvider, VerifiedIdentity};
 use super::{repo, session as session_token};
@@ -41,10 +39,10 @@ pub struct NewSession {
     pub user: user::Model,
 }
 
-/// A credential that authenticated, with the account it belongs to.
+/// A session that authenticated, with the account it belongs to.
 #[derive(Debug, Clone)]
-pub struct Authenticated<T> {
-    pub credential: T,
+pub struct Authenticated {
+    pub session: session::Model,
     pub user: user::Model,
 }
 
@@ -285,7 +283,7 @@ impl AuthService {
     pub async fn authenticate_session(
         &self,
         token: &str,
-    ) -> Result<Option<Authenticated<session::Model>>, sea_orm::DbErr> {
+    ) -> Result<Option<Authenticated>, sea_orm::DbErr> {
         let Some(found) =
             repo::find_session_by_hash(&self.db, &session_token::hash_token(token)).await?
         else {
@@ -306,7 +304,7 @@ impl AuthService {
             }
         }
         Ok(Some(Authenticated {
-            credential: found,
+            session: found,
             user,
         }))
     }
@@ -324,107 +322,6 @@ impl AuthService {
     /// End every session of a user (deactivation, sign-out everywhere).
     pub async fn end_all_sessions(&self, user_id: Uuid) -> Result<(), AuthError> {
         Ok(repo::end_user_sessions(&self.db, user_id).await?)
-    }
-
-    // --------------------------------------------------------- API tokens
-
-    /// Create a scoped API token; the plaintext is returned exactly once.
-    ///
-    /// The `admin` scope is only granted to an administrator: a token never
-    /// carries more authority than its owner.
-    pub async fn create_api_token(
-        &self,
-        owner: &user::Model,
-        name: &str,
-        scopes: &[Scope],
-        expires_at: Option<chrono::DateTime<Utc>>,
-    ) -> Result<(api_token::Model, String), AuthError> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(AuthError::InvalidRequest(
-                "token name must not be empty".into(),
-            ));
-        }
-        if scopes.is_empty() {
-            return Err(AuthError::InvalidRequest(
-                "at least one scope is required".into(),
-            ));
-        }
-        if scopes.contains(&Scope::Admin) && !owner.is_admin() {
-            return Err(AuthError::ScopeNotPermitted(
-                "only an administrator can grant the admin scope".into(),
-            ));
-        }
-        if expires_at.is_some_and(|at| at <= Utc::now()) {
-            return Err(AuthError::InvalidRequest(
-                "the expiry must be in the future".into(),
-            ));
-        }
-        let mut granted: Vec<String> = Vec::with_capacity(scopes.len());
-        for scope in scopes {
-            let s = scope.as_str().to_owned();
-            if !granted.contains(&s) {
-                granted.push(s);
-            }
-        }
-        let token = generate_api_token();
-        let saved = repo::insert_api_token(
-            &self.db,
-            api_token::ActiveModel {
-                id: Set(Uuid::now_v7()),
-                user_id: Set(owner.id),
-                name: Set(name.to_owned()),
-                token_prefix: Set(token.prefix),
-                lookup_hash: Set(token.lookup_hash),
-                scopes: Set(granted),
-                expires_at: Set(expires_at.map(Into::into)),
-                last_used_at: Set(None),
-                revoked_at: Set(None),
-                created_at: NotSet,
-                updated_at: NotSet,
-            },
-        )
-        .await?;
-        Ok((saved, token.plaintext))
-    }
-
-    /// The live token a plaintext names, with its account; `None` when it is
-    /// unknown, revoked or expired. Scopes are the caller's to check.
-    pub async fn authenticate_token(
-        &self,
-        plaintext: &str,
-    ) -> Result<Option<Authenticated<api_token::Model>>, sea_orm::DbErr> {
-        let Some(token) = repo::find_api_token_by_hash(&self.db, &lookup_hash(plaintext)).await?
-        else {
-            return Ok(None);
-        };
-        let now = Utc::now();
-        if token.revoked_at.is_some() || token.expires_at.is_some_and(|exp| exp < now) {
-            return Ok(None);
-        }
-        let Some(user) = user_repo::find_by_id(&self.db, token.user_id).await? else {
-            return Ok(None);
-        };
-        let stale = token
-            .last_used_at
-            .is_none_or(|used| used < now - SEEN_GRANULARITY);
-        if stale && let Err(e) = repo::touch_api_token(&self.db, token.id).await {
-            tracing::warn!(token_id = %token.id, error = %e, "failed to record token use");
-        }
-        Ok(Some(Authenticated {
-            credential: token,
-            user,
-        }))
-    }
-
-    /// Revoke an API token. The row is kept with `revoked_at` set.
-    pub async fn revoke_api_token(&self, user_id: Uuid, id: Uuid) -> Result<bool, AuthError> {
-        Ok(repo::revoke_api_token(&self.db, id, user_id).await?)
-    }
-
-    /// A user's live tokens, newest first.
-    pub async fn list_api_tokens(&self, user_id: Uuid) -> Result<Vec<api_token::Model>, AuthError> {
-        Ok(repo::list_api_tokens(&self.db, user_id).await?)
     }
 }
 
