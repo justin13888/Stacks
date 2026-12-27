@@ -436,6 +436,14 @@ drops the repeat by itself.
   `stacks_notifications_delivered_total` and
   `stacks_notification_failures_total` (with a `reason`). Alert on the first
   of those being 0. See [ADR 0005](https://github.com/justin13888/Stacks/blob/v0.1.0/docs/adr/0005-observability.md).
+
+  When a server takes the credentials but then refuses to send a message for
+  want of them, `stacks_notification_channel_up` stays 0, and the Admin page
+  shows the channel as "Not working", until a message is delivered. A check that
+  passes does not clear it, because a check sends nothing. While no
+  notification is due, Stacks does not check the channel again either, so the
+  alert can outlast the fix. Restarting Stacks clears it if the check at
+  startup passes, though that does not show that sending works.
 - **Probes.** `GET /healthz` (the process is up; touches nothing) and
   `GET /readyz` (503 while the database is unreachable or migrations are
   pending; also reports each metadata provider's circuit, which never makes
