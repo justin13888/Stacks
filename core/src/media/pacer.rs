@@ -302,8 +302,14 @@ impl Limiter {
         if let Some(remaining) = reported.remaining {
             // Fewer left than our own count says: someone else (another
             // process, or this one before a restart) spent the rest.
+            // A few are only requests that left our window and not yet its:
+            // counting them again would slow us for nothing.
             let spent = s.ceiling.saturating_sub(remaining) as usize;
-            while s.sent.len() < spent {
+            let slack = s.ceiling as usize / 10;
+            let missing = spent
+                .checked_sub(s.sent.len())
+                .filter(|missing| *missing > slack);
+            for _ in 0..missing.unwrap_or(0) {
                 let id = s.next_id;
                 s.next_id += 1;
                 s.sent.push_back((now, id));

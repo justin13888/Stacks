@@ -131,12 +131,12 @@ async fn it_follows_a_reported_remainder() {
         remaining: Some(2),
     });
     assert_eq!(sent_within(&l, Interactive, secs(59)).await, 2);
-    // A remainder our own count already explains changes nothing.
+    // A remainder our own count explains, or nearly, changes nothing.
     tokio::time::advance(MINUTE).await;
     send(&l, Interactive).await;
     l.observe(Reported {
         limit: Some(30),
-        remaining: Some(29),
+        remaining: Some(26),
     });
     assert_eq!(sent_within(&l, Interactive, secs(59)).await, 29);
 }
