@@ -15,6 +15,9 @@ ignore-paths = ["web/contract"]
 [env]
 pass-secrets = ["DATABASE_URL"]
 
+# Clippy and the tests run over the whole workspace, which unifies features and
+# so hides one tests/e2e uses without declaring; the CI job follows vibe-check
+# with `mise run lint:e2e`, which compiles that crate alone.
 [rust]
 fmt = true
 clippy = true

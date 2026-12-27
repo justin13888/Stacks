@@ -288,9 +288,11 @@ the checks `vibe-check.toml` lists (Rust format, lint, tests and cargo-deny,
 the web type check and Vitest, the browser suite's static checks, the OpenAPI,
 env-docs and compose gates) with its own commands, so a change to one of those
 tasks may need the same change there. A check moves into that job only when it
-blocks on everything its task blocks on. `mise install` provides the tools (bun, lefthook,
-convco, cargo-llvm-cov, cargo-deny, cargo-audit, cargo-mutants; Rust comes
-from `rust-toolchain.toml`). Run `mise tasks` to see them all; don't inline
+blocks on everything its task blocks on; `mise run lint:e2e` stays as a step of
+the job, because a workspace-wide build hides a feature `tests/e2e` forgot to
+declare. `mise install` provides the tools (bun, lefthook, convco,
+cargo-llvm-cov, cargo-deny, cargo-audit, cargo-mutants; Rust comes from
+`rust-toolchain.toml`). Run `mise tasks` to see them all; don't inline
 cargo / bun / biome commands in hooks, CI, or new docs — add or extend a
 task instead. A task whose script needs bash syntax calls a file in
 `scripts/`, because mise renders inline `run` strings as Tera templates.

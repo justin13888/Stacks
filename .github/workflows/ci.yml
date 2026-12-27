@@ -164,6 +164,13 @@ jobs:
       - name: Generate the web client
         run: mise run codegen
       - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
+      # vibe-check builds the whole workspace at once, which turns on the test
+      # features api and core enable (core's `test-support`, tokio's
+      # `test-util`) for tests/e2e too. Built alone the crate has neither, so
+      # this catches a feature it uses without declaring. api and core enable
+      # both for themselves, and the Coverage job builds each alone.
+      - name: Lint tests/e2e on its own
+        run: mise run lint:e2e
 
   # --- Web ---
   web:
