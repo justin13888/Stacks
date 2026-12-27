@@ -4999,6 +4999,7 @@ dependencies = [
  "reqwest",
  "rsa 0.10.0",
  "sea-orm",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "stacks-api",

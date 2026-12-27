@@ -194,7 +194,8 @@ impl Env {
                     },
                     http,
                 )
-                .expect("a usable client credential"),
+                .expect("a usable client credential")
+                .reading_matrix_id(Some(idp::MATRIX_ID_CLAIM.to_owned())),
             ),
         )
     }
