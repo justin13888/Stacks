@@ -1,0 +1,137 @@
+// The parts of a file an import did not keep: what couldn't be read, page by
+// page, and what has no place in Stacks, once asked for.
+
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test } from "vitest";
+import type { FindingCounts, ImportDetail, ImportFinding } from "@/api/schemas";
+import { expectNoSeriousA11yViolations } from "@/test/axe";
+import {
+  json,
+  makeSession,
+  mockApi,
+  renderApp,
+  requestsOf,
+} from "@/test/utils";
+
+const ID = "0190a8e0-0000-7000-8000-0000000000i1";
+
+const STATUS: ImportFinding = {
+  group: "unexpected",
+  row: 2,
+  path: "/myanimelist/anime[2]/my_status",
+  value: "Abandoned",
+  reason: "not a status Stacks knows",
+};
+const BADGE: ImportFinding = {
+  group: "unexpected",
+  row: null,
+  path: "/myanimelist/myinfo/user_badge",
+  value: "",
+  reason: "Stacks does not know this field",
+};
+const PRIORITY: ImportFinding = {
+  group: "no_place",
+  row: 1,
+  path: "/myanimelist/anime[1]/my_priority",
+  value: "HIGH",
+  reason: null,
+};
+
+function show(findings: FindingCounts | null) {
+  const detail: ImportDetail = {
+    id: ID,
+    source: "mal_xml",
+    status: "completed",
+    conflict_strategy: "skip",
+    size: 1024,
+    counts: {
+      total: 2,
+      applied: 1,
+      skipped: 0,
+      unmatched: 0,
+      failed: 1,
+      pending_retry: 0,
+    },
+    findings,
+    created_at: "2026-10-20T20:00:00Z",
+    items: [],
+  };
+  const api = mockApi((request) => {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/^\/api\/v1/, "");
+    if (path === "/sessions/current") return json(makeSession());
+    if (path === "/imports") return json({ items: [], next_cursor: null });
+    if (path === `/imports/${ID}`) return json(detail);
+    if (path === `/imports/${ID}/findings`) {
+      if (url.searchParams.get("group") === "no_place")
+        return json({ items: [PRIORITY], next_cursor: null });
+      return url.searchParams.get("cursor") === "two"
+        ? json({ items: [BADGE], next_cursor: null })
+        : json({ items: [STATUS], next_cursor: "two" });
+    }
+    return undefined;
+  });
+  const { container } = renderApp(`/settings/import?import=${ID}`);
+  return { api, container };
+}
+
+async function summary() {
+  return screen.findByLabelText("Import summary", undefined, { timeout: 5000 });
+}
+
+describe("what an import did not keep", () => {
+  test("shows each unexpected part with its place, value and reason", async () => {
+    const { container } = show({ unexpected: 2, no_place: 0 });
+    const section = await screen.findByRole(
+      "region",
+      { name: "Unexpected parts of the file" },
+      { timeout: 5000 },
+    );
+    expect(section).toHaveTextContent("2 parts of the file couldn't be read");
+    const first = await within(section).findByRole("listitem");
+    expect(first).toHaveTextContent("Row 2 · /myanimelist/anime[2]/my_status");
+    expect(first).toHaveTextContent("Abandoned");
+    expect(first).toHaveTextContent("not a status Stacks knows");
+
+    await userEvent.click(
+      within(section).getByRole("button", { name: "Show more" }),
+    );
+    await waitFor(() =>
+      expect(within(section).getAllByRole("listitem")).toHaveLength(2),
+    );
+    const second = within(section).getAllByRole("listitem")[1];
+    expect(second).toHaveTextContent("The file itself");
+    expect(second).toHaveTextContent("(empty)");
+    expect(
+      within(section).queryByRole("button", { name: "Show more" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/no place in Stacks/)).not.toBeInTheDocument();
+    await expectNoSeriousA11yViolations(container);
+  });
+
+  test("lists what has no place only once it is opened", async () => {
+    const { api } = show({ unexpected: 0, no_place: 1 });
+    await summary();
+    const fold = screen.getByText("1 part of the file with no place in Stacks");
+    const asked = () =>
+      requestsOf(api).filter((r) => r.includes(`/imports/${ID}/findings`));
+    expect(asked()).toHaveLength(0);
+    await userEvent.click(fold);
+    expect(await screen.findByText("HIGH")).toBeInTheDocument();
+    expect(asked()).toHaveLength(1);
+    expect(
+      screen.queryByRole("region", { name: "Unexpected parts of the file" }),
+    ).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["everything was kept", { unexpected: 0, no_place: 0 }],
+    ["it was read before findings were kept", null],
+  ])("says nothing when %s", async (_, findings) => {
+    const { api } = show(findings);
+    await summary();
+    expect(screen.queryByText(/of the file/)).not.toBeInTheDocument();
+    expect(requestsOf(api).some((r) => r.includes("findings"))).toBe(false);
+  });
+});
