@@ -405,13 +405,13 @@ async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)
             VALUES ('{U}', 'iss', 'sub', 'u');
-        INSERT INTO imports (id, user_id, source, status) VALUES
-            (uuidv7(), '{U}', 'mdl_paste', 'pending'),
-            (uuidv7(), '{U}', 'mdl_paste', 'running'),
-            (uuidv7(), '{U}', 'mdl_paste', 'planned'),
-            (uuidv7(), '{U}', 'mdl_paste', 'adopted'),
-            (uuidv7(), '{U}', 'mdl_paste', 'discarded'),
-            (uuidv7(), '{U}', 'mal_xml', 'planned');
+        INSERT INTO imports (id, user_id, source, status, original_size) VALUES
+            (uuidv7(), '{U}', 'mdl_paste', 'pending', 1),
+            (uuidv7(), '{U}', 'mdl_paste', 'running', 1),
+            (uuidv7(), '{U}', 'mdl_paste', 'planned', 1),
+            (uuidv7(), '{U}', 'mdl_paste', 'adopted', 1),
+            (uuidv7(), '{U}', 'mdl_paste', 'discarded', 1),
+            (uuidv7(), '{U}', 'mal_xml', 'planned', 1);
         "#
     ))
     .await
