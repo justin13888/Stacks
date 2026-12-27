@@ -12,23 +12,13 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 ignore = [
     # The Marvin attack recovers an RSA *private* key from the timing of
-    # operations that use it (decryption, signing). `rsa` reaches Stacks only
-    # through openidconnect, which uses it to verify identity providers'
-    # id_token signatures with their public keys; Stacks holds no RSA private
-    # key and performs no private-key operation. No patched release exists.
+    # operations that use it (decryption, signing). The affected `rsa`
+    # 0.9.10 reaches Stacks only through openidconnect, which uses it to
+    # verify identity providers' id_token signatures with their public keys;
+    # Stacks holds no RSA private key and performs no private-key operation.
+    # rsa 0.10.0 is patched, but openidconnect 4.1.0 requires 0.9, so the fix
+    # is out of reach here. Drop this ignore once openidconnect moves to 0.10.
     { id = "RUSTSEC-2023-0071", reason = "rsa is used for public-key signature verification only (openidconnect id_tokens)" },
-    # proc-macro-error2 is unmaintained. It is a build-time proc-macro helper
-    # of sea-orm's derive macros (sea-orm-macros -> sea-bae) and never reaches
-    # the running binary. Revisit when sea-orm moves off it.
-    { id = "RUSTSEC-2026-0173", reason = "build-time only, via sea-orm-macros; no maintained release to move to" },
-    # crypto-bigint 0.5 has secret-dependent branches in operations meant to be
-    # constant-time; the leak matters only for arithmetic on secret integers.
-    # It reaches Stacks only through openidconnect -> p256/p384 ->
-    # elliptic-curve 0.13, used to verify identity providers' ES256/ES384
-    # id_token signatures with their public keys; Stacks holds no EC private
-    # key. The fix is in crypto-bigint 0.7, which elliptic-curve 0.13 cannot
-    # take, and openidconnect 4.0.1 (latest) still pins p256/p384 0.13.
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint is used for public-key ECDSA verification only (openidconnect id_tokens); fix needs elliptic-curve 0.14, which openidconnect has not adopted" },
     # chrono is unmaintained (no vulnerability). It is load-bearing: core and
     # SeaORM keep chrono by design (jiff is used at the API edge only), and
     # sea-orm, sqlx, openidconnect, oauth2, cameo and schemars all depend on
