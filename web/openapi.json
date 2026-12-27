@@ -12,7 +12,7 @@
           "sessions"
         ],
         "summary": "Start signing in.",
-        "description": "Returns the identity provider's authorization URL; send the browser there.\nThe provider redirects back to the web app with a `code` and `state` for\n`createSession`. The response also sets the httpOnly `stacks_login`\ncookie, which ties the sign-in to this browser: `createSession` must be\ncalled from the same one.",
+        "description": "Returns the identity provider's authorization URL; send the browser there.\nThe provider redirects back to the web app with a `code`, a `state` and\nperhaps an `iss` for `createSession`. The response also sets the httpOnly `stacks_login`\ncookie, which ties the sign-in to this browser: `createSession` must be\ncalled from the same one.",
         "operationId": "createOidcAuthorization",
         "responses": {
           "200": {
@@ -579,7 +579,7 @@
           "sessions"
         ],
         "summary": "Finish signing in.",
-        "description": "Verifies the `code` and `state` the identity provider redirected back\nwith, creates the account on a first sign-in, and sets the httpOnly\nsession cookie. The `state` must be the one this browser's\n`stacks_login` cookie carries, which `createOidcAuthorization` set; the\ncookie is cleared once the sign-in completes.",
+        "description": "Verifies what the identity provider redirected back with, creates the account on a first sign-in, and sets the httpOnly\nsession cookie. The `state` must be the one this browser's\n`stacks_login` cookie carries, which `createOidcAuthorization` set; the\ncookie is cleared once the sign-in completes.",
         "operationId": "createSession",
         "parameters": [
           {
@@ -28906,7 +28906,7 @@
         "properties": {
           "authorization_url": {
             "type": "string",
-            "description": "The identity provider's authorization URL, carrying this request's\n`state`, nonce and PKCE challenge."
+            "description": "The identity provider's authorization URL. It carries this request's\n`state`, nonce and PKCE challenge, or only a reference to them when\nStacks signs in with a client key."
           }
         },
         "type": "object",
@@ -28958,6 +28958,15 @@
             "maxLength": 512,
             "minLength": 1,
             "description": "The `state` the authorization request carried."
+          },
+          "iss": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2048,
+            "minLength": 1,
+            "description": "The `iss` the redirect carried, when it did: the issuer that answered\n(RFC 9207). Another issuer's is refused, and so is a missing one when\nStacks signs in with a client key."
           }
         },
         "type": "object",

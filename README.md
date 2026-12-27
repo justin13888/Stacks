@@ -151,7 +151,8 @@ The API reads environment variables, layered over an optional TOML file
 | `WW_TMDB_API_KEY` | yes | — | TMDB credential: a v3 API key or a v4 read access token. |
 | `WW_OIDC_ISSUER` | yes | — | Your provider's issuer URL, as the browser reaches it. |
 | `WW_OIDC_CLIENT_ID` | yes | — | The client id registered for Stacks. |
-| `WW_OIDC_CLIENT_SECRET` | yes | — | That client's secret. |
+| `WW_OIDC_CLIENT_SECRET` | this or the key | — | That client's secret. |
+| `WW_OIDC_CLIENT_KEY` | this or the secret | — | An Ed25519 private key (PKCS #8 PEM) in place of the secret, for providers that enforce FAPI 2.0; see [A client key](docs/DEPLOY.md#a-client-key-fapi-20). |
 | `WW_OIDC_REDIRECT_URI` | yes | `http://localhost:3000/auth/callback` in compose | The web app's `/auth/callback`. An `https://` value makes the session cookie `Secure`. |
 | `WW_OIDC_INTERNAL_ISSUER` | no | — | The issuer as the API reaches it, when that differs from the browser's address (containers, proxies). |
 | `WW_ADMIN_EMAILS` | no | — | Comma-separated verified emails provisioned (or promoted) as admins at sign-in. |

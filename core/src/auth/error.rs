@@ -11,6 +11,10 @@ pub enum AuthError {
     /// something Stacks cannot use (discovery, key set or token endpoint).
     #[error("identity provider unavailable: {0}")]
     IdentityProvider(String),
+    /// The provider's metadata rules out the configured way to sign in.
+    /// Retrying does not help: the configuration has to change.
+    #[error("unsupported identity provider: {0}")]
+    UnsupportedProvider(String),
     #[error("account deactivated")]
     Deactivated,
     #[error("invalid request: {0}")]

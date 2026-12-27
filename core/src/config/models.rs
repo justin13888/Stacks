@@ -117,12 +117,23 @@ pub struct CameoConfig {
     pub anilist_base_url: Option<String>,
 }
 
+/// How Stacks proves itself to the identity provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ClientCredential {
+    /// A shared client secret.
+    Secret(String),
+    /// An Ed25519 private key as PKCS #8 PEM, which also turns the strict
+    /// (FAPI 2.0) sign-in on. It is usable: [`build`](super::env::build)
+    /// checks it.
+    Key(String),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OidcConfig {
     /// OIDC discovery URL (e.g. https://auth.example.com/.well-known/openid-configuration)
     pub issuer: String,
     pub client_id: String,
-    pub client_secret: String,
+    pub credential: ClientCredential,
     /// Redirect URI registered in the OIDC provider.
     pub redirect_uri: String,
     /// Optional server-to-server base URL for the same provider.
@@ -152,7 +163,7 @@ mod tests {
         OidcConfig {
             issuer: "http://localhost:5556/dex".into(),
             client_id: "stacks".into(),
-            client_secret: "s".into(),
+            credential: ClientCredential::Secret("s".into()),
             redirect_uri: "http://localhost:3000/auth/callback".into(),
             internal_issuer: internal.map(String::from),
         }

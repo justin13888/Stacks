@@ -33,7 +33,7 @@ use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::{ActiveModelTrait, DatabaseConnection};
 use stacks_core::auth::AuthService;
 use stacks_core::auth::oidc::{OidcHttp, OidcProvider};
-use stacks_core::config::models::{AuthConfig, OidcConfig};
+use stacks_core::config::models::{AuthConfig, ClientCredential, OidcConfig};
 use stacks_core::entity::enums::{Role, Scope};
 use stacks_core::entity::{session, user};
 use uuid::Uuid;
@@ -123,6 +123,18 @@ impl Env {
 
     /// An environment whose sign-ins go to `issuer`.
     pub async fn with_issuer(issuer: &str) -> Option<Self> {
+        Self::with_oidc(OidcConfig {
+            issuer: issuer.to_owned(),
+            client_id: idp::CLIENT_ID.to_owned(),
+            credential: ClientCredential::Secret(idp::CLIENT_SECRET.to_owned()),
+            redirect_uri: idp::REDIRECT_URI.to_owned(),
+            internal_issuer: None,
+        })
+        .await
+    }
+
+    /// An environment that signs in as `oidc` says.
+    pub async fn with_oidc(oidc: OidcConfig) -> Option<Self> {
         let db = db::TestDb::new().await?;
         let document = api::app::router(&settings())
             .openapi_as(SpecVersion::V3_1)
@@ -132,13 +144,7 @@ impl Env {
             metadata: MockMetadata::default(),
             coverage: Coverage::new(),
             document,
-            oidc: OidcConfig {
-                issuer: issuer.to_owned(),
-                client_id: idp::CLIENT_ID.to_owned(),
-                client_secret: idp::CLIENT_SECRET.to_owned(),
-                redirect_uri: idp::REDIRECT_URI.to_owned(),
-                internal_issuer: None,
-            },
+            oidc,
         })
     }
 
@@ -154,13 +160,16 @@ impl Env {
                 session_ttl_secs: 3600,
                 admin_emails: vec!["root@example.test".into()],
             },
-            Arc::new(OidcProvider::new(
-                OidcConfig {
-                    issuer: issuer.to_owned(),
-                    ..self.oidc.clone()
-                },
-                http,
-            )),
+            Arc::new(
+                OidcProvider::new(
+                    OidcConfig {
+                        issuer: issuer.to_owned(),
+                        ..self.oidc.clone()
+                    },
+                    http,
+                )
+                .expect("a usable client credential"),
+            ),
         )
     }
 

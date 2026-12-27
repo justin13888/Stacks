@@ -212,6 +212,25 @@ async fn a_forged_or_misdirected_sign_in_is_refused() {
         .await
         .assert_status(StatusCode::BAD_REQUEST);
 
+    // A code another issuer's redirect carried (RFC 9207), and then the same
+    // sign-in naming this one.
+    for (iss, status) in [
+        (
+            "https://elsewhere.example".to_owned(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (idp.issuer(), StatusCode::CREATED),
+    ] {
+        let state = authorize(&client, &idp, NextLogin::subject("eve")).await;
+        client
+            .post("/api/v1/sessions")
+            .json(&json!({ "code": "good-code", "state": state, "iss": iss }))
+            .cookie(LOGIN_COOKIE, &state)
+            .send()
+            .await
+            .assert_status(status);
+    }
+
     // A state nobody issued.
     refused("made-up".into()).await;
 
