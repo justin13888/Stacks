@@ -94,20 +94,31 @@ export function describeValue(
   }
 }
 
+/** How much of a `YYYY-MM-DD` date each precision knows. */
+const KNOWN = { year: 4, month: 7, day: 10 } as const;
+
+/**
+ * Whether a watch would finish before it starts: compared only as far as the
+ * coarser of the two dates knows, as the server's `RunDate::is_before` does.
+ */
+function reversed(start?: RunDate | null, end?: RunDate | null): boolean {
+  if (!start || !end) return false;
+  const known = Math.min(KNOWN[start.precision], KNOWN[end.precision]);
+  return end.date.slice(0, known) < start.date.slice(0, known);
+}
+
 /**
  * Whether a date of the file is left out because the first watch would then
  * finish before it starts, which the server never lets a plan do.
  */
 export function datesClash({ fields, file, result }: ImportPlan): boolean {
-  const after = (start?: RunDate | null, end?: RunDate | null) =>
-    start != null && end != null && start.date > end.date;
   return fields.some(
     ({ field, using }) =>
       using === "library" &&
       ((field === "started" &&
-        after(file.started, result.completed ?? file.completed)) ||
+        reversed(file.started, result.completed ?? file.completed)) ||
         (field === "completed" &&
-          after(result.started ?? file.started, file.completed))),
+          reversed(result.started ?? file.started, file.completed))),
   );
 }
 

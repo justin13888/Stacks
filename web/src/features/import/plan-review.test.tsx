@@ -212,24 +212,35 @@ describe("an import's plan", () => {
     expect(hellsing).not.toHaveTextContent("matched");
   });
 
-  test("says why a date of the file is not used", async () => {
-    const file = values({
-      started: { date: "2020-05-02", precision: "day" },
-      completed: { date: "2020-05-01", precision: "day" },
-    });
-    const dates = plan({
-      file,
-      fields: [
-        { field: "started", using: "library", conflict: true },
-        { field: "completed", using: "library", conflict: true },
-      ],
-    });
-    openPlan(detailOf([{ ...BEBOP, plan: dates }, TRASHED]));
-    expect(await row("Cowboy Bebop")).toHaveTextContent(
-      "the first watch would finish before it starts",
-    );
-    expect(await row("Hellsing")).not.toHaveTextContent("dates are kept");
-  });
+  // Compared only as far as both dates know: 2020 is not before June 2020.
+  test.each([
+    { start: "2020-05-02", end: "2020-05-01", known: "day", clash: true },
+    { start: "2020-06-01", end: "2020-01-01", known: "year", clash: false },
+    { start: "2020-06-15", end: "2020-06-01", known: "month", clash: false },
+    { start: "2020-06-15", end: "2020-05-01", known: "month", clash: true },
+    { start: "2020-06-01", end: "2019-01-01", known: "year", clash: true },
+  ] as const)(
+    "says why the file's dates are not used: $start to $end, to the $known: $clash",
+    async ({ start, end, known, clash }) => {
+      const file = values({
+        started: { date: start, precision: "day" },
+        completed: { date: end, precision: known },
+      });
+      const dates = plan({
+        file,
+        fields: [
+          { field: "started", using: "library", conflict: true },
+          { field: "completed", using: "library", conflict: true },
+        ],
+      });
+      openPlan(detailOf([{ ...BEBOP, plan: dates }, TRASHED]));
+      const text = (await row("Cowboy Bebop")).textContent ?? "";
+      expect(
+        text.includes("the first watch would finish before it starts"),
+      ).toBe(clash);
+      expect(await row("Hellsing")).not.toHaveTextContent("dates are kept");
+    },
+  );
 
   test("a long plan shows a page of rows at a time", async () => {
     const many = Array.from({ length: 60 }, (_, n) => ({
