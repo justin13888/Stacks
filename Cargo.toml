@@ -75,6 +75,9 @@ sha2 = "0.11"
 # Signs outbound notification webhooks (X-Stacks-Signature).
 hmac = "0.13"
 hex = "0.4"
+# Signs the client assertion and DPoP proofs of the strict sign-in mode, with
+# the implementation openidconnect already verifies EdDSA id_tokens with.
+ed25519-dalek = { version = "3", features = ["pem"] }
 rand = "0.10"
 
 # Testing

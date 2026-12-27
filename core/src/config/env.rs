@@ -4,10 +4,11 @@ use super::{
     ConfigError,
     file::FileConfig,
     models::{
-        AuthConfig, CameoConfig, Config, DatabaseConfig, ImportConfig, JobsConfig,
-        NotificationsConfig, OidcConfig, ServerConfig,
+        AuthConfig, CameoConfig, ClientCredential, Config, DatabaseConfig, ImportConfig,
+        JobsConfig, NotificationsConfig, OidcConfig, ServerConfig,
     },
 };
+use crate::auth::oidc::ClientKey;
 use crate::notifications::channels::AddressPolicy;
 
 /// Required value: environment variable, else config file, else error.
@@ -73,6 +74,28 @@ fn parse_csv(env_value: Option<&str>, file_value: Option<Vec<String>>) -> Vec<St
             .collect();
     }
     file_value.unwrap_or_default()
+}
+
+/// The one credential Stacks has at the identity provider.
+fn client_credential(
+    secret: Option<String>,
+    key: Option<String>,
+) -> Result<ClientCredential, ConfigError> {
+    match (secret, key) {
+        (Some(secret), None) => Ok(ClientCredential::Secret(secret)),
+        (None, Some(key)) => match ClientKey::from_pem(&key) {
+            Ok(_) => Ok(ClientCredential::Key(key)),
+            Err(e) => Err(ConfigError::Invalid(format!("WW_OIDC_CLIENT_KEY: {e}"))),
+        },
+        (Some(_), Some(_)) => Err(ConfigError::Invalid(
+            "WW_OIDC_CLIENT_SECRET and WW_OIDC_CLIENT_KEY are both set: keep the one the \
+             provider knows this client by"
+                .to_string(),
+        )),
+        (None, None) => Err(ConfigError::MissingEnvVar(
+            "WW_OIDC_CLIENT_SECRET (or WW_OIDC_CLIENT_KEY)",
+        )),
+    }
 }
 
 /// Reject a CORS allowlist that would expose sessions to every site.
@@ -178,7 +201,10 @@ pub fn build(file: FileConfig) -> Result<Config, ConfigError> {
         oidc: OidcConfig {
             issuer: require("WW_OIDC_ISSUER", file.oidc.issuer)?,
             client_id: require("WW_OIDC_CLIENT_ID", file.oidc.client_id)?,
-            client_secret: require("WW_OIDC_CLIENT_SECRET", file.oidc.client_secret)?,
+            credential: client_credential(
+                optional_opt("WW_OIDC_CLIENT_SECRET", file.oidc.client_secret),
+                optional_opt("WW_OIDC_CLIENT_KEY", file.oidc.client_key),
+            )?,
             redirect_uri: require("WW_OIDC_REDIRECT_URI", file.oidc.redirect_uri)?,
             internal_issuer: optional_opt("WW_OIDC_INTERNAL_ISSUER", file.oidc.internal_issuer),
         },
@@ -276,6 +302,39 @@ mod tests {
             err.to_string().contains("WW_NOTIFICATION_ALLOWED_HOSTS"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn exactly_one_client_credential_is_accepted() {
+        // The PKCS #8 header of an Ed25519 key, then 32 zero bytes.
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEI{}\n-----END PRIVATE KEY-----",
+            "A".repeat(43)
+        );
+        let with = |secret: Option<&str>, key: Option<&str>| {
+            let mut file = file_with(&[]);
+            file.oidc.client_secret = secret.map(Into::into);
+            file.oidc.client_key = key.map(Into::into);
+            build(file).map(|config| config.oidc.credential)
+        };
+        assert!(matches!(
+            with(Some("s"), None),
+            Ok(ClientCredential::Secret(s)) if s == "s"
+        ));
+        assert!(matches!(
+            with(None, Some(&pem)),
+            Ok(ClientCredential::Key(k)) if k == pem
+        ));
+        // Compose hands an unset variable over as "".
+        assert!(with(Some(""), Some(&pem)).is_ok());
+        for (secret, key, named) in [
+            (Some("s"), Some(pem.as_str()), "both set"),
+            (None, None, "WW_OIDC_CLIENT_KEY"),
+            (None, Some("not a key"), "WW_OIDC_CLIENT_KEY"),
+        ] {
+            let err = with(secret, key).unwrap_err().to_string();
+            assert!(err.contains(named), "{err}");
+        }
     }
 
     #[test]

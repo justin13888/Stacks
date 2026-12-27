@@ -28,6 +28,7 @@ sha2 = { workspace = true }
 hmac = { workspace = true }
 hex = { workspace = true }
 rand = { workspace = true }
+ed25519-dalek = { workspace = true }
 cameo = { workspace = true }
 metrics = { workspace = true }
 schemars = { workspace = true }

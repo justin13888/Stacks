@@ -16,6 +16,15 @@
 //! Stacks itself calls (token, JWKS) are re-pointed at it. The authorization
 //! endpoint, which the browser follows, keeps the public address, and the
 //! issuer the id_token must carry is always the public one.
+//!
+//! # Two ways to prove Stacks
+//!
+//! With a client secret the authorization request travels in the browser's
+//! address. With a client key every sign-in follows the FAPI 2.0 Security
+//! Profile instead; see [`fapi`].
+
+mod fapi;
+mod key;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -23,17 +32,23 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use openidconnect::core::{
-    CoreAuthenticationFlow, CoreClient, CoreJsonWebKeySet, CoreProviderMetadata,
+    CoreAuthDisplay, CoreAuthenticationFlow, CoreClaimName, CoreClaimType, CoreClient,
+    CoreClientAuthMethod, CoreErrorResponseType, CoreGrantType, CoreJsonWebKey, CoreJsonWebKeySet,
+    CoreJweContentEncryptionAlgorithm, CoreJweKeyManagementAlgorithm, CoreResponseMode,
+    CoreResponseType, CoreSubjectIdentifierType,
 };
 use openidconnect::{
     AsyncHttpClient, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpRequest,
     HttpResponse, IssuerUrl, JsonWebKeySetUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier,
-    RedirectUrl, RequestTokenError, Scope, TokenResponse, TokenUrl,
+    ProviderMetadata, RedirectUrl, RequestTokenError, Scope, StandardErrorResponse, TokenResponse,
+    TokenUrl,
 };
 
-use crate::config::models::OidcConfig;
+use crate::config::models::{ClientCredential, OidcConfig};
 
 use super::AuthError;
+
+pub use key::ClientKey;
 
 /// How long a discovery document (and the JWKS fetched with it) is reused.
 /// Providers rotate signing keys rarely and announce new ones ahead of use;
@@ -124,20 +139,88 @@ impl<'c> AsyncHttpClient<'c> for OidcHttp {
     }
 }
 
+/// A discovery document, with the members the strict mode reads.
+type ProviderDocument = ProviderMetadata<
+    fapi::Extensions,
+    CoreAuthDisplay,
+    CoreClientAuthMethod,
+    CoreClaimName,
+    CoreClaimType,
+    CoreGrantType,
+    CoreJweContentEncryptionAlgorithm,
+    CoreJweKeyManagementAlgorithm,
+    CoreJsonWebKey,
+    CoreResponseMode,
+    CoreResponseType,
+    CoreSubjectIdentifierType,
+>;
+
+/// The `openidconnect` client of a discovered provider.
+type SignInClient = CoreClient<
+    openidconnect::EndpointSet,
+    openidconnect::EndpointNotSet,
+    openidconnect::EndpointNotSet,
+    openidconnect::EndpointNotSet,
+    openidconnect::EndpointMaybeSet,
+    openidconnect::EndpointMaybeSet,
+>;
+
+/// What discovery found.
+#[derive(Clone)]
+struct Discovered {
+    /// The document with its key set, each endpoint re-pointed at the
+    /// address its caller reaches it on.
+    document: ProviderDocument,
+    /// The token endpoint as the provider names it, without query and
+    /// fragment (RFC 9449 section 4.2). A DPoP proof says this whatever
+    /// address the request goes to.
+    token_endpoint: String,
+}
+
 /// The configured identity provider, with its discovery document cached.
 pub struct OidcProvider {
     http: OidcHttp,
     config: OidcConfig,
-    cached: Mutex<Option<(Instant, CoreProviderMetadata)>>,
+    /// Set when the client proves itself with a key: the strict mode.
+    key: Option<ClientKey>,
+    cached: Mutex<Option<(Instant, Discovered)>>,
 }
 
 impl OidcProvider {
-    pub fn new(config: OidcConfig, http: OidcHttp) -> Self {
-        Self {
+    /// Fails when the configured client key is not one.
+    pub fn new(config: OidcConfig, http: OidcHttp) -> Result<Self, AuthError> {
+        let key = match &config.credential {
+            ClientCredential::Secret(_) => None,
+            ClientCredential::Key(pem) => Some(
+                ClientKey::from_pem(pem)
+                    .map_err(|e| AuthError::InvalidRequest(format!("client key: {e}")))?,
+            ),
+        };
+        Ok(Self {
             http,
             config,
+            key,
             cached: Mutex::new(None),
+        })
+    }
+
+    /// The public half of the client key, as the JSON Web Key to register at
+    /// the provider. `None` when the client uses a secret.
+    pub fn public_jwk(&self) -> Option<String> {
+        self.key.as_ref().map(|key| key.public_jwk().to_string())
+    }
+
+    /// Check that the provider supports what the configured credential
+    /// needs. Only a client key needs anything, so with a secret this does
+    /// not call the provider.
+    ///
+    /// [`AuthError::UnsupportedProvider`] is a configuration mistake; any
+    /// other error leaves the question open.
+    pub async fn check_support(&self) -> Result<(), AuthError> {
+        if self.key.is_some() {
+            self.discovered().await?;
         }
+        Ok(())
     }
 
     /// The public issuer accounts are keyed by.
@@ -148,7 +231,8 @@ impl OidcProvider {
     /// Start an authorization request: the URL to send the browser to, and
     /// the state, nonce and PKCE verifier to keep server-side.
     pub async fn authorization_request(&self) -> Result<AuthorizationRequest, AuthError> {
-        let client = self.client().await?;
+        let found = self.discovered().await?;
+        let client = self.client(&found)?;
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
         let (url, state, nonce) = client
             .authorize_url(
@@ -160,6 +244,10 @@ impl OidcProvider {
             .add_scope(Scope::new("profile".to_owned()))
             .set_pkce_challenge(challenge)
             .url();
+        let url = match &self.key {
+            Some(key) => self.push(key, &found, &url).await?,
+            None => url,
+        };
         Ok(AuthorizationRequest {
             url: url.to_string(),
             state: state.into_secret(),
@@ -171,40 +259,63 @@ impl OidcProvider {
     /// Exchange an authorization code and verify the id_token it yields.
     ///
     /// `nonce` and `pkce_verifier` are the ones stored for the request's
-    /// `state`, so neither ever passes through the browser.
+    /// `state`, never values the callback brings. The verifier has not left
+    /// the server before; the nonce has, in the authorization request, which
+    /// the browser carries when the client uses a secret. `issuer` is the
+    /// `iss` the callback carried: it must name this provider (RFC 9207), and
+    /// with a client key it must be there.
     pub async fn exchange(
         &self,
         code: &str,
+        issuer: Option<&str>,
         nonce: &str,
         pkce_verifier: &str,
     ) -> Result<VerifiedIdentity, AuthError> {
-        let client = self.client().await?;
-        let request = client
-            .exchange_code(AuthorizationCode::new(code.to_owned()))
-            .map_err(|e| AuthError::IdentityProvider(format!("no token endpoint: {e}")))?
-            .set_pkce_verifier(PkceCodeVerifier::new(pkce_verifier.to_owned()));
-        let token = request
-            .request_async(&self.http)
-            .await
-            .map_err(|e| match e {
-                // The provider understood the request and refused it: an expired,
-                // reused or forged code, or a PKCE mismatch.
-                RequestTokenError::ServerResponse(refusal) => AuthError::LoginRejected(format!(
-                    "the identity provider refused the code: {refusal}"
-                )),
-                RequestTokenError::Request(failure) => {
-                    AuthError::IdentityProvider(format!("token request failed: {failure}"))
-                }
-                other => AuthError::IdentityProvider(format!("unusable token response: {other}")),
-            })?;
+        let found = self.discovered().await?;
+        match issuer {
+            Some(issuer) if issuer != found.document.issuer().as_str() => {
+                return Err(AuthError::LoginRejected(format!(
+                    "the callback came from another issuer: {issuer:?}"
+                )));
+            }
+            None if self.key.is_some() => {
+                return Err(AuthError::LoginRejected(
+                    "the callback does not name its issuer".into(),
+                ));
+            }
+            _ => {}
+        }
+        let client = self.client(&found)?;
+        let token = match &self.key {
+            Some(key) => {
+                self.exchange_bound(key, &found, &client, code, pkce_verifier)
+                    .await?
+            }
+            None => client
+                .exchange_code(AuthorizationCode::new(code.to_owned()))
+                .map_err(|e| AuthError::IdentityProvider(format!("no token endpoint: {e}")))?
+                .set_pkce_verifier(PkceCodeVerifier::new(pkce_verifier.to_owned()))
+                .request_async(&self.http)
+                .await
+                .map_err(token_failure)?,
+        };
         let id_token = token
             .id_token()
             .ok_or_else(|| AuthError::LoginRejected("the token response has no id_token".into()))?;
-        let verifier = client.id_token_verifier();
+        let mut verifier = client.id_token_verifier();
+        if self.key.is_some() {
+            verifier = verifier.set_allowed_algs(fapi::id_token_algorithms(&found.document));
+        }
         let claims = id_token
             .claims(&verifier, &Nonce::new(nonce.to_owned()))
             .map_err(|e| {
-                AuthError::LoginRejected(format!("the id_token failed verification: {e}"))
+                // The source names what a bad signature's message leaves out,
+                // such as an algorithm that is not allowed.
+                let cause = std::error::Error::source(&e).map(|cause| format!(": {cause}"));
+                AuthError::LoginRejected(format!(
+                    "the id_token failed verification: {e}{}",
+                    cause.unwrap_or_default()
+                ))
             })?;
 
         let preferred_username = claims
@@ -224,49 +335,40 @@ impl OidcProvider {
         })
     }
 
-    async fn client(
-        &self,
-    ) -> Result<
-        CoreClient<
-            openidconnect::EndpointSet,
-            openidconnect::EndpointNotSet,
-            openidconnect::EndpointNotSet,
-            openidconnect::EndpointNotSet,
-            openidconnect::EndpointMaybeSet,
-            openidconnect::EndpointMaybeSet,
-        >,
-        AuthError,
-    > {
-        let metadata = self.metadata().await?;
+    fn client(&self, found: &Discovered) -> Result<SignInClient, AuthError> {
+        let secret = match &self.config.credential {
+            ClientCredential::Secret(secret) => Some(ClientSecret::new(secret.clone())),
+            ClientCredential::Key(_) => None,
+        };
         let redirect = RedirectUrl::new(self.config.redirect_uri.clone())
             .map_err(|e| AuthError::IdentityProvider(format!("invalid redirect URI: {e}")))?;
         Ok(CoreClient::from_provider_metadata(
-            metadata,
+            found.document.clone(),
             ClientId::new(self.config.client_id.clone()),
-            Some(ClientSecret::new(self.config.client_secret.clone())),
+            secret,
         )
         .set_redirect_uri(redirect))
     }
 
     /// The provider's metadata with its key set, from the cache when fresh.
-    async fn metadata(&self) -> Result<CoreProviderMetadata, AuthError> {
-        if let Some(metadata) = self.fresh() {
-            return Ok(metadata);
+    async fn discovered(&self) -> Result<Discovered, AuthError> {
+        if let Some(found) = self.fresh() {
+            return Ok(found);
         }
-        let metadata = self.discover().await?;
+        let found = self.discover().await?;
         if let Ok(mut cached) = self.cached.lock() {
-            *cached = Some((Instant::now(), metadata.clone()));
+            *cached = Some((Instant::now(), found.clone()));
         }
-        Ok(metadata)
+        Ok(found)
     }
 
-    fn fresh(&self) -> Option<CoreProviderMetadata> {
+    fn fresh(&self) -> Option<Discovered> {
         let cached = self.cached.lock().ok()?;
-        let (fetched, metadata) = cached.as_ref()?;
-        (fetched.elapsed() < DISCOVERY_TTL).then(|| metadata.clone())
+        let (fetched, found) = cached.as_ref()?;
+        (fetched.elapsed() < DISCOVERY_TTL).then(|| found.clone())
     }
 
-    async fn discover(&self) -> Result<CoreProviderMetadata, AuthError> {
+    async fn discover(&self) -> Result<Discovered, AuthError> {
         let public = IssuerUrl::new(self.config.issuer.clone())
             .map_err(|e| AuthError::IdentityProvider(format!("invalid issuer URL: {e}")))?;
         let server_base = self.config.server_base().trim_end_matches('/');
@@ -287,7 +389,7 @@ impl OidcProvider {
                 response.status()
             )));
         }
-        let mut metadata: CoreProviderMetadata =
+        let mut metadata: ProviderDocument =
             serde_json::from_slice(response.body()).map_err(|e| {
                 AuthError::IdentityProvider(format!("unusable discovery document: {e}"))
             })?;
@@ -304,7 +406,22 @@ impl OidcProvider {
             )));
         }
 
+        if self.key.is_some() {
+            fapi::check_support(&metadata)?;
+        }
+
         let declared = metadata.issuer().as_str().to_owned();
+        let token_endpoint = metadata
+            .token_endpoint()
+            .and_then(|url| url.as_str().split(['?', '#']).next())
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(push) = &mut metadata
+            .additional_metadata_mut()
+            .pushed_authorization_request_endpoint
+        {
+            *push = rebase(push, &declared, server_base);
+        }
         let authorization = rebase(
             metadata.authorization_endpoint().as_str(),
             &declared,
@@ -328,7 +445,27 @@ impl OidcProvider {
         let jwks = CoreJsonWebKeySet::fetch_async(&jwks_uri, &self.http)
             .await
             .map_err(|e| AuthError::IdentityProvider(format!("key set fetch failed: {e}")))?;
-        Ok(metadata.set_jwks_uri(jwks_uri).set_jwks(jwks))
+        Ok(Discovered {
+            document: metadata.set_jwks_uri(jwks_uri).set_jwks(jwks),
+            token_endpoint,
+        })
+    }
+}
+
+/// What a failed token request means for the sign-in.
+fn token_failure(
+    e: RequestTokenError<HttpFailure, StandardErrorResponse<CoreErrorResponseType>>,
+) -> AuthError {
+    match e {
+        // The provider understood the request and refused it: an expired,
+        // reused or forged code, or a PKCE mismatch.
+        RequestTokenError::ServerResponse(refusal) => {
+            AuthError::LoginRejected(format!("the identity provider refused the code: {refusal}"))
+        }
+        RequestTokenError::Request(failure) => {
+            AuthError::IdentityProvider(format!("token request failed: {failure}"))
+        }
+        other => AuthError::IdentityProvider(format!("unusable token response: {other}")),
     }
 }
 

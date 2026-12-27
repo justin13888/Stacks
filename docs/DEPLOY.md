@@ -105,10 +105,10 @@ Register a **confidential web client**:
 | Redirect URI | `https://stacks.example.com/auth/callback` (the web app's route) |
 | Grant | authorization code (PKCE S256) |
 | Scopes | `openid email profile` |
-| Client authentication | client secret (basic or post) |
+| Client authentication | client secret (basic or post), or [a client key](#a-client-key-fapi-20) |
 
-Then set `WW_OIDC_ISSUER`, `WW_OIDC_CLIENT_ID`, `WW_OIDC_CLIENT_SECRET` and
-`WW_OIDC_REDIRECT_URI`. Accounts are identified by issuer and `sub`; the
+Then set `WW_OIDC_ISSUER`, `WW_OIDC_CLIENT_ID`, `WW_OIDC_REDIRECT_URI` and
+either `WW_OIDC_CLIENT_SECRET` or `WW_OIDC_CLIENT_KEY`. Accounts are identified by issuer and `sub`; the
 display name comes from `preferred_username`, then `name`, then the email's
 local part. Stacks never uses the provider's refresh tokens: its sessions last
 `WW_SESSION_TTL_SECS`.
@@ -145,6 +145,56 @@ set `WW_OIDC_INTERNAL_ISSUER` to the API's address: discovery and the token
 exchange use it, and the authorization URL handed to the browser is rewritten
 back onto `WW_OIDC_ISSUER`.
 
+### A client key (FAPI 2.0)
+
+A provider that enforces the FAPI 2.0 Security Profile takes no client secret.
+Give Stacks an Ed25519 key instead, and leave `WW_OIDC_CLIENT_SECRET` unset:
+Stacks does not start with both.
+
+1. Make the key, on one line for `.env`:
+
+   ```bash
+   openssl genpkey -algorithm ed25519 | awk '{printf "%s\\n", $0}'
+   ```
+
+   ```bash
+   WW_OIDC_CLIENT_KEY="-----BEGIN PRIVATE KEY-----\nMC4C…\n-----END PRIVATE KEY-----\n"
+   ```
+
+   Line breaks may be real ones or a written `\n`. Keep it like a password.
+2. Start Stacks. It prints the public half as a JSON Web Key on a line of its
+   own, before it contacts the provider, and again on every start:
+
+   ```bash
+   docker compose logs --no-log-prefix stacks-api | grep '"kty"'
+   ```
+3. Register that line at the provider as the client's key, with the client
+   authentication method `private_key_jwt`.
+
+Every sign-in is then strict. Stacks proves itself with a signed assertion,
+pushes the request to the provider so the browser carries only a reference to
+it, binds the tokens to a key of their own (DPoP), and accepts a callback only
+when its `iss` names your provider. The provider's metadata must list all of
+it, with `EdDSA` for assertions and DPoP proofs, and `PS256`, `ES256` or
+`EdDSA` for id_tokens (`RS256` is refused); Stacks refuses to start and names
+what is missing otherwise. When the provider does not answer at start,
+Stacks starts anyway and checks at the next sign-in. Keep the clocks of both
+machines right: what Stacks signs is valid for about a minute.
+
+- **symbolon.** Put the public half in the app's `keys`, with no `legacy_`
+  setting:
+
+  ```toml
+  [[app]]
+  id = "stacks"
+  name = "Stacks"
+  keys = ['{"alg":"EdDSA","crv":"Ed25519","kid":"…","kty":"OKP","use":"sig","x":"…"}']
+  redirect_uris = ["https://stacks.example.com/auth/callback"]
+  ```
+
+To replace the key, register the new public half beside the old one, change
+`WW_OIDC_CLIENT_KEY` and restart, then remove the old one.
+
 ## 3. Configure and start
 
 ```bash
@@ -158,7 +208,7 @@ At minimum set `STACKS_VERSION`, `POSTGRES_PASSWORD` (before the first
 start: the database keeps the password it was created with; letters, digits
 and `-_.~` only, such as `openssl rand -hex 32`, because compose writes it
 into the API's database URL unencoded, where `@ / : # %` break it),
-`WW_TMDB_API_KEY`, the four `WW_OIDC_*` values, `WW_ADMIN_EMAILS` and
+`WW_TMDB_API_KEY`, the `WW_OIDC_*` values above, `WW_ADMIN_EMAILS` and
 `WW_TRUSTED_PROXY_HOPS=2` (your proxy plus nginx). The full list is under
 [Configuration](#configuration).
 
@@ -405,7 +455,8 @@ them with `WW_BIND` / `WW_METRICS_BIND` rather than the config file
 | `WW_TMDB_API_KEY` | yes | — | TMDB credential: a v3 API key or a v4 read access token. |
 | `WW_OIDC_ISSUER` | yes | — | The provider's issuer, as the browser reaches it. |
 | `WW_OIDC_CLIENT_ID` | yes | — | Stacks' client id at the provider. |
-| `WW_OIDC_CLIENT_SECRET` | yes | — | That client's secret. |
+| `WW_OIDC_CLIENT_SECRET` | this or the key | — | That client's secret. |
+| `WW_OIDC_CLIENT_KEY` | this or the secret | — | An Ed25519 private key (PKCS #8 PEM), which turns the strict sign-in on; see [A client key](#a-client-key-fapi-20). |
 | `WW_OIDC_REDIRECT_URI` | yes | `http://localhost:3000/auth/callback` in compose | The web app's `/auth/callback`; `https://` makes the cookie `Secure`. |
 | `WW_OIDC_INTERNAL_ISSUER` | no | — | The issuer as the API reaches it, when different (split horizon). |
 | `WW_ADMIN_EMAILS` | no | — | Comma-separated verified emails made admins at sign-in. |
@@ -451,12 +502,16 @@ secret. It is for trying Stacks and for the e2e suite only; never expose it.
 
 - **The API exits with `missing required environment variable`.** Set the
   named variable in `.env`.
+- **The API exits with `unsupported identity provider`.** The provider cannot
+  do the strict sign-in `WW_OIDC_CLIENT_KEY` asks for; the message names what
+  its metadata lacks. Use a client secret there.
 - **Sign-in answers 400 `sign-in-failed`.** The attempt expired (10 minutes)
   or was replayed, or the id_token failed verification (the API log says
   which). Start again; check the issuer matches the `iss` claim exactly.
 - **Sign-in answers 502 `identity-provider-unavailable`.** The API cannot
   reach the provider; set `WW_OIDC_INTERNAL_ISSUER` if it needs a different
-  address than the browser.
+  address than the browser. With a client key, it may also have refused the
+  request: check that the public key is registered (the API log says which).
 - **Sign-in loops back to the sign-in page.** The cookie was dropped: serve
   over HTTPS when `WW_OIDC_REDIRECT_URI` is `https://`.
 - **403 on the Admin page.** Add your verified email to `WW_ADMIN_EMAILS` and

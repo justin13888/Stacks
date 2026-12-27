@@ -115,10 +115,13 @@ impl AuthService {
     /// and `state` that another browser obtained (an attacker's own sign-in,
     /// passed to a victim in a callback link) would otherwise sign the victim
     /// into the attacker's account.
+    ///
+    /// `issuer` is the callback's `iss`, when it had one.
     pub async fn complete_login(
         &self,
         code: &str,
         state: &str,
+        issuer: Option<&str>,
         browser_state: Option<&str>,
         meta: SessionMeta,
     ) -> Result<NewSession, AuthError> {
@@ -141,7 +144,7 @@ impl AuthService {
         }
         let identity = self
             .oidc
-            .exchange(code, &pending.nonce, &pending.pkce_verifier)
+            .exchange(code, issuer, &pending.nonce, &pending.pkce_verifier)
             .await?;
         let user = self.provision_user(&identity).await?;
         if !user.is_active() {
@@ -432,7 +435,7 @@ fn display_name(identity: &VerifiedIdentity) -> String {
 /// The OIDC configuration a deployment's [`AuthService`] signs in against.
 pub fn oidc_provider(config: &OidcConfig) -> Result<OidcProvider, AuthError> {
     let http = super::oidc::OidcHttp::new(std::time::Duration::from_secs(10))?;
-    Ok(OidcProvider::new(config.clone(), http))
+    OidcProvider::new(config.clone(), http)
 }
 
 #[cfg(test)]

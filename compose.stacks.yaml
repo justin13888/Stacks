@@ -20,7 +20,9 @@ services:
       WW_TMDB_API_KEY: ${WW_TMDB_API_KEY}
       WW_OIDC_ISSUER: ${WW_OIDC_ISSUER}
       WW_OIDC_CLIENT_ID: ${WW_OIDC_CLIENT_ID}
-      WW_OIDC_CLIENT_SECRET: ${WW_OIDC_CLIENT_SECRET}
+      # One of the two; the API refuses to start with both or neither.
+      WW_OIDC_CLIENT_SECRET: ${WW_OIDC_CLIENT_SECRET:-}
+      WW_OIDC_CLIENT_KEY: ${WW_OIDC_CLIENT_KEY:-}
       WW_OIDC_REDIRECT_URI: ${WW_OIDC_REDIRECT_URI:-http://localhost:3000/auth/callback}
       # Browser and API reach the IdP on different hosts; see the comment on
       # OidcConfig::internal_issuer. Only needed for the bundled dev Dex.

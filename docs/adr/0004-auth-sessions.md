@@ -25,8 +25,8 @@ crate:
 
 1. `POST /api/v1/auth/oidc/authorizations` records a pending request
    (`oidc_login_states`: state, nonce, PKCE verifier, ten-minute expiry) and
-   returns the provider's authorization URL. Nonce and verifier never leave
-   the server. The response also sets the `state` as the `stacks_login`
+   returns the provider's authorization URL. The verifier never leaves the
+   server before the code is exchanged. The response also sets the `state` as the `stacks_login`
    cookie (`HttpOnly; SameSite=Lax; Path=/api/v1/sessions`, ten minutes),
    which binds the sign-in to the browser that began it.
 2. The provider redirects the browser back to the web app with `code` and
@@ -50,6 +50,39 @@ browser keeps the public one and id_tokens must still name the public issuer
 (the containerised "split horizon"). `openidconnect` runs on the workspace
 reqwest through oauth2's `AsyncHttpClient`, with redirects disabled and a
 1 MiB response cap.
+
+#### With a client key: FAPI 2.0
+
+`WW_OIDC_CLIENT_SECRET` and `WW_OIDC_CLIENT_KEY` are alternatives, and exactly
+one is set (#176). The key, an Ed25519 private key, makes every sign-in follow
+the FAPI 2.0 Security Profile; there is no switch per feature, so a deployment
+cannot end up with half of it. The steps above change as follows:
+
+- **Client authentication** is `private_key_jwt`: an assertion signed for each
+  request, with the issuer as its only `aud` (a string), a fresh `jti` and a
+  lifetime of 60 seconds.
+- **The authorization request is pushed** (RFC 9126). The browser gets only
+  `client_id` and `request_uri`.
+- **The code is exchanged with a DPoP proof** (RFC 9449), signed with a key
+  made for that exchange, and repeated once when the provider answers
+  `use_dpop_nonce`. A token that is not of type `DPoP` is refused. Stacks
+  reads the id_token and calls nothing with the access token, so nothing
+  after the exchange needs a proof and the key is never stored.
+- **The callback's `iss` is required** (RFC 9207) and must be the issuer. With
+  a secret it is optional, and still checked when it is there.
+- **The id_token's signature** must be PS256, ES256 or EdDSA, the algorithms
+  the profile allows, and one the provider lists. RS256 is refused even when
+  the provider lists it.
+
+Assertions and proofs are signed with `EdDSA` only. Discovery refuses a
+provider whose metadata leaves any of this out. At startup that refusal stops
+the process; a provider that does not answer does not, because an outage of
+the provider should not keep Stacks from restarting for those signed in.
+
+`openidconnect` builds the requests and still verifies the id_token; it has no
+support for assertions, pushed requests or DPoP, so `core/src/auth/oidc/` adds
+those three. `core` signs with `ed25519-dalek`, which `openidconnect` already
+brings in.
 
 Failures are classified: a refused or forged sign-in is a 400
 `sign-in-failed` (start again), an unreachable or misbehaving provider a 502

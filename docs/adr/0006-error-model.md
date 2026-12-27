@@ -116,13 +116,18 @@ it is not yet done, see ADR 0004.)
 ### sign-in-failed
 
 400. The sign-in could not be completed: the `state` is unknown, expired or
-already used, the identity provider refused the code, or the id_token failed
-verification. Start a new sign-in.
+already used, the callback's `iss` names another issuer, the identity provider
+refused the code, or the id_token failed verification. With a client key
+(ADR 0004), also: the callback has no `iss`, or the provider issued a token
+not bound with DPoP. Start a new sign-in.
 
 ### identity-provider-unavailable
 
 502. The identity provider could not be reached or answered unusably
-(discovery, key set or token endpoint).
+(discovery, key set or token endpoint). With a client key (ADR 0004), also:
+the provider refused the pushed authorization request, or its metadata lacks
+something the strict sign-in needs. The API log says which; the last two need
+an operator to fix the client's registration or the configuration.
 
 ### session-not-found
 

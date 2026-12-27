@@ -67,6 +67,7 @@ async fn sign_in(idp: &MockIdp, base: &str, subject: &str) -> client::Client {
             client::types::NewSession {
                 code: "good-code".into(),
                 state,
+                iss: client::Nullable::Absent,
             },
         )
         .await

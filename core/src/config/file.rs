@@ -82,6 +82,7 @@ pub struct FileOidc {
     pub issuer: Option<String>,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    pub client_key: Option<String>,
     pub redirect_uri: Option<String>,
     pub internal_issuer: Option<String>,
 }
