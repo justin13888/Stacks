@@ -1,6 +1,5 @@
 import { Link } from "@tanstack/react-router";
 import { Download, FileJson, FileSpreadsheet } from "lucide-react";
-import { useState } from "react";
 import { getExportBackupUrl, getExportCsvUrl } from "@/api/exports/exports";
 import { PageHeader } from "@/components/layout/page";
 import { cn } from "@/lib/cn";
@@ -22,7 +21,6 @@ const downloadClass = cn(
  * session cookie, so a large library never sits in memory.
  */
 export function DataPage() {
-  const [includeSecrets, setIncludeSecrets] = useState(false);
   return (
     <>
       <PageHeader
@@ -36,26 +34,7 @@ export function DataPage() {
           description="Everything your account holds, in one JSON file: every entry, rewatch, play, score, note, list, tag and setting, with their dates. Restoring it gives the same data back, so this is the copy to keep."
         >
           <FileJson aria-hidden className="size-8 text-accent" />
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={includeSecrets}
-              onChange={(event) => setIncludeSecrets(event.target.checked)}
-              className="mt-0.5 size-4 accent-(--color-accent)"
-            />
-            <span>
-              Include notification channel settings. They hold webhook URLs,
-              signing secrets and header values, so keep a backup with them as
-              safe as a password.
-            </span>
-          </label>
-          <a
-            href={getExportBackupUrl(
-              includeSecrets ? { include_secrets: true } : undefined,
-            )}
-            download
-            className={downloadClass}
-          >
+          <a href={getExportBackupUrl()} download className={downloadClass}>
             <Download aria-hidden className="size-4" />
             Download backup
           </a>

@@ -377,27 +377,6 @@ async fn entries_replace_merge_trash_and_restore(env: &Env) {
         "entry-not-found",
     )
     .await;
-    // Tokens: `read` reads, `write` writes.
-    client
-        .get(&entry_url(FIGHT_CLUB))
-        .bearer(&ada.read)
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
-    client
-        .patch(&entry_url(FIGHT_CLUB))
-        .bearer(&ada.write)
-        .json(&json!({ "favourite": false }))
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
-    client
-        .patch(&entry_url(FIGHT_CLUB))
-        .bearer(&ada.read)
-        .json(&json!({ "favourite": false }))
-        .send()
-        .await
-        .assert_status(StatusCode::FORBIDDEN);
 
     client.assert_conformance();
 }

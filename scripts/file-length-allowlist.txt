@@ -13,36 +13,30 @@ threshold core 535
 threshold web 317
 
 api/examples/contract.rs 897
-api/src/catalog.rs 829
-api/src/imports.rs 940
-api/src/lists.rs 858
-api/tests/library.rs 1325
+api/src/catalog.rs 825
+api/src/lists.rs 848
+api/tests/library.rs 1304
 
 core/migration/src/m20261101_000001_baseline.rs 579
-core/src/import_export/backup/restore.rs 1236
-core/src/import_export/import/pipeline.rs 844
+core/src/import_export/backup/restore.rs 1114
 core/src/library/service.rs 734
-core/src/media/catalog.rs 679
+core/src/media/catalog.rs 632
 core/src/media/mapping.rs 573
-core/src/media/provider.rs 904
+core/src/media/provider.rs 897
 core/src/stats/service.rs 555
-core/tests/backup.rs 909
-core/tests/imports.rs 1667
+core/tests/backup.rs 865
+core/tests/imports.rs 1188
 core/tests/library.rs 1298
-core/tests/metadata_fallback.rs 685
+core/tests/metadata_fallback.rs 682
 core/tests/metadata_fault_injection.rs 1242
 
 web/src/components/search/command-palette.tsx 385
 web/src/features/calendar/calendar-page.tsx 342
-web/src/features/import/import.test.tsx 644
-web/src/features/import/match-resolution.tsx 389
+web/src/features/import/import.test.tsx 357
 web/src/features/library/library-page.test.tsx 402
 web/src/features/library/library-page.tsx 382
 web/src/features/lists/list-page.tsx 407
-web/src/features/settings/api-tokens.tsx 340
-web/src/features/settings/notifications.tsx 535
-web/src/features/settings/settings.test.tsx 622
 web/src/features/stats/stats-page.test.tsx 370
-web/src/features/stats/stats-page.tsx 423
+web/src/features/stats/stats-page.tsx 415
 web/src/features/tags/tags.test.tsx 475
 web/src/features/titles/title-page.test.tsx 626

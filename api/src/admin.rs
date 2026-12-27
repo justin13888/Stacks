@@ -1,7 +1,8 @@
-//! Administering the deployment: accounts and the background job queue.
+//! Administering the deployment: accounts, the background job queue, and
+//! whether notifications are getting out.
 //!
 //! Every operation here takes the [`Administrator`] guard: an administrator's
-//! session, or an administrator's API token holding `admin`.
+//! session.
 
 use std::sync::Arc;
 
@@ -12,20 +13,22 @@ use stacks_core::auth::AuthService;
 use stacks_core::entity::enums::{JobStatus as CoreJobStatus, JobType as CoreJobType};
 use stacks_core::entity::{job, user};
 use stacks_core::jobs::{JobError, repo as jobs_repo};
+use stacks_core::notifications::{Channels, outbox};
 use stacks_core::user::{PurgeConfirmation, UserError, UserService, purge};
 use uuid::Uuid;
 
 use crate::account::Role;
 use crate::app::App;
+use crate::notifications::NotificationChannelKind;
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
-use crate::security::{Administrator, Caller};
+use crate::security::Administrator;
 
 /// Administering the deployment.
 #[derive(Tag)]
 #[tag(
     name = "admin",
-    description = "Accounts and the background job queue, for administrators."
+    description = "Accounts, the background job queue and notification delivery, for administrators."
 )]
 pub struct Admin;
 
@@ -157,8 +160,8 @@ async fn list_users(
 
 /// Change an account's role, or deactivate or reactivate it.
 ///
-/// Deactivating ends every session of the account at once, and its API
-/// tokens are refused while it stays deactivated. An administrator cannot
+/// Deactivating ends every session of the account at once, and it cannot
+/// sign in while it stays deactivated. An administrator cannot
 /// demote or deactivate their own account.
 #[kynos::patch("/admin/users/{id}", operation_id = "updateUser")]
 async fn update_user(
@@ -168,7 +171,6 @@ async fn update_user(
     Inject(auth): Inject<Arc<AuthService>>,
     Json(patch): Json<AdminUserPatch>,
 ) -> Result<Json<AdminUser>, UpdateUserError> {
-    let caller = Caller::from(caller);
     let updated = UserService::new(db)
         .administer(
             caller.id(),
@@ -194,7 +196,7 @@ async fn update_user(
 ///
 /// The account must already be deactivated, and `confirm` must repeat its
 /// id. Its library, history, lists, tags, blocklist, imports, notification
-/// channels, queued jobs, sessions and API tokens are all removed in one
+/// settings, queued jobs and sessions are all removed in one
 /// transaction; the shared catalog stays. This cannot be undone, and an
 /// administrator cannot purge their own account.
 #[kynos::delete("/admin/users/{id}", operation_id = "purgeUser")]
@@ -204,7 +206,6 @@ async fn purge_user(
     Query(params): Query<PurgeParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, PurgeUserError> {
-    let caller = Caller::from(caller);
     let confirm = PurgeConfirmation {
         user_id: path.id,
         confirmed_id: params.confirm,
@@ -229,8 +230,6 @@ async fn purge_user(
 pub enum JobType {
     /// Processes an uploaded import.
     Import,
-    /// Delivers a notification.
-    Notification,
     /// Refreshes stale catalog snapshots from the providers.
     MetadataRefresh,
 }
@@ -239,7 +238,6 @@ impl From<CoreJobType> for JobType {
     fn from(t: CoreJobType) -> Self {
         match t {
             CoreJobType::Import => Self::Import,
-            CoreJobType::Notification => Self::Notification,
             CoreJobType::MetadataRefresh => Self::MetadataRefresh,
         }
     }
@@ -249,7 +247,6 @@ impl From<JobType> for CoreJobType {
     fn from(t: JobType) -> Self {
         match t {
             JobType::Import => Self::Import,
-            JobType::Notification => Self::Notification,
             JobType::MetadataRefresh => Self::MetadataRefresh,
         }
     }
@@ -415,6 +412,89 @@ async fn retry_job(
     Ok(Accepted::new(Json(Job::from(&job))))
 }
 
+// ------------------------------------------------------------- notifications
+
+/// Whether a channel is working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelState {
+    /// Not checked yet; the check runs at startup.
+    Unchecked,
+    /// The server answered and took the credentials.
+    Up,
+    /// The server could not be used; `error` says why. Alerts wait.
+    Down,
+}
+
+/// How a configured channel is doing. No member holds a secret, an address
+/// or a message.
+#[derive(Clone, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+pub struct ChannelDelivery {
+    pub channel: NotificationChannelKind,
+    pub state: ChannelState,
+    /// When the server was last checked or used.
+    pub checked_at: Option<jiff::Timestamp>,
+    /// Why the channel is down.
+    pub error: Option<String>,
+    /// Alerts not delivered yet.
+    pub waiting: u64,
+    /// When the oldest of them was raised.
+    pub oldest_waiting_at: Option<jiff::Timestamp>,
+    /// Messages whose last attempt failed; each is tried again.
+    pub failing: u64,
+    /// The latest of those failures, and when it was.
+    pub last_error: Option<String>,
+    pub last_failed_at: Option<jiff::Timestamp>,
+}
+
+/// Whether notifications are getting out.
+#[derive(Clone, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+pub struct NotificationDelivery {
+    /// One per configured channel; empty when none is.
+    pub channels: Vec<ChannelDelivery>,
+}
+
+/// What reading the delivery status can fail with.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum NotificationDeliveryError {
+    #[error(transparent)]
+    #[problem(transparent)]
+    Internal(#[from] Internal),
+}
+
+/// Read how each configured notification channel is doing.
+#[kynos::get(
+    "/admin/notification-delivery",
+    operation_id = "getNotificationDelivery"
+)]
+async fn get_notification_delivery(
+    Auth(_caller): Administrator,
+    Inject(db): Inject<DatabaseConnection>,
+    Inject(channels): Inject<Arc<Channels>>,
+) -> Result<Json<NotificationDelivery>, NotificationDeliveryError> {
+    let mut found = Vec::new();
+    for channel in channels.configured() {
+        let health = channels.health(channel);
+        let backlog = outbox::backlog(&db, channel).await.map_err(Internal::log)?;
+        found.push(ChannelDelivery {
+            channel: channel.into(),
+            state: match health.up {
+                None => ChannelState::Unchecked,
+                Some(true) => ChannelState::Up,
+                Some(false) => ChannelState::Down,
+            },
+            checked_at: health.checked_at.map(crate::temporal::timestamp),
+            error: health.error,
+            waiting: backlog.waiting,
+            oldest_waiting_at: backlog.oldest.map(crate::temporal::timestamp),
+            failing: backlog.failing,
+            last_error: backlog.last_error,
+            last_failed_at: backlog.last_failed_at.map(crate::temporal::timestamp),
+        });
+    }
+    Ok(Json(NotificationDelivery { channels: found }))
+}
+
 pub(crate) fn group() -> Group<App> {
     Group::new("/").tag::<Admin>().mount(kynos::routes![
         list_users,
@@ -422,5 +502,6 @@ pub(crate) fn group() -> Group<App> {
         purge_user,
         list_jobs,
         retry_job,
+        get_notification_delivery,
     ])
 }

@@ -9,8 +9,10 @@ use api::page::Page;
 use api::sessions::{CurrentSession, LOGIN_COOKIE, OidcAuthorization, Session};
 use kynos::http::StatusCode;
 use kynos::test::TestClient;
+use sea_orm::EntityTrait;
 use serde_json::json;
 use stacks_core::entity::enums::Role;
+use stacks_core::entity::user;
 use support::idp::{MockIdp, NextLogin};
 use support::{Credentials, Env};
 
@@ -166,6 +168,65 @@ async fn signing_in_verifies_the_id_token_and_sets_an_http_only_cookie() {
     client.assert_conformance();
 }
 
+/// Where notifications go is what the latest sign-in said, and nothing an
+/// earlier one did.
+#[tokio::test]
+async fn each_sign_in_replaces_the_addresses_notifications_go_to() {
+    let idp = MockIdp::start().await;
+    let Some(env) = Env::with_issuer(&idp.issuer()).await else {
+        return;
+    };
+    let client = env.client();
+    let (ada, new) = (Some("ada@example.test"), Some("new@example.test"));
+    let (matrix, moved) = (Some("@ada:hs.test"), Some("@ada:other.test"));
+    let mut account = None;
+    // The email, whether it is verified, and the Matrix ID the id_token
+    // names; then whether the email is stored as one to write to, and the
+    // Matrix ID stored.
+    for (email, verified, matrix_id, writable, stored) in [
+        (ada, Some(true), matrix, true, matrix),
+        (new, Some(true), moved, true, moved),
+        // Each changes alone.
+        (new, Some(false), moved, false, moved),
+        (new, Some(true), moved, true, moved),
+        (new, None, moved, false, moved),
+        (new, Some(true), None, true, None),
+        (new, Some(true), matrix, true, matrix),
+        // A value that is no Matrix ID counts as none.
+        (new, Some(true), Some("ada"), true, None),
+        (None, Some(true), matrix, false, matrix),
+        // Not an address mail can be sent to.
+        (Some("ada"), Some(true), matrix, false, matrix),
+        (None, None, None, false, None),
+    ] {
+        let mut next = NextLogin::subject("ada");
+        next.email = email.map(str::to_owned);
+        next.email_verified = verified;
+        next.matrix_id = matrix_id.map(str::to_owned);
+        let said = format!("{next:?}");
+        let state = authorize(&client, &idp, next).await;
+        let signed_in: CurrentSession = client
+            .post("/api/v1/sessions")
+            .json(&json!({ "code": "good-code", "state": state }))
+            .cookie(LOGIN_COOKIE, &state)
+            .send()
+            .await
+            .assert_status(StatusCode::CREATED)
+            .json();
+        let id = *account.get_or_insert(signed_in.user.id);
+        assert_eq!(signed_in.user.id, id, "the same account");
+        let user = user::Entity::find_by_id(id)
+            .one(&env.db.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(user.email.as_deref(), email, "{said}");
+        assert_eq!(user.email_verified, writable, "{said}");
+        assert_eq!(user.matrix_id.as_deref(), stored, "{said}");
+    }
+    client.assert_conformance();
+}
+
 #[tokio::test]
 async fn a_forged_or_misdirected_sign_in_is_refused() {
     let idp = MockIdp::start().await;
@@ -211,6 +272,25 @@ async fn a_forged_or_misdirected_sign_in_is_refused() {
         .send()
         .await
         .assert_status(StatusCode::BAD_REQUEST);
+
+    // A code another issuer's redirect carried (RFC 9207), and then the same
+    // sign-in naming this one.
+    for (iss, status) in [
+        (
+            "https://elsewhere.example".to_owned(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (idp.issuer(), StatusCode::CREATED),
+    ] {
+        let state = authorize(&client, &idp, NextLogin::subject("eve")).await;
+        client
+            .post("/api/v1/sessions")
+            .json(&json!({ "code": "good-code", "state": state, "iss": iss }))
+            .cookie(LOGIN_COOKIE, &state)
+            .send()
+            .await
+            .assert_status(status);
+    }
 
     // A state nobody issued.
     refused("made-up".into()).await;
@@ -384,27 +464,28 @@ async fn sessions_are_listed_and_revoked() {
         .json();
     assert_eq!(page.items.len(), 2);
     assert_eq!(page.items.iter().filter(|s| s.current).count(), 1);
-    // Through a token no session is current.
+    // The newest session, the phone's, comes first.
     let page: Page<Session> = client
         .get("/api/v1/sessions?limit=1")
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
         .json();
     assert_eq!(page.items.len(), 1);
-    assert!(page.items.iter().all(|s| !s.current));
+    assert!(!page.items[0].current);
     let next_page: Page<Session> = client
         .get(&format!(
             "/api/v1/sessions?limit=1&cursor={}",
             page.next_cursor.expect("a second page")
         ))
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
         .json();
     assert_eq!(next_page.items.len(), 1);
+    assert!(next_page.items[0].current);
     assert_eq!(next_page.next_cursor, None);
     client
         .get("/api/v1/sessions?cursor=not-a-cursor")
@@ -456,19 +537,6 @@ async fn sessions_are_listed_and_revoked() {
     client
         .get("/api/v1/me")
         .session(&ada)
-        .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-    // Tokens are not sessions: they outlive signing out, and cannot end one.
-    client
-        .get("/api/v1/me")
-        .bearer(&ada.read)
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
-    client
-        .delete("/api/v1/sessions/current")
-        .bearer(&ada.read_write)
         .send()
         .await
         .assert_status(StatusCode::UNAUTHORIZED);

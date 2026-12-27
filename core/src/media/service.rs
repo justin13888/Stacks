@@ -20,7 +20,7 @@ use super::models::{
     SeasonList,
 };
 use super::provider::{DiscoverCategory, MetadataPage, MetadataProvider};
-use super::{MediaError, MetadataError, enrichment};
+use super::{MediaError, MetadataError, MetadataErrorKind, enrichment};
 
 /// Media browsing service — delegates metadata lookups to the
 /// [`MetadataProvider`], keeps the catalog snapshot, and overlays the current
@@ -96,6 +96,26 @@ impl MediaService {
     /// title never fails because an upstream is down; the placeholder records
     /// the error for the `metadata_refresh` job.
     pub async fn ensure_in_catalog(&self, id: &MediaId) -> Result<media::Model, MediaError> {
+        self.fetch_into_catalog(id, |_| true).await
+    }
+
+    /// [`Self::ensure_in_catalog`], but a provider that only asks for
+    /// patience is an error: a job can come back for the title's details, and
+    /// need not store it without them.
+    pub async fn ensure_unless_limited(&self, id: &MediaId) -> Result<media::Model, MediaError> {
+        self.fetch_into_catalog(id, |e| {
+            !matches!(e.kind, MetadataErrorKind::RateLimited { .. })
+        })
+        .await
+    }
+
+    /// The catalog row for `id`, fetched if it is new; a failure
+    /// `placeholder` accepts stores a placeholder.
+    async fn fetch_into_catalog(
+        &self,
+        id: &MediaId,
+        placeholder: impl Fn(&MetadataError) -> bool,
+    ) -> Result<media::Model, MediaError> {
         if let Some(existing) = catalog::find_by_ref(&self.db, id).await? {
             return Ok(existing);
         }
@@ -105,6 +125,7 @@ impl MediaService {
                 catalog::upsert_seasons(&self.db, row.id, &title.seasons).await?;
                 Ok(row)
             }
+            Err(e) if !placeholder(&e) => Err(e.into()),
             Err(e) => match MediaError::from(e) {
                 MediaError::NotFound(msg) => Err(MediaError::NotFound(msg)),
                 e => {
@@ -315,7 +336,7 @@ fn ensure_show(id: &MediaId) -> Result<(), MediaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::{MetadataErrorKind, Operation, UnavailableCause};
+    use crate::media::{Operation, UnavailableCause};
 
     fn page(items: usize, has_next: bool) -> MetadataPage<MediaWithUserState> {
         MetadataPage {

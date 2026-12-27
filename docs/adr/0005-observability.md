@@ -38,6 +38,10 @@ The `metrics` facade with `metrics-exporter-prometheus` 0.18.
 | `stacks_metadata_request_duration_seconds` | `provider`, `operation`, `outcome` | the metadata adapter |
 | `stacks_metadata_errors_total` | `provider`, `operation`, `class` | the metadata adapter |
 | `stacks_metadata_circuit_state` | `provider` | the circuit breakers (0 closed, 1 half-open, 2 open) |
+| `stacks_notification_channel_up` | `channel` | the notification dispatcher (1 when its server answers and takes the credentials; after a send is refused for credentials, 0 until a message is delivered, even while checks pass) |
+| `stacks_notifications_waiting` | `channel` | the notification dispatcher |
+| `stacks_notifications_delivered_total` | `channel` | the notification dispatcher (messages, each of one or more alerts) |
+| `stacks_notification_failures_total` | `channel`, `reason` | the notification dispatcher |
 
 HTTP series are labelled by the operation's `operationId`, which a kynos
 `Observer` receives with every response, and never by the request path: the

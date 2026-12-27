@@ -7,7 +7,7 @@ pub mod format;
 pub mod restore;
 pub mod upgrade;
 
-pub use export::{ExportOptions, export_backup};
+pub use export::export_backup;
 pub use format::{Backup, FORMAT, FORMAT_VERSION};
 pub use restore::{RestoreError, RestoreMode, RestoreOptions, RestoreReport, restore};
-pub use upgrade::ReadError;
+pub use upgrade::{LeftOutChannel, ReadError};

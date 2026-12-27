@@ -102,10 +102,10 @@ pub fn decode<K: DeserializeOwned>(cursor: &str) -> Result<K, InvalidCursor> {
 /// Page a collection already held in memory and ordered newest first by a
 /// UUIDv7 key (which is time-ordered), continuing after the cursor's id.
 ///
-/// For the small per-user collections (tags, lists, sessions, tokens,
-/// channels): the whole set is one indexed query, and the cursor is still a
-/// stable keyset position rather than an offset, so an item added or removed
-/// between pages neither repeats nor skips another.
+/// For the small per-user collections (tags, lists, sessions): the whole
+/// set is one indexed query, and the cursor is still a stable keyset
+/// position rather than an offset, so an item added or removed between pages
+/// neither repeats nor skips another.
 pub fn by_id_desc<T>(
     mut items: Vec<T>,
     id: impl Fn(&T) -> Uuid,

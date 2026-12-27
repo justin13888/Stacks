@@ -10,8 +10,7 @@ const TALLIES: readonly [keyof RestoreReport, string][] = [
   ["tags", "Tags"],
   ["entry_tags", "Tagged titles"],
   ["blocklist", "Hidden titles"],
-  ["notification_channels", "Notification channels"],
-  ["notification_subscriptions", "Notification subscriptions"],
+  ["notifications", "Notification switches"],
 ];
 
 /** How many changed entries the diff lists before summing up the rest. */
@@ -104,6 +103,24 @@ export function RestoreReportView({ report }: { report: RestoreReport }) {
             )}
           </ul>
         </details>
+      )}
+      {report.left_out_channels.length > 0 && (
+        <div className="flex flex-col gap-1 rounded-md border border-line p-3 text-sm">
+          <p className="font-medium text-fg">
+            Notification channels left out of the restore
+          </p>
+          <p className="text-fg-muted">
+            Your administrator sets up the channels now.
+          </p>
+          <ul className="list-disc pl-5 text-fg-muted">
+            {report.left_out_channels.map((channel, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: two channels may share a name
+              <li key={index}>
+                {channel.name} ({channel.type})
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {report.warnings.length > 0 && (
         <div className="flex flex-col gap-1 rounded-md border border-warning/40 p-3 text-sm">

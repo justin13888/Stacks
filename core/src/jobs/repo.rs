@@ -210,24 +210,27 @@ pub async fn reschedule<C: ConnectionTrait>(
     .await
 }
 
-/// Return a job that made progress to the pending queue after `delay_secs`,
-/// giving back the attempt this run was claimed with: a job that keeps
-/// advancing is never given up on.
+/// Return a job to the pending queue after `delay_secs` without spending the
+/// attempt this run was claimed with. One that `progressed` gets its whole
+/// attempt budget back: a job that keeps advancing is never given up on.
 pub async fn defer<C: ConnectionTrait>(
     db: &C,
     id: Uuid,
     delay_secs: i64,
     error: String,
+    progressed: bool,
 ) -> Result<job::Model, JobError> {
+    let attempts = if progressed {
+        Expr::value(0)
+    } else {
+        Expr::cust("GREATEST(attempts - 1, 0)")
+    };
     let updated = job::Entity::update_many()
         .col_expr(
             job::Column::Status,
             Expr::value(JobStatus::Pending.as_str()),
         )
-        .col_expr(
-            job::Column::Attempts,
-            Expr::cust("GREATEST(attempts - 1, 0)"),
-        )
+        .col_expr(job::Column::Attempts, attempts)
         .col_expr(
             job::Column::RunAt,
             Expr::value(Utc::now() + Duration::seconds(delay_secs)),
