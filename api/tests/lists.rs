@@ -98,23 +98,23 @@ async fn list_lifecycle(env: &Env) {
     assert_eq!(list.item_count, Some(0));
     let read: List = client
         .get(&format!("/api/v1/lists/{}", list.id))
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
         .json();
     assert_eq!(read, list);
 
-    // A token creates with `write`.
-    let scripted: List = client
+    // A description is optional.
+    let undescribed: List = client
         .post("/api/v1/lists")
-        .bearer(&ada.write)
-        .json(&json!({ "name": "Scripted" }))
+        .session(&ada)
+        .json(&json!({ "name": "Undescribed" }))
         .send()
         .await
         .assert_status(StatusCode::CREATED)
         .json();
-    assert_eq!(scripted.description, None);
+    assert_eq!(undescribed.description, None);
 
     // A blank name is refused.
     client
@@ -402,7 +402,7 @@ async fn manual_items(env: &Env) {
         };
         let page: ListItemPage = client
             .get(&url)
-            .bearer(&ada.read)
+            .session(&ada)
             .send()
             .await
             .assert_status(StatusCode::OK)
@@ -530,7 +530,7 @@ async fn manual_items(env: &Env) {
     let url = format!("/api/v1/lists/{}/items/{BREAKING_BAD}", list.id);
     client
         .delete(&url)
-        .bearer(&ada.write)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);

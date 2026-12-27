@@ -13,9 +13,9 @@ threshold core 535
 threshold web 317
 
 api/examples/contract.rs 897
-api/src/catalog.rs 829
-api/src/lists.rs 858
-api/tests/library.rs 1325
+api/src/catalog.rs 825
+api/src/lists.rs 848
+api/tests/library.rs 1304
 
 core/migration/src/m20261101_000001_baseline.rs 579
 core/src/import_export/backup/restore.rs 1114
@@ -36,8 +36,6 @@ web/src/features/import/import.test.tsx 357
 web/src/features/library/library-page.test.tsx 402
 web/src/features/library/library-page.tsx 382
 web/src/features/lists/list-page.tsx 407
-web/src/features/settings/api-tokens.tsx 340
-web/src/features/settings/settings.test.tsx 442
 web/src/features/stats/stats-page.test.tsx 370
 web/src/features/stats/stats-page.tsx 415
 web/src/features/tags/tags.test.tsx 475

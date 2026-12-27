@@ -1,4 +1,3 @@
-pub mod api_token;
 pub mod error;
 pub mod oidc;
 pub mod repo;

@@ -17,7 +17,7 @@ use crate::ids::TitleRef;
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::patch::Nullable;
 use crate::problem::Internal;
-use crate::security::{Caller, Reader, Writer};
+use crate::security::SignedIn;
 
 /// The caller's tags.
 #[derive(Tag)]
@@ -251,11 +251,10 @@ async fn render(svc: &TagService, t: &tag::Model) -> Result<Tag, Internal> {
 /// List the caller's tags, newest first.
 #[kynos::get("/tags", operation_id = "listTags")]
 async fn list_tags(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<PageParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<Tag>>, ListTagsError> {
-    let caller = Caller::from(caller);
     let svc = TagService::new(db);
     let tags = svc.list_tags(caller.id()).await.map_err(unexpected)?;
     let page = page::by_id_desc(tags, |t| t.id, &params)?;
@@ -269,11 +268,10 @@ async fn list_tags(
 /// Read one of the caller's tags.
 #[kynos::get("/tags/{id}", operation_id = "getTag")]
 async fn get_tag(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<TagPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Tag>, TagLookupError> {
-    let caller = Caller::from(caller);
     let svc = TagService::new(db);
     let tag = svc.get_tag(caller.id(), path.id).await?;
     Ok(Json(render(&svc, &tag).await?))
@@ -282,12 +280,11 @@ async fn get_tag(
 /// Create a tag.
 #[kynos::post("/tags", operation_id = "createTag")]
 async fn create_tag(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     tag_link: Link<get_tag>,
     Inject(db): Inject<DatabaseConnection>,
     Json(body): Json<NewTag>,
 ) -> Result<Created<Json<Tag>>, CreateTagError> {
-    let caller = Caller::from(caller);
     let tag = TagService::new(db)
         .create_tag(caller.id(), body.name, body.color)
         .await?;
@@ -300,12 +297,11 @@ async fn create_tag(
 /// Merge semantics: a member left out is unchanged.
 #[kynos::patch("/tags/{id}", operation_id = "updateTag")]
 async fn update_tag(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<TagPath>,
     Inject(db): Inject<DatabaseConnection>,
     Json(patch): Json<TagPatch>,
 ) -> Result<Json<Tag>, UpdateTagError> {
-    let caller = Caller::from(caller);
     let svc = TagService::new(db);
     let tag = svc
         .update_tag(caller.id(), path.id, patch.name, patch.color.into_patch())
@@ -318,11 +314,10 @@ async fn update_tag(
 /// It comes off every title it was on; the titles stay in the library.
 #[kynos::delete("/tags/{id}", operation_id = "deleteTag")]
 async fn delete_tag(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<TagPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, TagLookupError> {
-    let caller = Caller::from(caller);
     TagService::new(db).delete_tag(caller.id(), path.id).await?;
     Ok(NoContent)
 }
@@ -332,11 +327,10 @@ async fn delete_tag(
 /// Tagging a title that already carries the tag changes nothing.
 #[kynos::put("/library/{ref}/tags/{id}", operation_id = "tagEntry")]
 async fn tag_entry(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryTagPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, TagEntryError> {
-    let caller = Caller::from(caller);
     let svc = TagService::new(db.clone());
     svc.get_tag(caller.id(), path.id)
         .await
@@ -353,11 +347,10 @@ async fn tag_entry(
 /// Untagging a title that does not carry the tag changes nothing.
 #[kynos::delete("/library/{ref}/tags/{id}", operation_id = "untagEntry")]
 async fn untag_entry(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryTagPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, TagEntryError> {
-    let caller = Caller::from(caller);
     let svc = TagService::new(db.clone());
     svc.get_tag(caller.id(), path.id)
         .await

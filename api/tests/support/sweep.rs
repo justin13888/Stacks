@@ -14,7 +14,7 @@
 //! | 413 | a declared length past the body limit |
 //! | 415 | a body in a media type the operation does not read |
 //! | 422 | a JSON body that is not the schema's shape |
-//! | 500 | a database that refuses everything but authentication |
+//! | 500 | a database that refuses everything but authenticating a session |
 //!
 //! Each request is otherwise valid, built from the document's own schemas
 //! by [`Examples`], so the status is the one being exercised and not an
@@ -27,7 +27,6 @@ use kynos::test::{TestClient, TestRequest};
 use serde_json::Value;
 use stacks_core::entity::enums::Role;
 
-use super::db::Credential;
 use super::example::Examples;
 use super::{Credentials, Env, TestUser};
 use api::app::App;
@@ -47,9 +46,6 @@ struct Operation {
     multipart: bool,
     session: bool,
     admin: bool,
-    /// The scope an API token needs for this operation, when tokens may call
-    /// it.
-    token_scope: Option<String>,
 }
 
 impl Operation {
@@ -143,13 +139,6 @@ fn operations(env: &Env, tag: &str) -> (Vec<Operation>, Value) {
                     .as_array()
                     .is_some_and(|s| s.iter().any(|v| v == "admin"))
             });
-            let token_scope = security.iter().find_map(|r| {
-                r["ApiToken"]
-                    .as_array()
-                    .and_then(|s| s.first())
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
             let responses = op["responses"]
                 .as_object()
                 .map(|r| r.keys().cloned().collect())
@@ -166,7 +155,6 @@ fn operations(env: &Env, tag: &str) -> (Vec<Operation>, Value) {
                 multipart,
                 session,
                 admin,
-                token_scope,
             });
         }
     }
@@ -275,8 +263,7 @@ pub async fn sweep(env: &Env, tag: &str) {
     let client = env.client();
     let limited = env.limited_client();
     let stalling = env.stalling_client();
-    let degraded_session = env.degraded_client(Credential::Session).await;
-    let degraded_token = env.degraded_client(Credential::Token).await;
+    let degraded = env.degraded_client().await;
 
     for op in &ops {
         let declares = |status: &str| op.responses.iter().any(|s| s == status);
@@ -415,27 +402,10 @@ pub async fn sweep(env: &Env, tag: &str) {
             }
         }
         if declares("500") && !op.multipart {
-            // Through a session, then through a token, so an operation that
-            // reads only the other credential's table still fails.
-            let failed = valid(&degraded_session, op, Some(who)).send().await;
-            if failed.status() != StatusCode::INTERNAL_SERVER_ERROR
-                && let Some(scope) = &op.token_scope
-            {
-                let token = match scope.as_str() {
-                    "admin" => who.admin.clone().expect("an administrator's token"),
-                    "write" => who.write.clone(),
-                    _ => who.read.clone(),
-                };
-                let mut request = degraded_token.method(
-                    op.http_method(),
-                    &format!("{}{}", op.path(false), op.query(&[], false)),
-                );
-                request = request.bearer(&token);
-                if let Some(body) = &op.json_body {
-                    request = request.json(body);
-                }
-                request.send().await;
-            }
+            valid(&degraded, op, Some(who))
+                .send()
+                .await
+                .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
         }
         // Last, since it may spend the caller's credential: whatever a valid
         // request yields (often a 404 for an invented id) counts too.
@@ -443,6 +413,5 @@ pub async fn sweep(env: &Env, tag: &str) {
     }
     client.assert_conformance();
     limited.assert_conformance();
-    degraded_session.assert_conformance();
-    degraded_token.assert_conformance();
+    degraded.assert_conformance();
 }

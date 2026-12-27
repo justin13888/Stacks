@@ -1,42 +1,52 @@
-//! Token scopes are enforced on every operation, table-driven from the
-//! document: whatever operation an area adds, this checks it.
+//! Every operation's guard, table-driven from the document: whatever
+//! operation an area adds, this checks it.
 //!
-//! - an operation that changes data refuses a token without `write`;
-//! - an operation that reads refuses a token without `read`;
-//! - an administrative operation refuses a non-administrator, by session or
-//!   token, and an administrator's token without `admin`.
+//! - the session cookie is the only credential the document knows, and only
+//!   the operations below may be called without it;
+//! - a guarded operation treats a request that carries a bearer token as
+//!   signed out, and admits a signed-in caller;
+//! - an administrative operation refuses a non-administrator's session.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
 
 use kynos::http::{Method, StatusCode};
-use serde_json::Value;
+use serde_json::{Value, json};
 use stacks_core::entity::enums::Role;
 use support::Credentials;
 use support::example::Examples;
 
+/// The operations open to anyone: signing in, and the probes.
+const OPEN: [&str; 4] = [
+    "createOidcAuthorization",
+    "createSession",
+    "getLiveness",
+    "getReadiness",
+];
+
 struct Guarded {
     method: Method,
     path: String,
-    token_scope: String,
+    admin: bool,
 }
 
-fn guarded(document: &Value) -> Vec<Guarded> {
+/// The guarded operations, and the ids of the others.
+fn operations(document: &Value) -> (Vec<Guarded>, Vec<String>) {
     let examples = Examples::new(document);
-    let mut out = Vec::new();
+    let (mut guarded, mut open) = (Vec::new(), Vec::new());
     for (template, item) in document["paths"].as_object().expect("paths") {
         for (method, op) in item.as_object().expect("a path item") {
-            let Some(scope) = op["security"].as_array().and_then(|alternatives| {
-                alternatives.iter().find_map(|r| {
-                    r["ApiToken"]
-                        .as_array()?
-                        .first()?
-                        .as_str()
-                        .map(str::to_owned)
-                })
-            }) else {
+            let id = op["operationId"].as_str().expect("an operation id");
+            let Some(security) = op["security"].as_array().filter(|s| !s.is_empty()) else {
+                open.push(id.to_owned());
                 continue;
+            };
+            let admin = if *security == [json!({ "SessionCookie": ["admin"] })] {
+                true
+            } else {
+                assert_eq!(*security, [json!({ "SessionCookie": [] })], "{id}");
+                false
             };
             let mut path = template.clone();
             for p in op["parameters"].as_array().into_iter().flatten() {
@@ -49,75 +59,72 @@ fn guarded(document: &Value) -> Vec<Guarded> {
                     path = path.replace(&format!("{{{name}}}"), &value);
                 }
             }
-            out.push(Guarded {
+            guarded.push(Guarded {
                 method: Method::from_bytes(method.to_ascii_uppercase().as_bytes())
                     .expect("a method"),
                 path,
-                token_scope: scope,
+                admin,
             });
         }
     }
-    out
+    (guarded, open)
 }
 
 #[tokio::test]
-async fn every_operation_enforces_its_token_scope() {
+async fn every_operation_enforces_its_guard() {
     let env = env!();
     let client = env.client();
-    let ada = env.user(Role::User).await;
-    let root = env.user(Role::Admin).await;
     let document = serde_json::to_value(&env.document).expect("JSON");
-    let ops = guarded(&document);
-    assert!(ops.iter().any(|op| op.token_scope == "write"));
+    let schemes = document["components"]["securitySchemes"]
+        .as_object()
+        .expect("security schemes");
+    assert_eq!(schemes.keys().collect::<Vec<_>>(), ["SessionCookie"]);
+
+    let (guarded, mut open) = operations(&document);
+    open.sort();
+    assert_eq!(open, OPEN);
     // The one operation that destroys an account is an administrator's alone.
     assert!(
-        ops.iter().any(|op| op.method == Method::DELETE
+        guarded.iter().any(|op| op.method == Method::DELETE
             && op.path.starts_with("/api/v1/admin/users/")
-            && op.token_scope == "admin"),
-        "purging an account must need `admin`"
+            && op.admin),
+        "purging an account must need an administrator"
     );
 
-    let mut wrong = Vec::new();
-    for op in &ops {
-        let mut refusals: Vec<(&str, String, bool)> = Vec::new();
-        match op.token_scope.as_str() {
-            "write" => refusals.push(("a read-only token", ada.read.clone(), true)),
-            "read" => refusals.push(("a write-only token", ada.write.clone(), true)),
-            "admin" => {
-                refusals.push(("a non-administrator's token", ada.read_write.clone(), true));
-                refusals.push((
-                    "an administrator's token without admin",
-                    root.read_write.clone(),
-                    true,
-                ));
-                refusals.push(("a non-administrator's session", String::new(), false));
-            }
-            other => panic!("an unknown scope `{other}`"),
+    for op in &guarded {
+        let at = format!("{} {}", op.method, op.path);
+        assert_eq!(op.admin, op.path.starts_with("/api/v1/admin/"), "{at}");
+        // Fresh callers, since signing out spends the session it is sent with.
+        let ada = env.user(Role::User).await;
+        let root = env.user(Role::Admin).await;
+        let request = || client.method(op.method.clone(), &op.path);
+
+        // A bearer token is no credential, not even an administrator's
+        // genuine session sent as one.
+        let old = format!("stk_{}", "0".repeat(64));
+        for token in [&old, &root.session] {
+            let response = request().bearer(token).send().await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{at}");
         }
-        for (who, token, bearer) in refusals {
-            let request = client.method(op.method.clone(), &op.path);
-            let request = if bearer {
-                request.bearer(&token)
-            } else {
-                request.session(&ada)
-            };
-            let response = request.send().await;
-            if response.status() != StatusCode::FORBIDDEN {
-                wrong.push(format!(
-                    "{} {} with {who}: {}",
-                    op.method,
-                    op.path,
-                    response.status()
-                ));
-            } else {
-                response.assert_problem_type(&support::problem("insufficient-scope"));
-            }
+
+        let response = request().session(&ada).send().await;
+        if op.admin {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{at}");
+            response.assert_problem_type(&support::problem("administrator-required"));
+        } else {
+            admitted(response.status(), &at);
         }
+        let response = request().session(&root).send().await;
+        admitted(response.status(), &at);
     }
-    assert!(
-        wrong.is_empty(),
-        "scopes not enforced:\n{}",
-        wrong.join("\n")
-    );
     client.assert_conformance();
+}
+
+/// The request got past the guard, whatever became of it: it carries no body
+/// or query, so many operations refuse it for that.
+fn admitted(status: StatusCode, at: &str) {
+    assert!(
+        status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,
+        "{at} refused a caller it admits: {status}"
+    );
 }

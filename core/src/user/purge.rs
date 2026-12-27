@@ -47,7 +47,6 @@ const PURGE_STATEMENTS: &[&str] = &[
     "DELETE FROM jobs WHERE payload->>'import_id' IN (SELECT id::text FROM imports WHERE user_id = $1)",
     "DELETE FROM import_items WHERE import_id IN (SELECT id FROM imports WHERE user_id = $1)",
     "DELETE FROM imports WHERE user_id = $1",
-    "DELETE FROM api_tokens WHERE user_id = $1",
     "DELETE FROM sessions WHERE user_id = $1",
     "DELETE FROM users WHERE id = $1",
 ];

@@ -75,34 +75,28 @@ impl TestDb {
         })
     }
 
-    /// A pool on the same database whose role can authenticate one kind of
-    /// credential and do nothing else.
+    /// A pool on the same database whose role can authenticate a session and
+    /// do nothing else.
     ///
-    /// A session-only pool can read accounts and sessions (and refresh a
-    /// session's `last_seen_at`); a token-only pool can read accounts and
-    /// tokens (and refresh `last_used_at`). The service's credential store
-    /// built on one authenticates that kind of caller and then fails every
-    /// other query it makes, which is how an operation that only touches the
-    /// credential tables reaches its declared 500.
-    pub async fn restricted_pool(&self, credential: Credential) -> DatabaseConnection {
+    /// It can read accounts and sessions and refresh a session's
+    /// `last_seen_at`, but a row security policy fails a query that looks
+    /// sessions up by their owner. The service's credential store built on
+    /// it authenticates a caller and then fails every other query it makes,
+    /// which is how an operation that only touches the credential tables
+    /// (listing sessions) reaches its declared 500.
+    pub async fn restricted_pool(&self) -> DatabaseConnection {
         let role = format!("degraded_{}", Uuid::now_v7().simple());
         let password = "degraded";
-        let grants = match credential {
-            Credential::Session => {
-                "GRANT SELECT ON users, sessions TO \"{role}\";
-                 GRANT UPDATE (last_seen_at) ON sessions TO \"{role}\";"
-            }
-            Credential::Token => {
-                "GRANT SELECT ON users, api_tokens TO \"{role}\";
-                 GRANT UPDATE (last_used_at) ON api_tokens TO \"{role}\";"
-            }
-        }
-        .replace("{role}", &role);
         let sql = format!(
             "CREATE ROLE \"{role}\" LOGIN PASSWORD '{password}';
              GRANT CONNECT ON DATABASE \"{db}\" TO \"{role}\";
              GRANT USAGE ON SCHEMA public TO \"{role}\";
-             {grants}",
+             GRANT SELECT ON users, sessions TO \"{role}\";
+             GRANT UPDATE (last_seen_at) ON sessions TO \"{role}\";
+             ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
+             CREATE POLICY \"{role}_touch\" ON sessions FOR UPDATE TO \"{role}\" USING (true);
+             CREATE POLICY \"{role}_read\" ON sessions FOR SELECT TO \"{role}\" USING (
+                 1 / (CASE WHEN current_query() LIKE '%\"user_id\" = %' THEN 0 ELSE 1 END) = 1);",
             db = self.name,
         );
         self.db
@@ -120,13 +114,6 @@ impl TestDb {
         closed.clone().close().await.expect("close the pool");
         closed
     }
-}
-
-/// Which credential a restricted pool can authenticate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Credential {
-    Session,
-    Token,
 }
 
 impl Drop for TestDb {

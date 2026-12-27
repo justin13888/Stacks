@@ -7,6 +7,7 @@ mod m20261227_000001_import_source;
 mod m20261228_000001_notification_outbox;
 mod m20261229_000001_import_plans;
 mod m20261230_000001_mdl_import;
+mod m20261231_000001_drop_api_tokens;
 
 pub struct Migrator;
 
@@ -19,6 +20,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261228_000001_notification_outbox::Migration),
             Box::new(m20261229_000001_import_plans::Migration),
             Box::new(m20261230_000001_mdl_import::Migration),
+            Box::new(m20261231_000001_drop_api_tokens::Migration),
         ]
     }
 }
