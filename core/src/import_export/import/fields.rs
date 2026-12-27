@@ -25,6 +25,20 @@ pub fn too_many_tags() -> String {
     format!("more than {MAX_TAGS} tags on one title")
 }
 
+/// The most characters a tag's name may have, as when one is made by hand.
+pub const MAX_TAG_CHARS: usize = 100;
+
+/// A tag's name, unless it is past [`MAX_TAG_CHARS`]: cut short, it would be
+/// another tag.
+pub fn tag_name(name: Read<String>) -> Read<String> {
+    match name? {
+        Some(name) if name.chars().count() > MAX_TAG_CHARS => Err(format!(
+            "a tag name of more than {MAX_TAG_CHARS} characters"
+        )),
+        name => Ok(name),
+    }
+}
+
 /// A value of a file, in the terms every format shares.
 pub trait Value {
     /// The value as the file writes it.

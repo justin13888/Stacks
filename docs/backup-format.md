@@ -194,12 +194,13 @@ Every part of the file ends in exactly one of three groups:
   it (MAL's priority, TMDB's overview);
 - **`unexpected`:** Stacks does not know the field, or cannot read its value: a
   date that is no date, a score past 10, more than 10,000 episodes, 1,000
-  rewatches or 200 tags on one title, or a TMDB list contradicting another
-  about a title.
+  rewatches or 200 tags on one title, a tag name of more than 100 characters,
+  or a TMDB list contradicting another about a title.
 
 `GET /api/v1/imports/{id}/findings` (`listImportFindings`) lists the last two
 with where each is and what it says, from the upload on. Nothing is defaulted
-or cut short: an unexpected value is left out of its row. A row whose status
+or cut short: an unexpected value is left out of its row, and one unexpected
+tag leaves the row its other tags. A row whose status
 cannot be read, or a TMDB row whose media type cannot, is `failed` rather than
 planned with a guess, and cannot be matched by hand either; add that title to
 the library yourself.

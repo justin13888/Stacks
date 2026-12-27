@@ -7,7 +7,7 @@ use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::import_export::error::ImportExportError;
-use crate::import_export::import::fields::{Field, MAX_TAGS, Value, too_many_tags};
+use crate::import_export::import::fields::{Field, MAX_TAGS, Value, tag_name, too_many_tags};
 use crate::import_export::import::report::{Fate, Ledger, Read};
 
 /// How deep elements may nest. An export nests three deep.
@@ -238,27 +238,45 @@ impl Value for Element<'_> {
         }
     }
 
-    /// MyAnimeList writes an entry's tags as one comma-separated line.
+    /// MyAnimeList writes an entry's tags as one comma-separated line, which
+    /// is one part of the file. When a name in it cannot be kept, each name is
+    /// a part of its own, so that only that one is unexpected.
     fn tags(&self, ledger: &mut Ledger, row: Option<usize>, path: &str) -> Vec<String> {
-        let read = self.text().and_then(|text| {
-            let tags: Vec<String> = text
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .take(MAX_TAGS + 1)
-                .map(str::to_owned)
-                .collect();
-            if tags.len() > MAX_TAGS {
-                return Err(too_many_tags());
+        let line = match self.text() {
+            Ok(line) => line.unwrap_or_default(),
+            Err(why) => {
+                ledger.unexpected(row, path, self.raw(), why);
+                return Vec::new();
             }
-            Ok(tags)
-        });
-        let (tags, fate) = match read {
-            Ok(tags) => (tags, Fate::Mapped),
-            Err(why) => (Vec::new(), Fate::Unexpected(why)),
         };
-        ledger.record(row, path, self.raw(), fate);
-        tags
+        // Each name, and its number among the pieces between the commas.
+        let names: Vec<(usize, &str)> = (1..)
+            .zip(line.split(',').map(str::trim))
+            .filter(|(_, name)| !name.is_empty())
+            .take(MAX_TAGS + 1)
+            .collect();
+        if names.len() > MAX_TAGS {
+            ledger.unexpected(row, path, self.raw(), too_many_tags());
+            return Vec::new();
+        }
+        let read: Vec<(usize, &str, Read<String>)> = names
+            .into_iter()
+            .map(|(nth, name)| (nth, name, tag_name(Ok(Some(name.to_owned())))))
+            .collect();
+        if read.iter().all(|(_, _, name)| name.is_ok()) {
+            ledger.record(row, path, self.raw(), Fate::Mapped);
+        } else {
+            for (nth, raw, name) in &read {
+                let fate = match name {
+                    Ok(_) => Fate::Mapped,
+                    Err(why) => Fate::Unexpected(why.clone()),
+                };
+                let path = format!("{path}/tokenize(., ',')[{nth}]");
+                ledger.record(row, &path, (*raw).to_owned(), fate);
+            }
+        }
+        read.into_iter()
+            .filter_map(|(_, _, name)| name.ok().flatten())
+            .collect()
     }
 }
