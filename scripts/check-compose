@@ -90,7 +90,14 @@ fi
 
 # Profiles torn down by `mise run e2e:down`.
 declared="$(grep -hoE 'profiles:[[:space:]]*\[[^]]*\]' "${files[@]}" | grep -oE '"[^"]+"' | tr -d '"' | sort -u)"
-down="$(mise run --dry-run e2e:down 2>&1)"
+# The stored task, with its {{vars.*}} filled in: `mise run --dry-run` shortens
+# the command it displays in some environments, which hides the flags.
+down="$(mise config get --file mise.toml 'tasks."e2e:down".run')"
+while [[ "$down" =~ \{\{[[:space:]]*vars\.([A-Za-z0-9_]+)[[:space:]]*\}\} ]]; do
+    reference="${BASH_REMATCH[0]}"
+    value="$(mise config get --file mise.toml "vars.${BASH_REMATCH[1]}")"
+    down="${down//"$reference"/"$value"}"
+done
 missed=()
 for profile in $declared; do
     grep -qE -- "--profile[ =]${profile}( |$)" <<<"$down" || missed+=("$profile")
