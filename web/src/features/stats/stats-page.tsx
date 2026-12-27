@@ -304,7 +304,7 @@ function YearInReview({ stats, year }: { stats: Stats; year: number }) {
           <TopRated titles={stats.top_rated} year={year} />
         </>
       )}
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Section
           id="stats-categories"
           title="Your library by category"
