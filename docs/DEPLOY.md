@@ -175,8 +175,9 @@ Every sign-in is then strict. Stacks proves itself with a signed assertion,
 pushes the request to the provider so the browser carries only a reference to
 it, binds the tokens to a key of their own (DPoP), and accepts a callback only
 when its `iss` names your provider. The provider's metadata must list all of
-it, with `EdDSA` for assertions and DPoP proofs; Stacks refuses to start and
-names what is missing otherwise. When the provider does not answer at start,
+it, with `EdDSA` for assertions and DPoP proofs, and `PS256`, `ES256` or
+`EdDSA` for id_tokens (`RS256` is refused); Stacks refuses to start and names
+what is missing otherwise. When the provider does not answer at start,
 Stacks starts anyway and checks at the next sign-in. Keep the clocks of both
 machines right: what Stacks signs is valid for about a minute.
 

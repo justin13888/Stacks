@@ -8,12 +8,15 @@
 //!   tokens to a key made for that one exchange. Stacks reads the id_token
 //!   and uses no other token, so the key is dropped with them.
 //! - The callback must name the provider (RFC 9207).
+//! - The id_token must be signed with an algorithm the profile allows.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
 
-use openidconnect::core::{CoreClientAuthMethod, CoreErrorResponseType, CoreTokenResponse};
+use openidconnect::core::{
+    CoreClientAuthMethod, CoreErrorResponseType, CoreJwsSigningAlgorithm, CoreTokenResponse,
+};
 use openidconnect::http::{HeaderValue, header};
 use openidconnect::url::{Url, form_urlencoded};
 use openidconnect::{
@@ -28,6 +31,13 @@ use crate::auth::AuthError;
 
 const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
+/// The algorithms a JWT may be signed with: FAPI 2.0 section 5.4.1.
+const ALLOWED_ALGORITHMS: [CoreJwsSigningAlgorithm; 3] = [
+    CoreJwsSigningAlgorithm::RsaSsaPssSha256,
+    CoreJwsSigningAlgorithm::EcdsaP256Sha256,
+    CoreJwsSigningAlgorithm::EdDsa,
+];
+
 /// The metadata the strict mode reads beyond OpenID Connect Discovery.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Extensions {
@@ -40,6 +50,14 @@ pub(super) struct Extensions {
 }
 
 impl AdditionalProviderMetadata for Extensions {}
+
+/// The algorithms an id_token may be signed with: those the provider lists
+/// and the profile allows. RS256, which many list, is not among them.
+pub(super) fn id_token_algorithms(document: &ProviderDocument) -> Vec<CoreJwsSigningAlgorithm> {
+    let mut algorithms = document.id_token_signing_alg_values_supported().clone();
+    algorithms.retain(|alg| ALLOWED_ALGORITHMS.contains(alg));
+    algorithms
+}
 
 /// Refuse a provider whose metadata leaves out something the strict mode
 /// relies on, naming everything that is missing.
@@ -54,7 +72,7 @@ pub(super) fn check_support(document: &ProviderDocument) -> Result<(), AuthError
     }
     if !document
         .token_endpoint_auth_signing_alg_values_supported()
-        .is_some_and(|algs| algs.contains(&openidconnect::core::CoreJwsSigningAlgorithm::EdDsa))
+        .is_some_and(|algs| algs.contains(&CoreJwsSigningAlgorithm::EdDsa))
     {
         missing.push(format!(
             "{ALGORITHM} in token_endpoint_auth_signing_alg_values_supported"
@@ -72,6 +90,9 @@ pub(super) fn check_support(document: &ProviderDocument) -> Result<(), AuthError
     }
     if extensions.authorization_response_iss_parameter_supported != Some(true) {
         missing.push("authorization_response_iss_parameter_supported".to_owned());
+    }
+    if id_token_algorithms(document).is_empty() {
+        missing.push("PS256, ES256 or EdDSA in id_token_signing_alg_values_supported".to_owned());
     }
     if missing.is_empty() {
         return Ok(());

@@ -15,7 +15,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{Duration, Utc};
 use openidconnect::core::{
-    CoreIdToken, CoreIdTokenClaims, CoreJsonWebKeySet, CoreJwsSigningAlgorithm,
+    CoreIdToken, CoreIdTokenClaims, CoreJsonWebKey, CoreJsonWebKeySet, CoreJwsSigningAlgorithm,
     CoreRsaPrivateSigningKey,
 };
 use openidconnect::{
@@ -135,13 +135,30 @@ impl Respond for TokenEndpoint {
             "access_token": "an-access-token",
             "token_type": "Bearer",
             "expires_in": 300,
-            "id_token": id_token(&self.issuer, pending.nonce, &next),
+            "id_token": rs256_id_token(&self.issuer, pending.nonce, &next),
         }))
     }
 }
 
-/// The signed id_token for `next`, bound to the request's `nonce`.
-fn id_token(issuer: &str, nonce: String, next: &NextLogin) -> String {
+/// The id_token for `next`, signed with RS256.
+fn rs256_id_token(issuer: &str, nonce: String, next: &NextLogin) -> String {
+    let key = signing_key(usize::from(next.foreign_key));
+    let alg = CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256;
+    id_token(issuer, nonce, next, &key, alg)
+}
+
+/// The id_token for `next`, bound to the request's `nonce` and signed with
+/// `key`.
+fn id_token<K>(
+    issuer: &str,
+    nonce: String,
+    next: &NextLogin,
+    key: &K,
+    alg: CoreJwsSigningAlgorithm,
+) -> String
+where
+    K: PrivateSigningKey<VerificationKey = CoreJsonWebKey>,
+{
     let audience = if next.wrong_audience {
         "someone-else"
     } else {
@@ -165,16 +182,9 @@ fn id_token(issuer: &str, nonce: String, next: &NextLogin) -> String {
         EmptyAdditionalClaims {},
     )
     .set_nonce(Some(Nonce::new(nonce)));
-    let key = signing_key(usize::from(next.foreign_key));
-    CoreIdToken::new(
-        claims,
-        &key,
-        CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
-        None,
-        None,
-    )
-    .expect("an id_token")
-    .to_string()
+    CoreIdToken::new(claims, key, alg, None, None)
+        .expect("an id_token")
+        .to_string()
 }
 
 fn invalid_grant() -> ResponseTemplate {

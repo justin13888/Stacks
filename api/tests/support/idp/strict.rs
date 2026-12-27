@@ -15,14 +15,14 @@ use chrono::Utc;
 use openidconnect::core::{
     CoreEdDsaPrivateSigningKey, CoreJsonWebKey, CoreJsonWebKeySet, CoreJwsSigningAlgorithm,
 };
-use openidconnect::{JsonWebKey as _, PrivateSigningKey as _};
+use openidconnect::{JsonWebKey as _, JsonWebKeyId, PrivateSigningKey as _};
 use serde_json::{Value, json};
 use sha2::Digest as _;
 use stacks_core::config::models::{ClientCredential, OidcConfig};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-use super::{CLIENT_ID, NextLogin, REDIRECT_URI, form, id_token, signing_key};
+use super::{CLIENT_ID, NextLogin, REDIRECT_URI, form, id_token, rs256_id_token, signing_key};
 
 pub const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
@@ -117,6 +117,8 @@ struct State {
     /// another never lets the client through.
     nonce_moves: bool,
     token_type: Option<&'static str>,
+    /// Sign id_tokens with RS256, which the profile forbids.
+    rs256: bool,
     counter: usize,
 }
 
@@ -124,6 +126,8 @@ struct Provider {
     issuer: String,
     /// The client's public key, registered in the form Stacks shows it in.
     client_key: CoreJsonWebKey,
+    /// What the provider signs id_tokens with.
+    key: CoreEdDsaPrivateSigningKey,
     state: Mutex<State>,
 }
 
@@ -211,11 +215,17 @@ impl Provider {
             return Err((400, "invalid_grant"));
         }
         let issued = state.codes.remove(&field("code")).expect("the code");
+        let id_token = if state.rs256 {
+            rs256_id_token(&self.issuer, issued.nonce, &issued.next)
+        } else {
+            let alg = CoreJwsSigningAlgorithm::EdDsa;
+            id_token(&self.issuer, issued.nonce, &issued.next, &self.key, alg)
+        };
         Ok(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "an-access-token",
             "token_type": state.token_type.unwrap_or("DPoP"),
             "expires_in": 300,
-            "id_token": id_token(&self.issuer, issued.nonce, &issued.next),
+            "id_token": id_token,
         })))
     }
 }
@@ -274,7 +284,7 @@ impl StrictIdp {
             "jwks_uri": format!("{issuer}/keys"),
             "response_types_supported": ["code"],
             "subject_types_supported": ["public"],
-            "id_token_signing_alg_values_supported": ["RS256"],
+            "id_token_signing_alg_values_supported": ["EdDSA", "RS256"],
             "token_endpoint_auth_methods_supported": ["private_key_jwt"],
             "token_endpoint_auth_signing_alg_values_supported": ["EdDSA"],
             "dpop_signing_alg_values_supported": ["EdDSA"],
@@ -290,13 +300,20 @@ impl StrictIdp {
         get("/.well-known/openid-configuration", metadata)
             .mount(&server)
             .await;
-        let jwks = CoreJsonWebKeySet::new(vec![signing_key(0).as_verification_key()]);
+        let kid = Some(JsonWebKeyId::new("ed".to_owned()));
+        let key =
+            CoreEdDsaPrivateSigningKey::from_ed25519_pem(&key_pem(), kid).expect("an Ed25519 key");
+        let jwks = CoreJsonWebKeySet::new(vec![
+            key.as_verification_key(),
+            signing_key(0).as_verification_key(),
+        ]);
         get("/keys", serde_json::to_value(&jwks).expect("a key set"))
             .mount(&server)
             .await;
         let provider = Arc::new(Provider {
             issuer,
             client_key: serde_json::from_str(client_jwk).expect("a JSON Web Key"),
+            key,
             state: Mutex::default(),
         });
         let post = |at: &str, answer| {
@@ -331,6 +348,11 @@ impl StrictIdp {
     /// Answer the token endpoint with this `token_type`.
     pub fn issue_type(&self, token_type: &'static str) {
         self.state().token_type = Some(token_type);
+    }
+
+    /// Sign id_tokens with RS256 from now on, as the metadata says it may.
+    pub fn sign_with_rs256(&self) {
+        self.state().rs256 = true;
     }
 
     /// How many requests reached `at`.

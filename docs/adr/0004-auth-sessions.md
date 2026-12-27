@@ -70,6 +70,9 @@ cannot end up with half of it. The steps above change as follows:
   after the exchange needs a proof and the key is never stored.
 - **The callback's `iss` is required** (RFC 9207) and must be the issuer. With
   a secret it is optional, and still checked when it is there.
+- **The id_token's signature** must be PS256, ES256 or EdDSA, the algorithms
+  the profile allows, and one the provider lists. RS256 is refused even when
+  the provider lists it.
 
 Assertions and proofs are signed with `EdDSA` only. Discovery refuses a
 provider whose metadata leaves any of this out. At startup that refusal stops

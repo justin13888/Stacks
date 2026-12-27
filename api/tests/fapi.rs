@@ -16,6 +16,8 @@ use stacks_core::config::models::{ClientCredential, OidcConfig};
 use support::Env;
 use support::idp::strict::{ASSERTION_TYPE, StrictIdp, config, key_pem, public_jwk, sign};
 use support::idp::{CLIENT_ID, CLIENT_SECRET, NextLogin, REDIRECT_URI};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
 
 /// The public key in the form Stacks shows it for registration.
 fn shown(pem: &str) -> String {
@@ -129,6 +131,72 @@ async fn a_token_that_is_not_bound_is_refused() {
     );
 }
 
+/// The provider lists RS256 and signs correctly with it, but FAPI 2.0 does
+/// not allow it.
+#[tokio::test]
+async fn an_id_token_signed_with_rs256_is_refused() {
+    let (idp, stacks, _) = strict().await;
+    idp.sign_with_rs256();
+    let begun = stacks.authorization_request().await.unwrap();
+    let back = idp
+        .authorize(&begun.url, NextLogin::subject("ada"))
+        .unwrap();
+    let refused = exchange(&stacks, &begun, &back.code, Some(&back.iss)).await;
+    assert!(
+        matches!(&refused, Err(AuthError::LoginRejected(why)) if why.contains("RS256")),
+        "{refused:?}"
+    );
+}
+
+/// The provider compares `htu` with its token endpoint less the query.
+#[tokio::test]
+async fn a_proof_leaves_out_the_query_of_the_token_endpoint() {
+    let pem = key_pem();
+    let idp = StrictIdp::start_with(&shown(&pem), |metadata| {
+        let endpoint = metadata["token_endpoint"].as_str().unwrap();
+        metadata["token_endpoint"] = format!("{endpoint}?tenant=a").into();
+    })
+    .await;
+    let stacks = client(config(&idp.issuer(), &pem));
+    let begun = stacks.authorization_request().await.unwrap();
+    let back = idp
+        .authorize(&begun.url, NextLogin::subject("ada"))
+        .unwrap();
+    exchange(&stacks, &begun, &back.code, Some(&back.iss))
+        .await
+        .unwrap();
+    // The request itself keeps it.
+    let sent = idp.requests("/token").await;
+    assert_eq!(sent[0].url.query(), Some("tenant=a"));
+}
+
+#[tokio::test]
+async fn a_refused_pushed_request_is_the_providers_failure() {
+    // The provider knows this client by another key.
+    let idp = StrictIdp::start(&shown(&key_pem())).await;
+    let stacks = client(config(&idp.issuer(), &key_pem()));
+    let refused = stacks.authorization_request().await;
+    assert!(
+        matches!(&refused, Err(AuthError::IdentityProvider(why))
+            if why.contains("401") && why.contains("invalid_client")),
+        "{refused:?}"
+    );
+
+    // An answer that is not an OAuth error still names its status.
+    let (idp, stacks, _) = strict().await;
+    Mock::given(method("POST"))
+        .and(path("/par"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("<html>down</html>"))
+        .with_priority(1)
+        .mount(&idp.server)
+        .await;
+    let refused = stacks.authorization_request().await;
+    assert!(
+        matches!(&refused, Err(AuthError::IdentityProvider(why)) if why.contains("503")),
+        "{refused:?}"
+    );
+}
+
 /// Behind a split horizon the requests go to the internal address, and what
 /// is signed still names the public one.
 #[tokio::test]
@@ -177,6 +245,19 @@ async fn a_provider_without_the_strict_features_is_named_as_such() {
             "{member}: {refused:?}"
         );
     }
+
+    // Id_tokens are signed only with what the profile forbids.
+    let pem = key_pem();
+    let idp = StrictIdp::start_with(&shown(&pem), |metadata| {
+        metadata["id_token_signing_alg_values_supported"] = json!(["RS256"]);
+    })
+    .await;
+    let refused = client(config(&idp.issuer(), &pem)).check_support().await;
+    assert!(
+        matches!(&refused, Err(AuthError::UnsupportedProvider(why))
+            if why.contains("id_token_signing_alg_values_supported")),
+        "{refused:?}"
+    );
 
     // Algorithms are listed, but not the key's.
     let pem = key_pem();
@@ -406,18 +487,23 @@ async fn the_api_signs_in_against_a_strict_provider() {
         }
     }
 
-    // A provider that turns out not to be strict is the provider's failure.
+    // A provider that turns out not to be strict is the provider's failure,
+    // and so is one that refuses Stacks' own request, here because another
+    // key is registered.
+    let stranger = StrictIdp::start(&shown(&key_pem())).await;
     let lax = StrictIdp::start_with(&shown(&pem), |metadata| {
         metadata["dpop_signing_alg_values_supported"] = json!([]);
     })
     .await;
     client.assert_conformance();
-    let client = env.client_with_issuer(&lax.issuer());
-    client
-        .post("/api/v1/auth/oidc/authorizations")
-        .send()
-        .await
-        .assert_status(StatusCode::BAD_GATEWAY)
-        .assert_problem_type(&support::problem("identity-provider-unavailable"));
-    client.assert_conformance();
+    for idp in [lax, stranger] {
+        let client = env.client_with_issuer(&idp.issuer());
+        client
+            .post("/api/v1/auth/oidc/authorizations")
+            .send()
+            .await
+            .assert_status(StatusCode::BAD_GATEWAY)
+            .assert_problem_type(&support::problem("identity-provider-unavailable"));
+        client.assert_conformance();
+    }
 }

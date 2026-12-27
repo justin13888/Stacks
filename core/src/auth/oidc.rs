@@ -171,8 +171,9 @@ struct Discovered {
     /// The document with its key set, each endpoint re-pointed at the
     /// address its caller reaches it on.
     document: ProviderDocument,
-    /// The token endpoint as the provider names it. A DPoP proof says this
-    /// whatever address the request goes to.
+    /// The token endpoint as the provider names it, without query and
+    /// fragment (RFC 9449 section 4.2). A DPoP proof says this whatever
+    /// address the request goes to.
     token_endpoint: String,
 }
 
@@ -258,7 +259,9 @@ impl OidcProvider {
     /// Exchange an authorization code and verify the id_token it yields.
     ///
     /// `nonce` and `pkce_verifier` are the ones stored for the request's
-    /// `state`, so neither ever passes through the browser. `issuer` is the
+    /// `state`, never values the callback brings. The verifier has not left
+    /// the server before; the nonce has, in the authorization request, which
+    /// the browser carries when the client uses a secret. `issuer` is the
     /// `iss` the callback carried: it must name this provider (RFC 9207), and
     /// with a client key it must be there.
     pub async fn exchange(
@@ -299,7 +302,10 @@ impl OidcProvider {
         let id_token = token
             .id_token()
             .ok_or_else(|| AuthError::LoginRejected("the token response has no id_token".into()))?;
-        let verifier = client.id_token_verifier();
+        let mut verifier = client.id_token_verifier();
+        if self.key.is_some() {
+            verifier = verifier.set_allowed_algs(fapi::id_token_algorithms(&found.document));
+        }
         let claims = id_token
             .claims(&verifier, &Nonce::new(nonce.to_owned()))
             .map_err(|e| {
@@ -401,8 +407,9 @@ impl OidcProvider {
         let declared = metadata.issuer().as_str().to_owned();
         let token_endpoint = metadata
             .token_endpoint()
-            .map(|url| url.as_str().to_owned())
-            .unwrap_or_default();
+            .and_then(|url| url.as_str().split(['?', '#']).next())
+            .unwrap_or_default()
+            .to_owned();
         if let Some(push) = &mut metadata
             .additional_metadata_mut()
             .pushed_authorization_request_endpoint
