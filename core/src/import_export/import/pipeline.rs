@@ -70,8 +70,8 @@ pub fn parse(source: ImportSource, bytes: &[u8]) -> Result<Parsed, ImportExportE
 ///
 /// The original file is kept (bounded by `max_bytes`, the configured cap) so
 /// the import can be inspected or re-run later, and so are the parts of it
-/// Stacks does not keep ([`findings`]), for the uploader to see. A file its source's parser
-/// rejects is refused here, with the parser's
+/// Stacks does not keep ([`findings`]), for the uploader to see. A file its
+/// source's parser rejects is refused here, with the parser's
 /// [`ImportExportError::ParseError`], rather than queued to fail later: the
 /// uploader is still there to be told.
 pub async fn submit(
