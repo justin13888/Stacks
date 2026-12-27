@@ -22,8 +22,9 @@ usually one API process and one database.
   `SELECT … FOR UPDATE SKIP LOCKED`, so any number of runners never share a
   job; a failure is rescheduled with exponential backoff (30 s doubling,
   capped at an hour) until `max_attempts`, then marked failed. A job left
-  `running` by a crashed process is reclaimed after a long lease. A deferred
-  run that made progress returns without spending an attempt.
+  `running` by a crashed process is reclaimed after a long lease. A run
+  that only waits for a rate limit, or hands on its turn, spends no attempt,
+  and one that made progress gives the job all its attempts back.
 - Enqueueing is an insert in the caller's transaction, so a job exists if
   and only if the change that needed it committed.
 - Admins see and retry jobs through `/api/v1/admin/jobs`.
