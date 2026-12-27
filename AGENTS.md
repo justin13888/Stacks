@@ -54,6 +54,9 @@ Router/Query stack with an orval-generated typed client.
   `cargo-mutants` for mutation testing of `core` (weekly, non-blocking), a
   per-package file-length gate (`scripts/check-file-length`), the latest
   stable toolchain via `rust-toolchain.toml` (`rust-version` is only a floor).
+  In CI, [vibe-check](https://github.com/getkono/vibe-check) 0.2, configured
+  by `vibe-check.toml`, runs the checks it covers at least as strictly as the
+  tasks do.
 - **No CLI.** Earlier scaffolding had one; it was dropped. Operator surface
   is the admin API.
 
@@ -138,6 +141,7 @@ deploy/               Dex config and the backup sidecar's scripts
 mise.toml             pinned tools + format / lint / test / coverage / codegen / commit-lint / release tasks
 lefthook.yml          pre-commit (format-fix + lint-fix), commit-msg (commit-lint), pre-push (full)
 .versionrc            convco commit rule (types, scopes)
+vibe-check.toml       the checks CI's vibe-check job runs, and why the rest stay in ci.yml
 release-please-config.json / .release-please-manifest.json   release automation
 .github/workflows/    ci.yml (ci-ok aggregate) + release.yml (release-please, images, assets)
                       + mutants.yml (weekly cargo-mutants, gates nothing)
@@ -279,7 +283,12 @@ and on every push to `master` CI runs it on each pushed commit
 
 [`mise.toml`](mise.toml) is the single source of truth for every command
 and the tools they need — CI (`.github/workflows/`) and `lefthook.yml` both
-call into the same tasks. `mise install` provides the tools (bun, lefthook,
+call into the same tasks. The one exception is CI's `vibe-check` job: it runs
+the checks `vibe-check.toml` lists (Rust format, lint, tests and cargo-deny,
+the web type check and Vitest, the browser suite's static checks, the OpenAPI,
+env-docs and compose gates) with its own commands, so a change to one of those
+tasks may need the same change there. A check moves into that job only when it
+blocks on everything its task blocks on. `mise install` provides the tools (bun, lefthook,
 convco, cargo-llvm-cov, cargo-deny, cargo-audit, cargo-mutants; Rust comes
 from `rust-toolchain.toml`). Run `mise tasks` to see them all; don't inline
 cargo / bun / biome commands in hooks, CI, or new docs — add or extend a
