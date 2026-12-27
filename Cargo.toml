@@ -91,6 +91,9 @@ jiff = { version = "0.2", features = ["serde"] }
 toml = "1"
 csv = "1"
 quick-xml = { version = "0.42", features = ["serialize"] }
+# Tokenizes the HTML a browser puts beside a copied page, for the title ids in
+# its links.
+html5gum = "0.9"
 # The backup format's JSON Schema (docs/backup-format.schema.json) is derived
 # from its Rust types, never written by hand.
 schemars = { version = "1.2", features = ["chrono04", "uuid1"] }

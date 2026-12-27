@@ -48,6 +48,9 @@ pub struct Snapshot {
     pub refreshed: bool,
     /// `None` when the title was not in the library, nor in its trash.
     pub held: Option<Held>,
+    /// Whether the title was on the user's blocklist.
+    #[serde(default)]
+    pub blocked: bool,
 }
 
 impl Held {

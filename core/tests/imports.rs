@@ -1,12 +1,12 @@
 //! Third-party imports against PostgreSQL 18 with a scripted metadata
-//! provider: submitting, matching (by id, by AniList's MAL link, by title
-//! search), matching a row by hand, and surviving a metadata outage. What a
-//! plan is, and adopting it, are in `imports/plans.rs`; what a parser reads
-//! and what a matched row becomes are in `import_rows.rs`.
+//! provider: submitting, matching, and surviving an outage. Plans are in
+//! `imports/plans.rs`, pasted lists in `imports/mdl.rs`, rows in `import_rows.rs`.
 
 mod common;
 #[path = "imports/limits.rs"]
 mod limits;
+#[path = "imports/mdl.rs"]
+mod mdl;
 #[path = "imports/plans.rs"]
 mod plans;
 

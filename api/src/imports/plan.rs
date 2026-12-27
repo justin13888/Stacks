@@ -4,9 +4,10 @@ use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 use stacks_core::entity::enums::{MatchMethod as CoreMethod, MediaKind};
 use stacks_core::entity::import_item;
-use stacks_core::import_export::import::pipeline::{self, Readiness};
+use stacks_core::import_export::import::pipeline::{self, ListChoices, Readiness};
 use stacks_core::import_export::import::plan;
 
+use super::lists::ImportList;
 use crate::catalog::Status;
 use crate::library::RunDate;
 
@@ -60,6 +61,9 @@ pub enum ImportField {
     /// The episodes, or the movie, watched in the current run.
     Episodes,
     Tags,
+    /// For a title of a list that goes on the blocklist, whether it goes there
+    /// though it is in the library: `file` blocks it.
+    Blocklist,
 }
 
 impl From<plan::PlanField> for ImportField {
@@ -75,6 +79,7 @@ impl From<plan::PlanField> for ImportField {
             plan::PlanField::Runs => Self::Runs,
             plan::PlanField::Episodes => Self::Episodes,
             plan::PlanField::Tags => Self::Tags,
+            plan::PlanField::Blocklist => Self::Blocklist,
         }
     }
 }
@@ -92,6 +97,7 @@ impl From<ImportField> for plan::PlanField {
             ImportField::Runs => Self::Runs,
             ImportField::Episodes => Self::Episodes,
             ImportField::Tags => Self::Tags,
+            ImportField::Blocklist => Self::Blocklist,
         }
     }
 }
@@ -180,6 +186,8 @@ pub enum ImportEffect {
     Unchanged,
     /// The title is in the trash and stays there, untouched.
     LeftInTrash,
+    /// The title goes on the blocklist, and the library stays as it is.
+    Blocklisted,
 }
 
 impl From<plan::Effect> for ImportEffect {
@@ -190,6 +198,7 @@ impl From<plan::Effect> for ImportEffect {
             plan::Effect::Changed => Self::Changed,
             plan::Effect::Unchanged => Self::Unchanged,
             plan::Effect::LeftInTrash => Self::LeftInTrash,
+            plan::Effect::Blocklisted => Self::Blocklisted,
         }
     }
 }
@@ -216,8 +225,12 @@ pub struct ImportPlan {
 }
 
 impl ImportPlan {
-    pub(super) fn of(item: &import_item::Model, kind: MediaKind) -> Option<Self> {
-        let (snapshot, plan) = pipeline::plan_of(item, kind)?;
+    pub(super) fn of(
+        item: &import_item::Model,
+        kind: MediaKind,
+        lists: &ListChoices,
+    ) -> Option<Self> {
+        let (snapshot, plan) = pipeline::plan_of(item, kind, lists)?;
         Some(Self {
             effect: plan.effect.into(),
             library: plan.library.map(ImportValues::from),
@@ -249,6 +262,9 @@ pub struct ImportReadiness {
     /// Rows matched to the same title, together. All but one of each has to
     /// be set aside or matched to another title.
     pub same_title: Vec<Vec<i32>>,
+    /// Lists of the file's that are no status here, with rows waiting for
+    /// `decideImportItems` to say what their titles become.
+    pub unplaced: Vec<ImportList>,
     /// Unexpected parts of the file not acknowledged yet.
     pub unacknowledged: i32,
 }
@@ -259,6 +275,7 @@ impl From<Readiness> for ImportReadiness {
             ready: r.is_ready(),
             undecided: r.undecided,
             same_title: r.same_title,
+            unplaced: r.unplaced.into_iter().map(ImportList::from).collect(),
             unacknowledged: r.unacknowledged,
         }
     }

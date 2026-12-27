@@ -11,7 +11,7 @@ use super::*;
 const EVA_AND_PIECE: &[(i64, &str, i32)] = &[(30, "Evangelion", 12), (21, "One Piece", 3)];
 
 /// Every table adopting an import may write to, row by row.
-async fn library_tables(db: &sea_orm::DatabaseConnection) -> Vec<String> {
+pub async fn library_tables(db: &sea_orm::DatabaseConnection) -> Vec<String> {
     let mut out = Vec::new();
     for table in [
         "library_entries",
@@ -20,6 +20,7 @@ async fn library_tables(db: &sea_orm::DatabaseConnection) -> Vec<String> {
         "entry_events",
         "tags",
         "entry_tags",
+        "blocklist",
     ] {
         let rows = db
             .query_all_raw(sea_orm::Statement::from_string(
@@ -177,7 +178,7 @@ async fn a_library_that_moved_on_stops_the_adoption_and_is_planned_again() {
     let imp = find(&t.db, ada, import_id).await;
     assert_eq!(imp.status, ImportStatus::Planned);
     let item = rows(&t.db, import_id).await.remove(0);
-    let (snapshot, plan) = pipeline::plan_of(&item, MediaKind::Show).unwrap();
+    let (snapshot, plan) = pipeline::plan_of(&item, MediaKind::Show, &Default::default()).unwrap();
     assert!(snapshot.refreshed);
     assert_eq!(plan.library.and_then(|l| l.score), Some(70));
 
@@ -220,6 +221,7 @@ async fn an_import_is_adopted_only_once_every_part_of_it_is_settled() {
         Readiness {
             undecided: vec![2],
             same_title: vec![vec![1, 3]],
+            unplaced: Vec::new(),
             unacknowledged: 1,
         }
     );
@@ -362,7 +364,7 @@ async fn imports_from_before_plans_are_carried_over() {
     pipeline_for(&t.db, &mock).run(failed).await.unwrap();
 
     // Down, the plan nobody adopted has failed, and its rows lose their titles.
-    migration::Migrator::down(&t.db, Some(1)).await.unwrap();
+    migration::Migrator::down(&t.db, Some(2)).await.unwrap();
     let undone = format!(
         "imports m WHERE id = '{failed}' AND status = 'failed' \
          AND error = 'the plan was not adopted' AND unmatched_count = 2 \

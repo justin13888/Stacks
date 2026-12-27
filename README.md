@@ -28,8 +28,8 @@ backup gives all of it back, row for row.
   TMDB or AniList is down.
 - **Organise.** Lists you reorder by dragging, tags, a blocklist that keeps
   titles out of suggestions, and Discover rails for every category.
-- **Bring your history.** Import MyAnimeList (XML or JSON) and TMDB exports,
-  with a screen to resolve low-confidence matches. Export a lossless Stacks
+- **Bring your history.** Import MyAnimeList (XML or JSON) and TMDB exports
+  or a MyDramaList list copied off its page, with a screen to resolve low-confidence matches. Export a lossless Stacks
   backup (JSON) or CSV.
 - **Yours to run.** OpenID Connect sign-in with your own provider, API tokens
   with scopes for scripts, notifications over Matrix and email, Prometheus

@@ -355,7 +355,7 @@ async fn updated_at_is_maintained_by_trigger() {
 async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(2)).await.expect("down");
+    migration::Migrator::down(db, Some(3)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)

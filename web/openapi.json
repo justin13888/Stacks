@@ -22697,7 +22697,7 @@
           "imports"
         ],
         "summary": "Match an import row to a title by hand.",
-        "description": "Any row the import has read can be matched, one that has another title or\nwas set aside included; what was chosen for the other title is dropped.\nThe title is remembered for the caller's next import of the same\nMyAnimeList id. The library does not change until the import is adopted.",
+        "description": "Any row the import has read can be matched, one that has another title or\nwas set aside included; what was chosen for the other title is dropped.\nThe title is remembered for the caller's next import of the same\nMyAnimeList or MyDramaList title. The library does not change until the\nimport is adopted.",
         "operationId": "matchImportItem",
         "parameters": [
           {
@@ -23227,7 +23227,7 @@
           "imports"
         ],
         "summary": "Decide about many rows of an import at once.",
-        "description": "Rows can be set aside or included again, and each field the file and the\nlibrary differ on given either one's value. The choices are kept with the\nimport. The library does not change until the import is adopted.",
+        "description": "Rows can be set aside or included again, and each field the file and the\nlibrary differ on given either one's value. A MyDramaList list also asks\nwhat its undecided and not interested titles become. The choices are kept\nwith the import. The library does not change until the import is adopted.",
         "operationId": "decideImportItems",
         "parameters": [
           {
@@ -30760,7 +30760,8 @@
         "enum": [
           "mal_xml",
           "mal_json",
-          "tmdb_json"
+          "tmdb_json",
+          "mdl_paste"
         ],
         "description": "Where an upload came from, which says how it is read."
       },
@@ -31253,6 +31254,14 @@
         "type": "object",
         "description": "How an unfinished import is getting on."
       },
+      "ImportList": {
+        "type": "string",
+        "enum": [
+          "undecided",
+          "not_interested"
+        ],
+        "description": "A list of the file's that is no status here."
+      },
       "ImportReadiness": {
         "properties": {
           "ready": {
@@ -31282,6 +31291,13 @@
             "type": "array",
             "description": "Rows matched to the same title, together. All but one of each has to\nbe set aside or matched to another title."
           },
+          "unplaced": {
+            "items": {
+              "$ref": "#/components/schemas/ImportList"
+            },
+            "type": "array",
+            "description": "Lists of the file's that are no status here, with rows waiting for\n`decideImportItems` to say what their titles become."
+          },
           "unacknowledged": {
             "type": "integer",
             "maximum": 2147483647.0,
@@ -31295,9 +31311,53 @@
           "ready",
           "undecided",
           "same_title",
+          "unplaced",
           "unacknowledged"
         ],
         "description": "What is left to decide before an import can be adopted."
+      },
+      "ImportListChoice": {
+        "type": "string",
+        "enum": [
+          "planning",
+          "blocklist",
+          "set_aside"
+        ],
+        "description": "What the titles of a list become."
+      },
+      "ImportListRows": {
+        "properties": {
+          "list": {
+            "$ref": "#/components/schemas/ImportList"
+          },
+          "rows": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483647.0,
+              "minimum": -2147483648.0,
+              "format": "int32"
+            },
+            "type": "array",
+            "description": "The rows on it."
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportListChoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` until it is chosen."
+          }
+        },
+        "type": "object",
+        "required": [
+          "list",
+          "rows"
+        ],
+        "description": "A list in the file that is no status here, and what was chosen for it."
       },
       "ImportOutcome": {
         "type": "string",
@@ -31326,7 +31386,17 @@
               "string",
               "null"
             ],
-            "description": "The file's own id for it: `mal:30`, `tmdb:550`."
+            "description": "The file's own id for it: `mal:30`, `tmdb:550`, `mdl:123`."
+          },
+          "numbers": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483647.0,
+              "minimum": -2147483648.0,
+              "format": "int32"
+            },
+            "type": "array",
+            "description": "The numbers the file itself gives the row, when it numbers its rows:\nseveral for a row it lists more than once."
           },
           "kind": {
             "anyOf": [
@@ -31347,6 +31417,13 @@
             "minimum": -2147483648.0,
             "format": "int32"
           },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ISO 3166-1 code of the country the title is from."
+          },
           "episodes": {
             "type": [
               "integer",
@@ -31355,9 +31432,33 @@
             "maximum": 2147483647.0,
             "minimum": -2147483648.0,
             "format": "int32"
+          },
+          "watched": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "Episodes the file counts as watched."
+          },
+          "list": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportList"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The list the row is on, when that is no status here."
           }
         },
         "type": "object",
+        "required": [
+          "numbers"
+        ],
         "description": "What the file says about a row, for telling which title it is."
       },
       "MatchMethod": {
@@ -31379,7 +31480,8 @@
           "restored",
           "changed",
           "unchanged",
-          "left_in_trash"
+          "left_in_trash",
+          "blocklisted"
         ],
         "description": "What adopting a row does to the title as a whole."
       },
@@ -31481,7 +31583,8 @@
           "completed",
           "runs",
           "episodes",
-          "tags"
+          "tags",
+          "blocklist"
         ],
         "description": "A part of a library entry an import can fill in or change."
       },
@@ -31573,6 +31676,15 @@
           "refreshed"
         ],
         "description": "What adopting a row does; for an adopted import, what it did."
+      },
+      "ImportEpisodeNote": {
+        "type": "string",
+        "enum": [
+          "none_watched",
+          "marked_watched",
+          "later_season"
+        ],
+        "description": "Why a row logs other episodes than its file counts."
       },
       "ImportCandidate": {
         "properties": {
@@ -31693,6 +31805,17 @@
             ],
             "description": "What adopting the row does to the library, or did; `null` for a row\nwith nothing to adopt, or while the import is still being read."
           },
+          "episode_note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportEpisodeNote"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the plan logs other episodes than the file counts, if it does."
+          },
           "candidates": {
             "items": {
               "$ref": "#/components/schemas/ImportCandidate"
@@ -31738,6 +31861,13 @@
             "$ref": "#/components/schemas/ImportReadiness",
             "description": "What is left to decide before it can be adopted."
           },
+          "lists": {
+            "items": {
+              "$ref": "#/components/schemas/ImportListRows"
+            },
+            "type": "array",
+            "description": "The file's lists that are no status here, whose titles become what\n`decideImportItems` says."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ImportItem"
@@ -31749,6 +31879,7 @@
         "type": "object",
         "required": [
           "readiness",
+          "lists",
           "items"
         ],
         "description": "An import with its rows, in file order."
@@ -31785,7 +31916,7 @@
           },
           "path": {
             "type": "string",
-            "description": "Where in the file it is: a JSONPath (`$.data[0].list_status.priority`)\nor, in XML, an XPath (`/myanimelist/anime[1]/my_priority`)."
+            "description": "Where in the file it is: a JSONPath (`$.data[0].list_status.priority`)\nor, in XML, an XPath (`/myanimelist/anime[1]/my_priority`); in a pasted\nlist, its line (`line 43, cell 2`)."
           },
           "value": {
             "type": "string",
@@ -31975,6 +32106,58 @@
               "action"
             ],
             "description": "Forget what was chosen for these fields, or for all of them: the\nlibrary wins a conflict, and the file fills what is empty."
+          },
+          {
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "place_list"
+              },
+              "list": {
+                "$ref": "#/components/schemas/ImportList"
+              },
+              "choice": {
+                "$ref": "#/components/schemas/ImportListChoice"
+              }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "action",
+              "list",
+              "choice"
+            ],
+            "description": "Say what the titles of a list that is no status here become, once for\nthe whole list. Setting it aside sets its rows aside; taking one back\nasks about the list again."
+          },
+          {
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "mark_watched"
+              },
+              "rows": {
+                "items": {
+                  "type": "integer",
+                  "maximum": 2147483647.0,
+                  "minimum": -2147483648.0,
+                  "format": "int32"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "watched": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "action",
+              "watched"
+            ],
+            "description": "Log every episode of rows the file calls completed with none watched\n(`episode_note`), or with `watched` false, none again. Without `rows`,\nevery one of which the number of episodes is known."
           }
         ],
         "description": "A decision about rows of an import: those numbered in `rows`, or without\n`rows` every one it can be about. It is taken for all of them or none.",
@@ -32828,7 +33011,7 @@
     },
     {
       "name": "imports",
-      "description": "Uploading a MyAnimeList or TMDB export, and following its import row by row."
+      "description": "Uploading a MyAnimeList or TMDB export or a pasted MyDramaList list, and following its import row by row."
     },
     {
       "name": "exports",

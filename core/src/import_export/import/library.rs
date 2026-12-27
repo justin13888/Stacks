@@ -1,7 +1,7 @@
 //! Reading the library's side of a plan: what a user holds for many titles
 //! at once.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult, QueryFilter,
@@ -10,7 +10,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::plan::{Held, HeldRun};
-use crate::entity::{library_entry, watch_run};
+use crate::entity::{blocklist, library_entry, watch_run};
 use crate::library::{RunDate, repo};
 
 /// How many titles one query names.
@@ -109,6 +109,27 @@ pub(super) async fn read<C: ConnectionTrait>(
             };
             out.insert(tracked.entry.media_id, tracked);
         }
+    }
+    Ok(out)
+}
+
+/// Which of `media_ids` are on the user's blocklist.
+pub(super) async fn blocked<C: ConnectionTrait>(
+    db: &C,
+    user_id: Uuid,
+    media_ids: &[Uuid],
+) -> Result<HashSet<Uuid>, DbErr> {
+    let mut out = HashSet::new();
+    for titles in media_ids.chunks(TITLES) {
+        let found: Vec<Uuid> = blocklist::Entity::find()
+            .select_only()
+            .column(blocklist::Column::MediaId)
+            .filter(blocklist::Column::UserId.eq(user_id))
+            .filter(blocklist::Column::MediaId.is_in(titles.to_vec()))
+            .into_tuple()
+            .all(db)
+            .await?;
+        out.extend(found);
     }
     Ok(out)
 }

@@ -40,7 +40,7 @@ pub struct ImportWait {
 fn provider(source: ImportSource) -> Provider {
     match source {
         ImportSource::MalXml | ImportSource::MalJson => Provider::AniList,
-        ImportSource::TmdbJson => Provider::Tmdb,
+        ImportSource::TmdbJson | ImportSource::MdlPaste => Provider::Tmdb,
     }
 }
 

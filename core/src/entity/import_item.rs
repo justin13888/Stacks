@@ -33,6 +33,11 @@ pub struct Model {
     /// The library the row's plan was worked out against
     /// ([`crate::import_export::import::plan::Snapshot`]).
     pub snapshot: Option<Json>,
+    /// Whether the row is about a later season of the title it is matched to,
+    /// so its episodes are not the title's first ones.
+    pub later_season: bool,
+    /// The episodes the owner says were watched, where the file counts none.
+    pub marked_watched: Option<i32>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

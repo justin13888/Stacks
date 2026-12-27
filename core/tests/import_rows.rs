@@ -209,7 +209,11 @@ async fn adopt(db: &DatabaseConnection, user: Uuid, rows: &[Matched<'_>]) -> (Uu
         .unwrap()
         .iter()
         .zip(rows)
-        .map(|(item, (title, ..))| pipeline::plan_of(item, title.kind).unwrap().1)
+        .map(|(item, (title, ..))| {
+            pipeline::plan_of(item, title.kind, &Default::default())
+                .unwrap()
+                .1
+        })
         .collect();
     pipeline::adopt(db, import_id).await.unwrap();
     (import_id, plans)

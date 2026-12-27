@@ -85,7 +85,8 @@ pub struct ImportFinding {
     /// The row it belongs to, from 1; `null` for a part of the file itself.
     pub row: Option<i32>,
     /// Where in the file it is: a JSONPath (`$.data[0].list_status.priority`)
-    /// or, in XML, an XPath (`/myanimelist/anime[1]/my_priority`).
+    /// or, in XML, an XPath (`/myanimelist/anime[1]/my_priority`); in a pasted
+    /// list, its line (`line 43, cell 2`).
     pub path: String,
     /// The value as the file writes it: JSON text, or an XML element's text.
     pub value: String,

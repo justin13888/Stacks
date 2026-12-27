@@ -22,11 +22,13 @@ use uuid::Uuid;
 
 mod adoption;
 mod decisions;
+mod lists;
 mod outcome;
 mod stored;
 
 pub use adoption::{AdoptError, Readiness, adopt, plan_of};
 pub use decisions::{DecideError, Decision, acknowledge, decide, discard};
+pub use lists::{EpisodeNote, ListChoices, episode_note, list_choices, list_of};
 pub use outcome::give_up;
 use outcome::{Outcome, lock_if, move_on, tally, write_outcome};
 use stored::Findings;
@@ -39,7 +41,7 @@ use crate::entity::{import, import_item};
 use crate::import_export::error::ImportExportError;
 use crate::import_export::import::matching::{Matcher, Resolution};
 use crate::import_export::import::report::Parsed;
-use crate::import_export::import::{mal, tmdb};
+use crate::import_export::import::{mal, mdl, tmdb};
 use crate::import_export::models::ImportReport;
 use crate::jobs::repo as jobs_repo;
 use crate::media::MetadataProvider;
@@ -68,6 +70,7 @@ pub fn parse(source: ImportSource, bytes: &[u8]) -> Result<Parsed, ImportExportE
         ImportSource::MalXml => mal::parse_mal_xml(bytes),
         ImportSource::MalJson => mal::parse_mal_json(bytes),
         ImportSource::TmdbJson => tmdb::parse_tmdb_json(bytes),
+        ImportSource::MdlPaste => mdl::parse_mdl_paste(bytes),
     }
 }
 
@@ -113,6 +116,7 @@ pub async fn submit(
         no_place_count: Set(Some(findings.no_place)),
         unexpected_count: Set(Some(findings.unexpected)),
         acknowledged: Set(Vec::new()),
+        list_choices: Set(serde_json::json!({})),
         error: Set(None),
         started_at: Set(None),
         completed_at: Set(None),
@@ -276,7 +280,7 @@ impl ImportPipeline {
                         .map_err(|e| ImportExportError::Serialization(e.to_string()))?;
                     Outcome {
                         candidates,
-                        ..Outcome::matched(media.id, confidence, by)
+                        ..Outcome::matched(&entry, &media, confidence, by)
                     }
                 }
                 Resolution::Unmatched(candidates) => Outcome {
