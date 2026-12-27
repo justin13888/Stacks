@@ -280,36 +280,26 @@ function YearInReview({ stats, year }: { stats: Stats; year: number }) {
             title="Top genres"
             description={`The genres of what you completed in ${year}.`}
           >
-            {stats.top_genres.length === 0 ? (
-              <p className="text-sm text-fg-muted">
-                Nothing completed in {year} yet.
-              </p>
-            ) : (
-              <HorizontalBars
-                label={`Top genres in ${year}`}
-                unit="titles"
-                data={stats.top_genres
-                  .slice(0, TOP_GENRES)
-                  .map((g) => ({ label: g.genre, value: g.count }))}
-              />
-            )}
+            <HorizontalBars
+              empty={`Nothing completed in ${year} yet.`}
+              label={`Top genres in ${year}`}
+              unit="titles"
+              data={stats.top_genres
+                .slice(0, TOP_GENRES)
+                .map((g) => ({ label: g.genre, value: g.count }))}
+            />
           </Section>
           <Section
             id="stats-scores"
             title="Scores"
             description={`How you scored what you completed in ${year}.`}
           >
-            {scores.length === 0 ? (
-              <p className="text-sm text-fg-muted">
-                Nothing completed in {year} has a score yet.
-              </p>
-            ) : (
-              <HorizontalBars
-                label={`Scores in ${year}`}
-                unit="titles"
-                data={scores}
-              />
-            )}
+            <HorizontalBars
+              empty={`Nothing completed in ${year} has a score yet.`}
+              label={`Scores in ${year}`}
+              unit="titles"
+              data={scores}
+            />
           </Section>
           <TopRated titles={stats.top_rated} year={year} />
         </>
@@ -321,6 +311,7 @@ function YearInReview({ stats, year }: { stats: Stats; year: number }) {
           description="Everything you track, as it stands today."
         >
           <HorizontalBars
+            empty="Your library is empty."
             label="Library titles per category"
             unit="titles"
             data={stats.by_category
@@ -338,6 +329,7 @@ function YearInReview({ stats, year }: { stats: Stats; year: number }) {
           description="Where each title stands today."
         >
           <HorizontalBars
+            empty="Your library is empty."
             label="Library titles per status"
             unit="titles"
             data={stats.by_status
