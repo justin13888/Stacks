@@ -29,8 +29,6 @@ async fn seed(db: &DatabaseConnection) {
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name) VALUES ('{U}', 'iss', 'sub', 'u');
         INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ('{U}', repeat('a', 64), now() + interval '1 day');
-        INSERT INTO api_tokens (user_id, name, token_prefix, lookup_hash, scopes)
-            VALUES ('{U}', 't', 'stk_abcd', repeat('b', 64), ARRAY['read']);
         INSERT INTO oidc_login_states (state, nonce, pkce_verifier, expires_at) VALUES ('st', 'n', 'v', now());
         INSERT INTO media (id, kind, category, title) VALUES ('{M}', 'show', 'series', 'T');
         INSERT INTO media_refs (media_id, provider, kind, external_id, is_primary) VALUES ('{M}', 'tmdb', 'show', '1', true);
@@ -181,10 +179,6 @@ async fn every_enum_column_has_a_check_constraint() {
                 .collect(),
             "UPDATE notification_outbox SET event_type = '{v}'".into(),
         ),
-        (
-            Scope::iter().map(Scope::as_str).collect(),
-            "UPDATE api_tokens SET scopes = ARRAY['{v}']".into(),
-        ),
     ];
 
     for (values, template) in &cases {
@@ -207,7 +201,6 @@ async fn every_enum_column_has_a_check_constraint() {
         "UPDATE users SET settings = '{\"title_language\": \"klingon\"}'",
         "UPDATE users SET settings = '{\"spoilers\": \"maybe\"}'",
         "UPDATE users SET settings = '[]'",
-        "UPDATE api_tokens SET scopes = '{}'",
         "UPDATE list_items SET position = 'V0'",
         "UPDATE list_items SET position = ''",
         "UPDATE media SET refresh_failures = -1",
@@ -355,7 +348,7 @@ async fn updated_at_is_maintained_by_trigger() {
 async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(3)).await.expect("down");
+    migration::Migrator::down(db, Some(4)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)
@@ -416,7 +409,7 @@ async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
     ))
     .await
     .expect("imports of every kind");
-    migration::Migrator::down(db, Some(1)).await.expect("down");
+    migration::Migrator::down(db, Some(2)).await.expect("down");
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -467,4 +460,37 @@ async fn migration_down_drops_everything_and_reapplies() {
     );
     migration::Migrator::up(db, None).await.expect("re-apply");
     seed(db).await;
+}
+
+/// The upgrade that removes API tokens deletes the ones users had, and
+/// leaves their sessions alone.
+#[tokio::test]
+async fn the_upgrade_deletes_api_tokens_and_keeps_sessions() {
+    let t = test_db!();
+    let db = &t.db;
+    migration::Migrator::down(db, Some(1)).await.expect("down");
+    db.execute_unprepared(&format!(
+        r#"
+        INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)
+            VALUES ('{U}', 'iss', 'sub', 'u');
+        INSERT INTO sessions (user_id, token_hash, expires_at)
+            VALUES ('{U}', repeat('a', 64), now() + interval '1 day');
+        INSERT INTO api_tokens (user_id, name, token_prefix, lookup_hash, scopes)
+            VALUES ('{U}', 't', 'stk_abcd', repeat('b', 64), ARRAY['read']);
+        "#
+    ))
+    .await
+    .expect("rows of the release before");
+    migration::Migrator::up(db, None).await.expect("up");
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('api_tokens') IS NULL AS gone, \
+                 (SELECT count(*) FROM sessions) AS sessions",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(row.try_get::<bool>("", "gone").unwrap());
+    assert_eq!(row.try_get::<i64>("", "sessions").unwrap(), 1);
 }

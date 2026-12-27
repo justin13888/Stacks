@@ -24,7 +24,7 @@ use super::{
 };
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::{Internal, TitleNotFound};
-use crate::security::{Caller, Reader, Writer};
+use crate::security::SignedIn;
 
 // ----------------------------------------------------------------- errors
 
@@ -201,11 +201,10 @@ struct ListCursor {
 /// `deleted=true`, lists the trash instead.
 #[kynos::get("/library", operation_id = "listLibrary")]
 pub(super) async fn list_library(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<LibraryParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<LibraryEntry>>, ListLibraryError> {
-    let caller = Caller::from(caller);
     let filter = LibraryFilter {
         status: params.status.map(Into::into),
         category: params.category.map(Into::into),
@@ -257,11 +256,10 @@ pub(super) async fn list_library(
 /// seasons grid shows).
 #[kynos::get("/library/{ref}", operation_id = "getLibraryEntry")]
 pub(super) async fn get_library_entry(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<LibraryEntryDetail>, EntryError> {
-    let caller = Caller::from(caller);
     let row = stored_title(&db, &path.reference)
         .await?
         .ok_or(EntryNotFound)?;
@@ -340,7 +338,7 @@ impl Responses for PutEntryReply {
 /// answers 412 and its entry is unchanged.
 #[kynos::put("/library/{ref}", operation_id = "putLibraryEntry")]
 pub(super) async fn put_library_entry(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryPath>,
     Headers(conditions): Headers<PutEntryConditions>,
     entry_link: Link<get_library_entry>,
@@ -348,7 +346,6 @@ pub(super) async fn put_library_entry(
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
     Json(body): Json<EntryBody>,
 ) -> Result<PutEntryReply, PutEntryError> {
-    let caller = Caller::from(caller);
     let row = ensure_title(&db, metadata, &path.reference).await?;
     let service = LibraryService::new(db.clone());
     let (_, created) = service
@@ -384,12 +381,11 @@ pub(super) async fn put_library_entry(
 /// completion before the run started answers 422 and changes nothing.
 #[kynos::patch("/library/{ref}", operation_id = "updateLibraryEntry")]
 pub(super) async fn update_library_entry(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryPath>,
     Inject(db): Inject<DatabaseConnection>,
     Json(changes): Json<EntryChanges>,
 ) -> Result<Json<LibraryEntry>, DatedEntryError> {
-    let caller = Caller::from(caller);
     let row = stored_title(&db, &path.reference)
         .await?
         .ok_or(EntryNotFound)?;
@@ -410,11 +406,10 @@ pub(super) async fn update_library_entry(
 /// brings it back exactly as it was.
 #[kynos::delete("/library/{ref}", operation_id = "deleteLibraryEntry")]
 pub(super) async fn delete_library_entry(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, EntryError> {
-    let caller = Caller::from(caller);
     let row = stored_title(&db, &path.reference)
         .await?
         .ok_or(EntryNotFound)?;
@@ -428,11 +423,10 @@ pub(super) async fn delete_library_entry(
 /// left as it is.
 #[kynos::post("/library/{ref}/restorations", operation_id = "restoreLibraryEntry")]
 pub(super) async fn restore_library_entry(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<LibraryEntry>, RestoreEntryError> {
-    let caller = Caller::from(caller);
     let row = stored_title(&db, &path.reference)
         .await?
         .ok_or(TrashedEntryNotFound)?;
@@ -458,13 +452,12 @@ pub(super) async fn restore_library_entry(
 /// 422 and changes nothing.
 #[kynos::post("/library/{ref}/runs", operation_id = "startRewatch")]
 pub(super) async fn start_rewatch(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryPath>,
     run_link: Link<update_watch_run>,
     Inject(db): Inject<DatabaseConnection>,
     Json(body): Json<NewRun>,
 ) -> Result<Created<Json<WatchRun>>, DatedEntryError> {
-    let caller = Caller::from(caller);
     let row = stored_title(&db, &path.reference)
         .await?
         .ok_or(EntryNotFound)?;
@@ -486,12 +479,11 @@ pub(super) async fn start_rewatch(
 /// was.
 #[kynos::patch("/library/{ref}/runs/{number}", operation_id = "updateWatchRun")]
 pub(super) async fn update_watch_run(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<RunPath>,
     Inject(db): Inject<DatabaseConnection>,
     Json(changes): Json<RunChanges>,
 ) -> Result<Json<WatchRun>, UpdateRunError> {
-    let caller = Caller::from(caller);
     let row = stored_title(&db, &path.reference)
         .await?
         .ok_or(EntryNotFound)?;

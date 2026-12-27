@@ -30,7 +30,7 @@ use crate::ids::TitleRef;
 use crate::page::{self, InvalidCursor, PageParams};
 use crate::patch::Nullable;
 use crate::problem::{CatalogError, Internal, TitleNotFound, Upstream};
-use crate::security::{Caller, Reader, Writer};
+use crate::security::{Caller, SignedIn};
 
 /// The caller's lists.
 #[derive(Tag)]
@@ -556,11 +556,10 @@ async fn render_list(svc: &ListService, l: &list::Model) -> Result<List, Interna
 /// With `deleted=true`, the trash instead.
 #[kynos::get("/lists", operation_id = "listLists")]
 async fn list_lists(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<ListListsParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<page::Page<List>>, ListListsError> {
-    let caller = Caller::from(caller);
     let paging = PageParams {
         cursor: params.cursor,
         limit: params.limit,
@@ -583,11 +582,10 @@ async fn list_lists(
 /// Read one of the caller's lists.
 #[kynos::get("/lists/{id}", operation_id = "getList")]
 async fn get_list(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<ListPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<List>, ListLookupError> {
-    let caller = Caller::from(caller);
     let svc = ListService::new(db);
     let list = svc.get_list(caller.id(), path.id).await?;
     Ok(Json(render_list(&svc, &list).await?))
@@ -599,12 +597,11 @@ async fn get_list(
 /// list.
 #[kynos::post("/lists", operation_id = "createList")]
 async fn create_list(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     list_link: Link<get_list>,
     Inject(db): Inject<DatabaseConnection>,
     Json(body): Json<NewList>,
 ) -> Result<Created<Json<List>>, CreateListError> {
-    let caller = Caller::from(caller);
     let svc = ListService::new(db);
     let is_smart = body.filter.is_some();
     let filter_query = body.filter.map(ListFilter::into_stored).transpose()?;
@@ -628,12 +625,11 @@ async fn create_list(
 /// Merge semantics: a member left out is unchanged.
 #[kynos::patch("/lists/{id}", operation_id = "updateList")]
 async fn update_list(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ListPath>,
     Inject(db): Inject<DatabaseConnection>,
     Json(patch): Json<ListPatch>,
 ) -> Result<Json<List>, UpdateListError> {
-    let caller = Caller::from(caller);
     let svc = ListService::new(db);
     let filter_query = match patch.filter {
         Nullable::Absent => Patch::Absent,
@@ -659,11 +655,10 @@ async fn update_list(
 /// Its titles stay with it; `restoreList` brings it back.
 #[kynos::delete("/lists/{id}", operation_id = "deleteList")]
 async fn delete_list(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ListPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, ListLookupError> {
-    let caller = Caller::from(caller);
     ListService::new(db)
         .delete_list(caller.id(), path.id)
         .await?;
@@ -675,11 +670,10 @@ async fn delete_list(
 /// Restoring a live list changes nothing.
 #[kynos::post("/lists/{id}/restorations", operation_id = "restoreList")]
 async fn restore_list(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ListPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<List>, ListLookupError> {
-    let caller = Caller::from(caller);
     let svc = ListService::new(db);
     let list = svc.restore_list(caller.id(), path.id).await?;
     Ok(Json(render_list(&svc, &list).await?))
@@ -692,13 +686,12 @@ async fn restore_list(
 /// `degraded`, or fails the read when nothing could be fetched.
 #[kynos::get("/lists/{id}/items", operation_id = "listListItems")]
 async fn list_list_items(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<ListPath>,
     Query(params): Query<PageParams>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<ListItemPage>, ListItemsError> {
-    let caller = Caller::from(caller);
     let svc = ListService::new(db.clone());
     let list = svc.get_list(caller.id(), path.id).await?;
     if list.is_smart {
@@ -752,14 +745,13 @@ async fn list_list_items(
 /// it is stored as a placeholder and filled in later.
 #[kynos::post("/lists/{id}/items", operation_id = "addListItem")]
 async fn add_list_item(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ListPath>,
     items_link: Link<list_list_items>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
     Json(body): Json<NewListItem>,
 ) -> Result<Created<Json<ListItem>>, AddListItemError> {
-    let caller = Caller::from(caller);
     let svc = ListService::new(db.clone());
     let list = svc.get_list(caller.id(), path.id).await?;
     if list.is_smart {
@@ -802,12 +794,11 @@ async fn add_list_item(
 /// only when `after` or `before` is given.
 #[kynos::patch("/lists/{id}/items/{ref}", operation_id = "updateListItem")]
 async fn update_list_item(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ListItemPath>,
     Inject(db): Inject<DatabaseConnection>,
     Json(patch): Json<ListItemPatch>,
 ) -> Result<Json<ListItem>, UpdateListItemError> {
-    let caller = Caller::from(caller);
     let svc = ListService::new(db.clone());
     let list = svc.get_list(caller.id(), path.id).await?;
     let media_id = stored_title::<UpdateListItemError>(&db, &path.reference).await?;
@@ -830,11 +821,10 @@ async fn update_list_item(
 /// Remove a title from a manual list.
 #[kynos::delete("/lists/{id}/items/{ref}", operation_id = "removeListItem")]
 async fn remove_list_item(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<ListItemPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, RemoveListItemError> {
-    let caller = Caller::from(caller);
     let svc = ListService::new(db.clone());
     let list = svc.get_list(caller.id(), path.id).await?;
     let media_id = stored_title::<RemoveListItemError>(&db, &path.reference).await?;

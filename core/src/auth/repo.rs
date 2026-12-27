@@ -1,15 +1,15 @@
-//! Thin SeaORM queries for sessions, pending OIDC logins and API tokens.
+//! Thin SeaORM queries for sessions and pending OIDC logins.
 
 use chrono::Utc;
 use sea_orm::ActiveValue::{Set, Unchanged};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, ExprTrait, Order,
-    QueryFilter, QueryOrder,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, Order, QueryFilter,
+    QueryOrder,
 };
 use uuid::Uuid;
 
 use crate::db::now;
-use crate::entity::{api_token, oidc_login_state, session};
+use crate::entity::{oidc_login_state, session};
 
 // --- Sessions ---
 
@@ -129,75 +129,4 @@ pub async fn purge_expired_login_states<C: ConnectionTrait>(db: &C) -> Result<()
         .exec(db)
         .await
         .map(|_| ())
-}
-
-// --- API tokens ---
-
-pub async fn find_api_token_by_hash<C: ConnectionTrait>(
-    db: &C,
-    lookup_hash: &str,
-) -> Result<Option<api_token::Model>, DbErr> {
-    api_token::Entity::find()
-        .filter(api_token::Column::LookupHash.eq(lookup_hash))
-        .one(db)
-        .await
-}
-
-pub async fn insert_api_token<C: ConnectionTrait>(
-    db: &C,
-    model: api_token::ActiveModel,
-) -> Result<api_token::Model, DbErr> {
-    model.insert(db).await
-}
-
-/// Revoke a user's token. Returns whether a live token was revoked.
-pub async fn revoke_api_token<C: ConnectionTrait>(
-    db: &C,
-    id: Uuid,
-    user_id: Uuid,
-) -> Result<bool, DbErr> {
-    let Some(token) = api_token::Entity::find_by_id(id)
-        .one(db)
-        .await?
-        .filter(|t| t.user_id == user_id && t.revoked_at.is_none())
-    else {
-        return Ok(false);
-    };
-    api_token::ActiveModel {
-        id: Unchanged(token.id),
-        revoked_at: Set(Some(now())),
-        ..Default::default()
-    }
-    .update(db)
-    .await
-    .map(|_| true)
-}
-
-pub async fn touch_api_token<C: ConnectionTrait>(db: &C, id: Uuid) -> Result<(), DbErr> {
-    api_token::ActiveModel {
-        id: Unchanged(id),
-        last_used_at: Set(Some(now())),
-        ..Default::default()
-    }
-    .update(db)
-    .await
-    .map(|_| ())
-}
-
-/// A user's live (unrevoked, unexpired) tokens, newest first.
-pub async fn list_api_tokens<C: ConnectionTrait>(
-    db: &C,
-    user_id: Uuid,
-) -> Result<Vec<api_token::Model>, DbErr> {
-    api_token::Entity::find()
-        .filter(api_token::Column::UserId.eq(user_id))
-        .filter(api_token::Column::RevokedAt.is_null())
-        .filter(
-            api_token::Column::ExpiresAt
-                .gt(Utc::now())
-                .or(api_token::Column::ExpiresAt.is_null()),
-        )
-        .order_by(api_token::Column::Id, Order::Desc)
-        .all(db)
-        .await
 }

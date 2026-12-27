@@ -3,7 +3,6 @@
 //! The schema itself lives in the migrations (`core/migration/src/`); these
 //! types mirror it.
 
-pub mod api_token;
 pub mod blocklist;
 pub mod entry_event;
 pub mod entry_progress;

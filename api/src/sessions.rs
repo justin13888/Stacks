@@ -22,7 +22,7 @@ use crate::account::User;
 use crate::app::{App, Settings};
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
-use crate::security::{Caller, Reader, SESSION_COOKIE, SessionOnly};
+use crate::security::{SESSION_COOKIE, SignedIn};
 
 /// Signing in and out.
 #[derive(Tag)]
@@ -151,9 +151,7 @@ impl From<AuthError> for SignInError {
                 Self::IdentityProviderUnavailable
             }
             AuthError::Deactivated => Self::AccountDeactivated,
-            AuthError::InvalidRequest(_) | AuthError::ScopeNotPermitted(_) => {
-                Internal::log(e).into()
-            }
+            AuthError::InvalidRequest(_) => Internal::log(e).into(),
             AuthError::Db(e) => Internal::from(e).into(),
         }
     }
@@ -303,7 +301,7 @@ async fn create_session(
 
 /// Read the session this request was made with.
 #[kynos::get("/sessions/current", operation_id = "getCurrentSession")]
-async fn get_current_session(Auth(caller): SessionOnly) -> Json<CurrentSession> {
+async fn get_current_session(Auth(caller): SignedIn) -> Json<CurrentSession> {
     Json(CurrentSession {
         session: Session::from_model(&caller.session, Some(caller.session.id)),
         user: User::from(&caller.user),
@@ -313,7 +311,7 @@ async fn get_current_session(Auth(caller): SessionOnly) -> Json<CurrentSession> 
 /// Sign out: end this session and clear its cookie.
 #[kynos::delete("/sessions/current", operation_id = "deleteCurrentSession")]
 async fn delete_current_session(
-    Auth(caller): SessionOnly,
+    Auth(caller): SignedIn,
     Inject(auth): Inject<Arc<AuthService>>,
     Inject(settings): Inject<Arc<Settings>>,
 ) -> Result<WithHeaders<NoContent, SetCookieHeaders>, Internal> {
@@ -342,12 +340,11 @@ pub enum ListError {
 /// List the caller's signed-in browsers, newest first.
 #[kynos::get("/sessions", operation_id = "listSessions")]
 async fn list_sessions(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<PageParams>,
     Inject(auth): Inject<Arc<AuthService>>,
 ) -> Result<Json<Page<Session>>, ListError> {
-    let caller = Caller::from(caller);
-    let current = caller.session_id();
+    let current = Some(caller.session.id);
     let sessions = auth
         .list_sessions(caller.id())
         .await
@@ -375,7 +372,7 @@ pub enum EndSessionError {
 /// `deleteCurrentSession` to sign out here.
 #[kynos::delete("/sessions/{id}", operation_id = "deleteSession")]
 async fn delete_session(
-    Auth(caller): SessionOnly,
+    Auth(caller): SignedIn,
     Path(path): Path<SessionPath>,
     Inject(auth): Inject<Arc<AuthService>>,
 ) -> Result<NoContent, EndSessionError> {

@@ -34,7 +34,7 @@ use crate::catalog::{Kind, TitleSummary, snapshot_summaries};
 use crate::ids::TitleRef;
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
-use crate::security::{Caller, Reader, Writer};
+use crate::security::SignedIn;
 
 mod decisions;
 mod findings;
@@ -474,13 +474,12 @@ pub enum ImportError {
 /// limit.
 #[kynos::post("/imports", operation_id = "createImport")]
 async fn create_import(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     import_link: Link<get_import>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(settings): Inject<Arc<Settings>>,
     MultipartForm(upload): MultipartForm<NewImport>,
 ) -> Result<WithHeaders<Accepted<Json<Import>>, ImportLocation>, CreateImportError> {
-    let caller = Caller::from(caller);
     let row = pipeline::submit(
         &db,
         caller.id(),
@@ -508,11 +507,10 @@ async fn create_import(
 /// List the caller's imports, newest first.
 #[kynos::get("/imports", operation_id = "listImports")]
 async fn list_imports(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<PageParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<Import>>, ListImportsError> {
-    let caller = Caller::from(caller);
     let before: Option<Uuid> = params.after()?;
     let rows = pipeline::list_for_user(&db, caller.id(), before, u64::from(params.limit()) + 1)
         .await
@@ -535,12 +533,12 @@ async fn own_import(
 /// Read one of the caller's imports, with every row and its plan.
 #[kynos::get("/imports/{id}", operation_id = "getImport")]
 async fn get_import(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<ImportPath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<Json<ImportDetail>, ImportError> {
-    let user = Caller::from(caller).id();
+    let user = caller.id();
     Ok(Json(
         ImportDetail::read(&db, user, path.id, &*metadata).await?,
     ))

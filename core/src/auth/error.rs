@@ -19,9 +19,6 @@ pub enum AuthError {
     Deactivated,
     #[error("invalid request: {0}")]
     InvalidRequest(String),
-    /// A token asked for a scope its owner's role does not allow.
-    #[error("scope not permitted: {0}")]
-    ScopeNotPermitted(String),
     #[error("database error: {0}")]
     Db(#[from] sea_orm::DbErr),
 }

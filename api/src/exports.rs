@@ -18,7 +18,7 @@ use stacks_core::import_export::export;
 
 use crate::app::App;
 use crate::problem::Internal;
-use crate::security::{Caller, Reader};
+use crate::security::SignedIn;
 
 /// Exports of the caller's data.
 #[derive(Tag)]
@@ -63,10 +63,9 @@ fn attachment(stem: &str, extension: &str) -> ContentDisposition {
 /// The file is a Stacks backup document; restore it with `restoreBackup`.
 #[kynos::get("/exports/backup", operation_id = "exportBackup")]
 async fn export_backup(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<WithHeaders<Binary<BackupFile>, ContentDisposition>, ExportError> {
-    let caller = Caller::from(caller);
     let document = backup::export_backup(&db, caller.id())
         .await
         .map_err(Internal::log)?;
@@ -83,10 +82,9 @@ async fn export_backup(
 /// and history are left out, and the file cannot be imported back.
 #[kynos::get("/exports/csv", operation_id = "exportCsv")]
 async fn export_csv(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<WithHeaders<Binary<Csv>, ContentDisposition>, ExportError> {
-    let caller = Caller::from(caller);
     let csv = export::library_csv(&db, caller.id())
         .await
         .map_err(Internal::log)?;

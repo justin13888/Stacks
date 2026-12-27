@@ -315,8 +315,6 @@ When no Beam server is configured or the item is unavailable, `availability.avai
 
 **Roles:** `admin` (full control: Beam connector config, user management, job management) and `user` (personal watch state, lists, settings, notifications). New users default to `user`; the first admin is promoted manually with an `UPDATE` against the `users` table (see [`docs/DEPLOY.md`](docs/DEPLOY.md)).
 
-**API tokens:** Users can create scoped, expirable API tokens for third-party / non-interactive clients (`stk_<ULID>` plaintext, argon2id-hashed at rest). Scopes: `read`, `write`, `admin`. Plaintext is shown exactly once at creation.
-
 ### 5.7 Import
 
 Import is a first-class feature. Users coming from other services need a seamless migration path.
@@ -417,7 +415,6 @@ The authoritative schema is the **SeaORM migration set** in [`core/migration/src
 ### 6.1 User Tables
 
 - **`users`** — Core account. Identified by `oidc_sub` (unique) — Stacks is OIDC-only, there is no `password_hash`. Carries `username` (unique), optional `email`, `role` (`'user'` or `'admin'`, default `'user'`), and a JSON `settings` blob.
-- **`api_tokens`** — User-issued bearer tokens for non-interactive clients. Argon2id-hashed (`stk_…` plaintext shown once), with `scopes` JSON (`read` / `write` / `admin`) and optional `expires_at`.
 - **`refresh_tokens`** — Session refresh tokens; stored as SHA-256 hashes, rotated on each refresh.
 
 ### 6.2 Watch State Tables
@@ -453,7 +450,7 @@ The authoritative schema is the **SeaORM migration set** in [`core/migration/src
 - **JSON REST** over HTTP/1.1 and HTTP/2.
 - **OpenAPI 3.1 spec** auto-generated from Salvo `#[endpoint]` annotations and `ToSchema`/`ToParameters` derives. Served at `/api/docs` (Swagger UI) and `/api/openapi.json`. Zero manual spec maintenance.
 - **Versioned:** All endpoints under `/api/v1/`. Breaking changes increment the version.
-- **Auth:** Bearer token (JWT, 15-minute lifetime, configurable) + refresh token (opaque, long-lived, stored hashed in `refresh_tokens`). API tokens as an alternative for non-interactive clients.
+- **Auth:** Bearer token (JWT, 15-minute lifetime, configurable) + refresh token (opaque, long-lived, stored hashed in `refresh_tokens`).
 - **Pagination:** Cursor-based (`?cursor=<ulid>&limit=50`). No offset-based pagination.
 - **Filtering:** Query parameter filter objects for listing endpoints.
 - **Bulk operations:** POST endpoints that accept arrays for batch watch-state updates.
@@ -573,7 +570,6 @@ Required: `WW_DATABASE_URL`, `WW_TMDB_API_KEY`, `WW_OIDC_ISSUER`, `WW_OIDC_CLIEN
 - API keys for Beam servers are encrypted at rest (AES-256-GCM, key derived from `WW_SECRET_KEY` via SHA-256 with a domain-separated prefix — see [`core/src/crypto.rs`](core/src/crypto.rs)).
 - Auth is OIDC-only — there are no local password credentials to leak.
 - JWT access tokens are short-lived (15 min default, `WW_ACCESS_TOKEN_TTL_SECS`). Refresh tokens stored as SHA-256 hashes and rotated on every refresh.
-- API tokens stored as argon2id hashes (`stk_<ULID>` plaintext shown once at creation).
 - CORS is allowlist-based (`WW_CORS_ALLOWED_ORIGINS`). A bare `*` is accepted but logs a warning. Default falls back to localhost dev ports.
 - The public auth router is per-IP rate-limited to 30 req/min (`api/src/middleware/rate_limit.rs`), honouring `X-Forwarded-For` behind a trusted proxy.
 - Security headers are emitted on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'`, `Referrer-Policy: strict-origin-when-cross-origin`.
@@ -587,7 +583,7 @@ Required: `WW_DATABASE_URL`, `WW_TMDB_API_KEY`, `WW_OIDC_ISSUER`, `WW_OIDC_CLIEN
 
 - Salvo server with auto-generated OpenAPI 3.1, PostgreSQL via SeaORM, migrations on startup.
 - Cameo integration: search, detail, seasons / episodes, recommendations, discover feeds (trending / popular / top-rated for both movies and TV).
-- Auth via OIDC; JWT access + refresh tokens; opaque API tokens with `read` / `write` / `admin` scopes.
+- Auth via OIDC; JWT access + refresh tokens.
 - Watch state: status, score, episode tracking, append-only history, bulk updates.
 - Watchlist, favourites, custom + smart lists, tags, blocklist.
 - Beam connector: library sync (matched by external provider ids), availability, deep / playback links, HMAC-verified webhooks.

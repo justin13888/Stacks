@@ -127,7 +127,7 @@ async fn an_upload_is_queued_matched_and_followed_row_by_row() {
     // Before the worker runs: the import, and no rows yet.
     let before: ImportDetail = client
         .get(&format!("/api/v1/imports/{}", queued.id))
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -242,7 +242,7 @@ async fn the_upload_refuses_what_it_cannot_import() {
     ] {
         client
             .post("/api/v1/imports")
-            .bearer(&ada.write)
+            .session(&ada)
             .body(&multipart(), form(&[("source", source)], Some(("f", file))))
             .send()
             .await
@@ -327,7 +327,7 @@ async fn the_upload_refuses_what_it_cannot_import() {
     small.assert_conformance();
 
     // A database that refuses the import is a 500 that says nothing more.
-    let degraded = env.degraded_client(support::db::Credential::Session).await;
+    let degraded = env.degraded_client().await;
     let failed = upload(
         &degraded,
         &ada,
@@ -484,7 +484,7 @@ async fn a_backup_downloaded_from_one_account_restores_into_another() {
     let upload = |query: &str| {
         client
             .post(&format!("/api/v1/imports/backup{query}"))
-            .bearer(&eve.write)
+            .session(&eve)
             .body(&multipart(), form(&[], Some(("backup.json", &file))))
     };
     let dry: RestoreReport = upload("?dry_run=true")

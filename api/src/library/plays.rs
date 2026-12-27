@@ -17,7 +17,7 @@ use super::{
     PlayNotVoided, PlayPath, RunDatesOutOfOrder, WrongPlayKind, unexpected,
 };
 use crate::problem::{CatalogError, Internal, TitleNotFound, Upstream};
-use crate::security::{Caller, Writer};
+use crate::security::SignedIn;
 
 /// What logging plays can fail with.
 #[derive(Debug, thiserror::Error, ApiError)]
@@ -125,14 +125,13 @@ fn to_i32(n: u32) -> i32 {
 /// one change: either every one is logged or none is.
 #[kynos::post("/library/{ref}/plays", operation_id = "logPlays")]
 pub(super) async fn log_plays(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<EntryPath>,
     entry_link: Link<get_library_entry>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
     Json(body): Json<NewPlays>,
 ) -> Result<Created<Json<LoggedPlays>>, LogPlaysError> {
-    let caller = Caller::from(caller);
     let id = path.reference.media_id().clone();
     match (&body, id.kind) {
         (NewPlays::Movie { .. }, MediaKind::Show) => {
@@ -293,11 +292,10 @@ pub(super) async fn log_plays(
 /// and stays in the entry's history, and `restorePlay` brings it back.
 #[kynos::delete("/plays/{id}", operation_id = "voidPlay")]
 pub(super) async fn void_play(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<PlayPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, VoidPlayError> {
-    let caller = Caller::from(caller);
     LibraryService::new(db)
         .void_play(caller.id(), path.id)
         .await
@@ -316,11 +314,10 @@ pub(super) async fn void_play(
 /// the entry's history.
 #[kynos::post("/plays/{id}/restorations", operation_id = "restorePlay")]
 pub(super) async fn restore_play(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<PlayPath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Play>, RestorePlayError> {
-    let caller = Caller::from(caller);
     let play = LibraryService::new(db.clone())
         .restore_play(caller.id(), path.id)
         .await

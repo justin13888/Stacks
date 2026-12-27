@@ -100,10 +100,10 @@ to fix the configuration (`WW_TMDB_API_KEY`).
 403. The credential is genuine, but an administrator deactivated the
 account. Signing in again will not help.
 
-### insufficient-scope
+### administrator-required
 
-403. The API token lacks the scope the operation needs (`read`, `write`,
-`admin`), or the account is not an administrator.
+403. The operation administers the deployment, and the caller's account is
+not an administrator's.
 
 ### credential-store-unavailable
 
@@ -136,19 +136,6 @@ an operator to fix the client's registration or the configuration.
 ### invalid-display-name
 
 422. A display name must not be blank.
-
-### api-token-not-found
-
-404. The caller has no live API token with that id.
-
-### invalid-api-token
-
-422. A token needs a non-blank name, at least one scope, and an expiry in
-the future (when it has one).
-
-### scope-not-permitted
-
-422. Only an administrator can create a token with the `admin` scope.
 
 ### database-unavailable
 

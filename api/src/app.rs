@@ -154,7 +154,7 @@ pub fn router(
                     Method::Patch,
                     Method::Delete,
                 ])
-                .allow_headers(["content-type", "authorization"])
+                .allow_headers(["content-type"])
                 .allow_credentials()
                 .max_age(Duration::from_secs(600)),
         )

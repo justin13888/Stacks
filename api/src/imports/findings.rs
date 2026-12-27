@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::{ImportError, ImportNotFound, own_import};
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
-use crate::security::{Caller, Reader};
+use crate::security::SignedIn;
 
 /// How many parts of a file, or of one of its rows, Stacks did not keep.
 /// Every other part was used.
@@ -157,12 +157,11 @@ pub enum ListImportFindingsError {
 /// `findings` is `null`.
 #[kynos::get("/imports/{id}/findings", operation_id = "listImportFindings")]
 pub(super) async fn list_import_findings(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Path(path): Path<ImportFindingsPath>,
     Query(params): Query<ImportFindingsParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<ImportFinding>>, ListImportFindingsError> {
-    let caller = Caller::from(caller);
     let paging = PageParams {
         cursor: params.cursor,
         limit: params.limit,

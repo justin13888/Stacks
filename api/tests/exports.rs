@@ -115,7 +115,7 @@ async fn the_backup_holds_everything_and_the_csv_the_live_library() {
 
     let response = client
         .get("/api/v1/exports/backup")
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await;
     response.assert_status(StatusCode::OK);

@@ -24,9 +24,8 @@ Router/Query stack with an orval-generated typed client.
   `runtime-tokio-rustls`). One baseline migration in `core/migration`, run at
   API startup.
 - **Auth:** `openidconnect` (authorization code + PKCE, full id_token
-  verification), opaque server-side sessions in an httpOnly cookie, and
-  scoped `stk_` API tokens stored as SHA-256
-  ([ADR 0004](docs/adr/0004-auth-sessions.md)).
+  verification), and opaque server-side sessions in an httpOnly cookie, the
+  only credential ([ADR 0004](docs/adr/0004-auth-sessions.md)).
 - **Notifications:** Matrix (its client-server API through `reqwest`) and
   email (`lettre`), both configured by the administrator. Addresses come only
   from the identity provider: no user-supplied address or URL may reach a
@@ -73,8 +72,8 @@ api/                  stacks-api binary + library (kynos HTTP)
     main.rs           Bootstrap: config, db, migrations, job runner, the API
                       listener and the operator (/metrics) listener
     bin/gen_openapi.rs  Writes the router's 3.1 document (`mise run gen:openapi`)
-    security.rs       Session and token schemes, scopes, Verifier, the
-                      Reader / Writer / Administrator / SessionOnly guards
+    security.rs       The session scheme, Verifier, and the SignedIn /
+                      Administrator guards
     problem.rs        Shared RFC 9457 problems: Internal, TitleNotFound,
                       Upstream, CatalogError; the problem-type BASE
     page.rs           Page<T>, PageParams, opaque keyset cursors
@@ -104,7 +103,7 @@ core/                 stacks-core domain library (no HTTP)
     entity/           SeaORM entities (one per table)
     patch.rs          Patch<T>: merge-patch semantics for nullable columns
     pagination.rs     Slice<T>: one keyset window (the cursor is the API's)
-    auth/             OIDC (openidconnect), sessions, API tokens, AuthService
+    auth/             OIDC (openidconnect), sessions, AuthService
     user/             repo + service + settings + the explicit purge
     media/            id (canonical MediaId / EpisodeId), provider
                       (MetadataProvider + CameoProvider; provider/graphql.rs
@@ -196,11 +195,10 @@ PRD.md                The pre-kynos product draft, superseded by docs/adr/
   description. `gen-openapi` writes the 3.1 document to `web/openapi.json`
   (committed; `mise run check:openapi` fails on drift). Nothing ever edits the
   document by hand or post-processes it.
-- **Auth.** OIDC only, ending in an opaque session cookie; scripts use
-  scoped API tokens. A guard is the handler's first argument: `Reader`
-  (session, or token with `read`), `Writer` (`write`), `Administrator`
-  (an admin's session, or an admin's token with `admin`), `SessionOnly`
-  (credential management). `api/tests/scopes.rs` checks every operation.
+- **Auth.** OIDC only, ending in an opaque session cookie, the only
+  credential. A guard is the handler's first argument: `SignedIn` (any
+  session) or `Administrator` (an admin's). `api/tests/guards.rs` checks
+  every operation.
 - **The backup format is a contract.** A user's data leaves and comes back
   as a `stacks-backup` document whose Rust types are
   `core/src/import_export/backup/format.rs`, documented in
@@ -343,7 +341,7 @@ Per-package shortcuts (`format:api`, `lint:core`, `test:web`, …) exist in
    `#[problem(base = crate::problem::BASE)]`, declaring exactly the statuses
    the operation can send. Add each new problem slug to ADR 0006.
 4. **Handler.** `#[kynos::get("/path", operation_id = "camelCase")]` with a
-   one-line doc summary; the guard first (`Reader`, `Writer`, …), then
+   one-line doc summary; the guard first (`SignedIn` or `Administrator`), then
    `Path`/`Query`/`Inject<…>` extractors, the body last; return
    `Result<Json<T>, YourError>`. No `unwrap`/`expect` (clippy denies them).
 5. **Wire it up.** Mount it in the area's `group()`; a new area adds its
