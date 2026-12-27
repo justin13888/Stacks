@@ -72,14 +72,17 @@ impl DeliveryClient {
 /// How a channel is doing, as this process last saw it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Health {
-    /// Whether the last check or delivery found the server reachable and the
-    /// credentials good. `None` before the first check.
+    /// Whether the server is reachable and lets Stacks send, as far as the
+    /// last check and delivery show. `None` before the first check.
     pub up: Option<bool>,
     pub checked_at: Option<DateTime<Utc>>,
     /// Why it is not up.
     pub error: Option<String>,
     /// Failures in a row.
     pub(super) failures: i32,
+    /// A send was refused for want of credentials. A check sends nothing, so
+    /// one that passes does not show that is over; a delivery does.
+    pub(super) send_refused: bool,
     /// Nothing is sent before this.
     pub(super) held_until: Option<DateTime<Utc>>,
 }

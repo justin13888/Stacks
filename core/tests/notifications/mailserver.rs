@@ -17,6 +17,8 @@ pub struct State {
     pub mail: Vec<(String, String)>,
     /// Answer connections with this instead of the greeting, and hang up.
     pub closed: Option<&'static str>,
+    /// Refuse every mail at `MAIL FROM`, whoever signed in.
+    pub unwelcoming: bool,
     /// Recipients refused, and how.
     pub refused: Vec<(&'static str, &'static str)>,
     /// Take the message, then hang up without saying so.
@@ -81,7 +83,7 @@ async fn serve(socket: TcpStream, state: Arc<Mutex<State>>) -> std::io::Result<(
                 }
             }
             "NOOP" => "250 ok",
-            "MAIL" if !signed_in => "530 sign in first",
+            "MAIL" if !signed_in || state.lock().unwrap().unwelcoming => "530 sign in first",
             "MAIL" => "250 ok",
             "RCPT" => {
                 to = line.split(['<', '>']).nth(1).unwrap_or_default().to_owned();

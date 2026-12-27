@@ -4,6 +4,8 @@
 //! credentials do, and that nothing recorded holds a secret.
 
 mod common;
+#[path = "notifications/failures.rs"]
+mod failures;
 #[path = "notifications/homeserver.rs"]
 mod homeserver;
 #[path = "notifications/mailserver.rs"]
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use homeserver::{Homeserver, error};
+use homeserver::{Bot, Homeserver, error};
 use mailserver::{MailServer, PASSWORD};
 use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait};
 use stacks_core::config::models::{MatrixConfig, NotificationsConfig, SmtpConfig};
@@ -158,7 +160,7 @@ async fn an_alert_goes_to_each_configured_channel_and_the_room_is_reused() {
     assert_eq!(hs.state().rooms[0].membership, "invite");
 
     // A room the bot is no longer in is replaced, once.
-    hs.state().rooms[0].usable = false;
+    hs.state().rooms[0].bot = Bot::Unknown;
     s.raise(ada, 3).await;
     s.raise(ada, 4).await;
     assert_eq!(s.pass().await, 2);
@@ -319,27 +321,6 @@ async fn an_event_raised_twice_is_sent_once() {
     assert_eq!(s.raise(ada, 1).await, 0, "delivered already");
     s.later(TimeDelta::days(1));
     assert_eq!(s.pass().await, 0);
-    assert_eq!(hs.messages().len(), 1);
-}
-
-#[tokio::test]
-async fn a_rate_limit_is_waited_out_as_long_as_it_says() {
-    let hs = Homeserver::start().await;
-    let Some(mut s) = Stacks::new(Some(hs.config()), None).await else {
-        return;
-    };
-    let ada = s.ada().await;
-    s.raise(ada, 1).await;
-    hs.state().send_failing =
-        Some(error(429, "M_LIMIT_EXCEEDED").insert_header("retry-after", "300"));
-    assert_eq!(s.pass().await, 0);
-    hs.state().send_failing = None;
-    let asked = hs.state().requests.len();
-    s.later(TimeDelta::seconds(290));
-    assert_eq!(s.pass().await, 0);
-    assert_eq!(hs.state().requests.len(), asked, "left alone meanwhile");
-    s.later(TimeDelta::seconds(20));
-    assert_eq!(s.pass().await, 1);
     assert_eq!(hs.messages().len(), 1);
 }
 

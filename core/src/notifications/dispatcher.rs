@@ -133,8 +133,9 @@ impl Dispatcher {
         }
         let due = outbox::has_due(&self.db, channel, clock.now()).await?;
         // A channel that was down is checked again even with nothing to
-        // send, so the admin page says when it is back.
-        if !due && health.up != Some(false) {
+        // send, so the admin page says when it is back; not one a check
+        // cannot show to be.
+        if !due && (health.up != Some(false) || health.send_refused) {
             return Ok(0);
         }
         let up = tokio::select! {
@@ -179,6 +180,7 @@ impl Dispatcher {
         let failure = match sent {
             Ok(Ok(())) => {
                 outbox::delivered(&self.db, batch.id, clock.now()).await?;
+                self.recovered(channel, clock.now());
                 metrics::counter!(
                     "stacks_notifications_delivered_total", "channel" => channel.as_str()
                 )
@@ -200,6 +202,10 @@ impl Dispatcher {
         let down = match failure.kind {
             FailureKind::RateLimited | FailureKind::Credentials => {
                 self.hold(channel, clock.now(), &failure);
+                if failure.kind == FailureKind::Credentials {
+                    self.channels
+                        .with_health(channel, |h| h.send_refused = true);
+                }
                 true
             }
             FailureKind::Refused => false,
@@ -209,12 +215,17 @@ impl Dispatcher {
         };
         if down && let Some(until) = self.channels.health(channel).held_until {
             // An outage is not this message's fault: it goes first when the
-            // channel is back. A rate limit may be, so it waits its own turn
-            // out too rather than run into the limit ahead of everyone.
+            // channel is back. A rate limit, or a refusal the check does not
+            // run into, may be, so it waits its own turn out too rather than
+            // fail ahead of everyone each time.
             retry_at = match failure.kind {
-                FailureKind::RateLimited => retry_at.max(until),
+                FailureKind::RateLimited | FailureKind::Credentials => retry_at.max(until),
                 _ => until,
             };
+        }
+        // Whatever else is known, never before the server said.
+        if let Some(asked) = asked_for(&failure) {
+            retry_at = retry_at.max(clock.now() + asked);
         }
         tracing::error!(
             %channel,
@@ -278,22 +289,14 @@ impl Dispatcher {
         }
     }
 
-    /// Check `channel` and record how it is. Returns whether it is up.
+    /// Check `channel` and record how it is. Returns whether it answers and
+    /// takes Stacks' credentials, so whether sending is worth trying. That
+    /// does not end a trouble only sending ran into: see [`Self::recovered`].
     async fn check(&self, channel: ChannelType, now: DateTime<Utc>) -> bool {
         match self.channels.check(channel).await {
             Ok(()) => {
-                let was_down = self.channels.with_health(channel, |h| {
-                    let was_down = h.up == Some(false);
-                    *h = Health {
-                        up: Some(true),
-                        checked_at: Some(now),
-                        ..Default::default()
-                    };
-                    was_down
-                });
-                up_gauge(channel, true);
-                if was_down {
-                    tracing::info!(%channel, "notification channel is back");
+                if !self.channels.health(channel).send_refused {
+                    self.recovered(channel, now);
                 }
                 true
             }
@@ -311,6 +314,23 @@ impl Dispatcher {
         }
     }
 
+    /// Record that `channel` works, and forget the failures before.
+    fn recovered(&self, channel: ChannelType, now: DateTime<Utc>) {
+        let was_down = self.channels.with_health(channel, |h| {
+            let was_down = h.up == Some(false);
+            *h = Health {
+                up: Some(true),
+                checked_at: Some(now),
+                ..Default::default()
+            };
+            was_down
+        });
+        up_gauge(channel, true);
+        if was_down {
+            tracing::info!(%channel, "notification channel is back");
+        }
+    }
+
     /// Leave `channel` alone for as long as its server asked, or for longer
     /// the more often it failed in a row. Returns until when.
     fn hold(
@@ -325,22 +345,24 @@ impl Dispatcher {
             h.checked_at = Some(now);
             h.error = Some(failure.detail.clone());
             h.failures = h.failures.saturating_add(1);
-            let asked = failure
-                .retry_after
-                .or((failure.kind == FailureKind::RateLimited).then_some(UNNAMED_WAIT));
-            let wait = match asked {
-                // Rounded up: never back before the server said.
-                Some(asked) => {
-                    let secs = asked.min(MAX_WAIT).as_millis().div_ceil(1000).max(1);
-                    TimeDelta::seconds(i64::try_from(secs).unwrap_or(i64::MAX))
-                }
-                None => TimeDelta::seconds(backoff_for(h.failures)).min(MAX_HOLD),
-            };
-            let until = now + wait;
+            let until = now
+                + asked_for(failure)
+                    .unwrap_or_else(|| TimeDelta::seconds(backoff_for(h.failures)).min(MAX_HOLD));
             h.held_until = Some(until);
             until
         })
     }
+}
+
+/// How long the server asked to be left alone, up to [`MAX_WAIT`]; `None`
+/// when it did not ask.
+fn asked_for(failure: &DeliveryFailure) -> Option<TimeDelta> {
+    let asked = failure
+        .retry_after
+        .or((failure.kind == FailureKind::RateLimited).then_some(UNNAMED_WAIT))?;
+    // Rounded up: never back before the server said.
+    let secs = asked.min(MAX_WAIT).as_millis().div_ceil(1000).max(1);
+    Some(TimeDelta::seconds(i64::try_from(secs).unwrap_or(i64::MAX)))
 }
 
 fn count_failure(channel: ChannelType, kind: FailureKind) {

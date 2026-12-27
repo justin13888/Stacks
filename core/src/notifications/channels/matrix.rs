@@ -21,6 +21,9 @@ use crate::notifications::error::{DeliveryFailure, FailureKind, SendError};
 /// are a few hundred bytes.
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 
+/// What a membership request asks, for a failure to say.
+const MEMBER: &str = "say who is in a room";
+
 /// Sends notifications as Matrix messages.
 pub struct MatrixChannel {
     client: DeliveryClient,
@@ -96,7 +99,8 @@ struct Room {
 /// Whether a room can still carry a message to the user.
 enum Usable {
     Yes,
-    /// The user is not in it: they left, or never got the invitation.
+    /// The user is not in it: they left, or never got the invitation. The
+    /// bot may not be either: one that left still reads who was in it then.
     Invite,
     /// The bot is not in it, or it is gone.
     No,
@@ -189,10 +193,7 @@ impl MatrixChannel {
             };
             let usable = match self.usable(&room_id, matrix_id).await? {
                 Usable::Yes => true,
-                Usable::Invite => {
-                    self.invite(&room_id, matrix_id).await?;
-                    true
-                }
+                Usable::Invite => self.invite(&room_id, &bot, matrix_id).await?,
                 Usable::No => false,
             };
             if usable {
@@ -267,13 +268,7 @@ impl MatrixChannel {
 
     /// Whether the bot can write to the user in `room_id`.
     async fn usable(&self, room_id: &str, matrix_id: &str) -> Result<Usable, DeliveryFailure> {
-        let answer = self
-            .call(
-                Method::GET,
-                &["rooms", room_id, "state", "m.room.member", matrix_id],
-                None,
-            )
-            .await?;
+        let answer = self.member(room_id, matrix_id).await?;
         if answer.is(StatusCode::FORBIDDEN) {
             return Ok(Usable::No);
         }
@@ -284,7 +279,7 @@ impl MatrixChannel {
         if answer.is(StatusCode::NOT_FOUND) {
             return Ok(Usable::No);
         }
-        let membership = answer.string("say who is in a room", "membership")?;
+        let membership = answer.string(MEMBER, "membership")?;
         Ok(match membership.as_str() {
             "join" | "invite" => Usable::Yes,
             "ban" => Usable::No,
@@ -292,15 +287,40 @@ impl MatrixChannel {
         })
     }
 
-    async fn invite(&self, room_id: &str, matrix_id: &str) -> Result<(), DeliveryFailure> {
+    /// Invite the user to `room_id`. Returns whether the room can be used:
+    /// `false` when the bot is not in it any more. A refusal while it is, as
+    /// for a user who takes no invitations, is a failure instead: another
+    /// room would be refused the same.
+    async fn invite(
+        &self,
+        room_id: &str,
+        bot: &str,
+        matrix_id: &str,
+    ) -> Result<bool, DeliveryFailure> {
+        let answer = self
+            .call(
+                Method::POST,
+                &["rooms", room_id, "invite"],
+                Some(json!({ "user_id": matrix_id })),
+            )
+            .await?;
+        if gone(&answer) {
+            let own = self.member(room_id, bot).await?;
+            if gone(&own) || own.string(MEMBER, "membership")? != "join" {
+                return Ok(false);
+            }
+        }
+        answer.accepted("invite a user").map(|_| true)
+    }
+
+    /// Ask for the membership of `matrix_id` in `room_id`.
+    async fn member(&self, room_id: &str, matrix_id: &str) -> Result<Answer, DeliveryFailure> {
         self.call(
-            Method::POST,
-            &["rooms", room_id, "invite"],
-            Some(json!({ "user_id": matrix_id })),
+            Method::GET,
+            &["rooms", room_id, "state", "m.room.member", matrix_id],
+            None,
         )
-        .await?
-        .accepted("invite a user")
-        .map(|_| ())
+        .await
     }
 
     /// One client-server API request. Each of `path` is one path segment,
@@ -358,7 +378,7 @@ impl MatrixChannel {
     }
 }
 
-/// Whether a refused send says the room is no use to the bot any more.
+/// Whether a refused request says the room is no use to the bot any more.
 fn gone(answer: &Answer) -> bool {
     answer.is(StatusCode::FORBIDDEN) || answer.is(StatusCode::NOT_FOUND)
 }

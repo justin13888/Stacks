@@ -20,10 +20,20 @@ pub struct Room {
     /// The user invited, and their membership.
     pub user: String,
     pub membership: &'static str,
-    /// Whether the bot is still in it.
-    pub usable: bool,
+    pub bot: Bot,
     /// Transaction id and text of each message, in order.
     pub messages: Vec<(String, String)>,
+}
+
+/// Where the bot stands in a room.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Bot {
+    Joined,
+    /// Removed: it still reads the state as it was then, and does nothing
+    /// else.
+    Left,
+    /// The homeserver knows nothing of it there.
+    Unknown,
 }
 
 #[derive(Default)]
@@ -33,6 +43,8 @@ pub struct State {
     pub failing: Option<ResponseTemplate>,
     /// Sends (not other requests) are answered with this, when set.
     pub send_failing: Option<ResponseTemplate>,
+    /// Nobody can be invited to a room that is already open.
+    pub invites_refused: bool,
     /// Take a message, but answer only after this long.
     pub slow_send: Option<Duration>,
     pub requests: Vec<String>,
@@ -123,7 +135,7 @@ fn answer(state: &mut State, path: &[&str], body: &Value) -> ResponseTemplate {
                 alias,
                 user: body["invite"][0].as_str().unwrap().to_owned(),
                 membership: "invite",
-                usable: true,
+                bot: Bot::Joined,
                 messages: Vec::new(),
             });
             ok(json!({ "room_id": id }))
@@ -140,13 +152,21 @@ fn answer(state: &mut State, path: &[&str], body: &Value) -> ResponseTemplate {
         }
         ["rooms", id, rest @ ..] => {
             let send_failing = state.send_failing.clone();
-            let Some(room) = state.rooms.iter_mut().find(|r| r.id == *id && r.usable) else {
+            let invites_refused = state.invites_refused;
+            let known = |r: &&mut Room| r.id == *id && r.bot != Bot::Unknown;
+            let Some(room) = state.rooms.iter_mut().find(known) else {
                 return error(403, "M_FORBIDDEN");
             };
             match rest {
+                ["state", "m.room.member", BOT] => {
+                    let joined = room.bot == Bot::Joined;
+                    ok(json!({ "membership": if joined { "join" } else { "leave" } }))
+                }
                 ["state", "m.room.member", user] if *user == room.user => {
                     ok(json!({ "membership": room.membership }))
                 }
+                _ if room.bot == Bot::Left => error(403, "M_FORBIDDEN"),
+                ["invite"] if invites_refused => error(403, "M_FORBIDDEN"),
                 ["invite"] => {
                     room.membership = "invite";
                     ok(json!({}))
