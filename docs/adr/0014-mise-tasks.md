@@ -61,5 +61,7 @@ source of truth for every command and the tools they need:
   (`mise trust`). Without mise the git hooks fail.
 - Dependabot does not update `mise.toml`, so its pins are bumped by hand.
   The GitHub Actions ecosystem still covers `jdx/mise-action` itself.
-- `scripts/check-compose` reads the `e2e:down` command from
-  `mise run --dry-run e2e:down`, as it read `just --dry-run` before.
+- `scripts/check-compose` reads the `e2e:down` command from `mise.toml` with
+  `mise config get` and fills in its `{{vars.*}}` itself. The command
+  `mise run --dry-run` prints is for display: mise shortens it in some
+  environments (#187).
