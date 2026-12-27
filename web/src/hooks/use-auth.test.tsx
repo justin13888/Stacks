@@ -87,6 +87,22 @@ describe("sign-in", () => {
     expect(bodies).toEqual([{ code: "abc", state: "xyz" }]);
   });
 
+  test("the callback passes on the issuer that answered", async () => {
+    const bodies: unknown[] = [];
+    mockApi(async (request) => {
+      if (route(request) !== "POST /api/v1/sessions") return problem(401);
+      bodies.push(await request.json());
+      return problem(400, "sign-in-failed");
+    });
+    renderApp(
+      "/auth/callback?code=named&state=xyz&iss=https%3A%2F%2Fidp.example",
+    );
+    await screen.findByRole("alert");
+    expect(bodies).toEqual([
+      { code: "named", state: "xyz", iss: "https://idp.example" },
+    ]);
+  });
+
   test("the same code is never spent twice", async () => {
     const api = mockApi(() => json(makeSession(), 201));
     const [a, b] = await Promise.all([

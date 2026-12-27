@@ -1,28 +1,23 @@
-//! The caller's own account: profile, preferences and API tokens.
+//! The caller's own account: profile and preferences.
 
-use std::sync::Arc;
-
-use kynos::extract::link::Link;
 use kynos::prelude::*;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
-use stacks_core::auth::{AuthError, AuthService};
-use stacks_core::entity::enums::{Role as CoreRole, Scope};
-use stacks_core::entity::{api_token, user};
+use stacks_core::entity::enums::Role as CoreRole;
+use stacks_core::entity::user;
 use stacks_core::user::settings as core_settings;
 use stacks_core::user::{UserError, UserService, UserSettings};
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
-use crate::security::{Caller, Reader, SessionOnly, Writer};
+use crate::security::SignedIn;
 
 /// The caller's account.
 #[derive(Tag)]
 #[tag(
     name = "account",
-    description = "The caller's profile, preferences and API tokens."
+    description = "The caller's profile and preferences."
 )]
 pub struct Account;
 
@@ -229,8 +224,7 @@ pub enum UpdateUserError {
 
 /// Read the caller's account.
 #[kynos::get("/me", operation_id = "getMe")]
-async fn get_me(Auth(caller): Reader) -> Json<User> {
-    let caller = Caller::from(caller);
+async fn get_me(Auth(caller): SignedIn) -> Json<User> {
     Json(User::from(&caller.user))
 }
 
@@ -240,11 +234,10 @@ async fn get_me(Auth(caller): Reader) -> Json<User> {
 /// member by member.
 #[kynos::patch("/me", operation_id = "updateMe")]
 async fn update_me(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Inject(db): Inject<DatabaseConnection>,
     Json(patch): Json<UserPatch>,
 ) -> Result<Json<User>, UpdateUserError> {
-    let caller = Caller::from(caller);
     let users = UserService::new(db);
     let map = |e: UserError| match e {
         UserError::EmptyDisplayName => UpdateUserError::InvalidDisplayName,
@@ -269,233 +262,8 @@ async fn update_me(
     Ok(Json(User::from(&user)))
 }
 
-// ---------------------------------------------------------------- API tokens
-
-/// A scope an API token can be granted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TokenScope {
-    /// Read the owner's data.
-    Read,
-    /// Change the owner's data.
-    Write,
-    /// Administer the deployment (administrators only).
-    Admin,
-}
-
-impl From<TokenScope> for Scope {
-    fn from(s: TokenScope) -> Self {
-        match s {
-            TokenScope::Read => Self::Read,
-            TokenScope::Write => Self::Write,
-            TokenScope::Admin => Self::Admin,
-        }
-    }
-}
-
-fn token_scope(raw: &str) -> Option<TokenScope> {
-    match Scope::parse(raw)? {
-        Scope::Read => Some(TokenScope::Read),
-        Scope::Write => Some(TokenScope::Write),
-        Scope::Admin => Some(TokenScope::Admin),
-    }
-}
-
-/// An API token, without its secret.
-#[derive(Clone, Debug, Schema, Serialize, Deserialize)]
-pub struct ApiToken {
-    pub id: Uuid,
-    pub name: String,
-    /// The first characters of the token, to recognise it by.
-    pub prefix: String,
-    pub scopes: Vec<TokenScope>,
-    pub created_at: jiff::Timestamp,
-    /// `null` for a token that never expires.
-    pub expires_at: Option<jiff::Timestamp>,
-    /// `null` until first used.
-    pub last_used_at: Option<jiff::Timestamp>,
-}
-
-impl From<&api_token::Model> for ApiToken {
-    fn from(t: &api_token::Model) -> Self {
-        Self {
-            id: t.id,
-            name: t.name.clone(),
-            prefix: t.token_prefix.clone(),
-            scopes: t.scopes.iter().filter_map(|s| token_scope(s)).collect(),
-            created_at: crate::temporal::timestamp(t.created_at),
-            expires_at: t.expires_at.map(crate::temporal::timestamp),
-            last_used_at: t.last_used_at.map(crate::temporal::timestamp),
-        }
-    }
-}
-
-/// A token to create.
-#[derive(Debug, Schema, Serialize, Deserialize)]
-pub struct NewApiToken {
-    /// What the token is for.
-    #[schema(min_length = 1, max_length = 100)]
-    pub name: String,
-    /// At least one scope.
-    #[schema(min_items = 1)]
-    pub scopes: Vec<TokenScope>,
-    /// When the token stops working; `null` or absent for never.
-    pub expires_at: Option<jiff::Timestamp>,
-}
-
-/// A token just created, with its secret.
-#[derive(Debug, Schema, Serialize, Deserialize)]
-pub struct CreatedApiToken {
-    pub token: ApiToken,
-    /// The secret, shown this once and never again. Send it as
-    /// `Authorization: Bearer <secret>`.
-    pub secret: String,
-}
-
-/// What `/me/api-tokens/{id}` captures.
-#[derive(Debug, Schema, PathParams)]
-pub struct TokenPath {
-    pub id: Uuid,
-}
-
-/// What listing tokens can fail with.
-#[derive(Debug, thiserror::Error, ApiError)]
-pub enum ListTokensError {
-    #[error(transparent)]
-    #[problem(transparent)]
-    InvalidCursor(#[from] InvalidCursor),
-    #[error(transparent)]
-    #[problem(transparent)]
-    Internal(#[from] Internal),
-}
-
-/// No token of the caller's has that id.
-#[derive(Debug, thiserror::Error, ApiError)]
-#[error("no API token of yours has that id")]
-#[problem(base = crate::problem::BASE, status = 404, title = "API token not found")]
-pub struct ApiTokenNotFound;
-
-/// What reading or revoking one token can fail with.
-#[derive(Debug, thiserror::Error, ApiError)]
-pub enum TokenError {
-    #[error(transparent)]
-    #[problem(transparent)]
-    NotFound(#[from] ApiTokenNotFound),
-    #[error(transparent)]
-    #[problem(transparent)]
-    Internal(#[from] Internal),
-}
-
-/// What creating a token can fail with.
-#[derive(Debug, thiserror::Error, ApiError)]
-#[problem(base = crate::problem::BASE)]
-pub enum CreateTokenError {
-    #[error("{0}")]
-    #[problem(status = 422, title = "Invalid API token")]
-    InvalidApiToken(String),
-    #[error("only an administrator can grant the admin scope")]
-    #[problem(status = 422, title = "Scope not permitted")]
-    ScopeNotPermitted,
-    #[error(transparent)]
-    #[problem(transparent)]
-    Internal(#[from] Internal),
-}
-
-/// List the caller's live API tokens, newest first.
-#[kynos::get("/me/api-tokens", operation_id = "listApiTokens")]
-async fn list_api_tokens(
-    Auth(caller): Reader,
-    Query(params): Query<PageParams>,
-    Inject(auth): Inject<Arc<AuthService>>,
-) -> Result<Json<Page<ApiToken>>, ListTokensError> {
-    let caller = Caller::from(caller);
-    let tokens = auth
-        .list_api_tokens(caller.id())
-        .await
-        .map_err(Internal::log)?;
-    let page = page::by_id_desc(tokens, |t| t.id, &params)?;
-    Ok(Json(page.map(|t| ApiToken::from(&t))))
-}
-
-/// Read one of the caller's API tokens.
-#[kynos::get("/me/api-tokens/{id}", operation_id = "getApiToken")]
-async fn get_api_token(
-    Auth(caller): Reader,
-    Path(path): Path<TokenPath>,
-    Inject(auth): Inject<Arc<AuthService>>,
-) -> Result<Json<ApiToken>, TokenError> {
-    let caller = Caller::from(caller);
-    let tokens = auth
-        .list_api_tokens(caller.id())
-        .await
-        .map_err(Internal::log)?;
-    tokens
-        .iter()
-        .find(|t| t.id == path.id)
-        .map(|t| Json(ApiToken::from(t)))
-        .ok_or_else(|| ApiTokenNotFound.into())
-}
-
-/// Create an API token.
-///
-/// The secret is in the response and nowhere else, ever. Only a signed-in
-/// browser can create a token, so a leaked token cannot mint another.
-#[kynos::post("/me/api-tokens", operation_id = "createApiToken")]
-async fn create_api_token(
-    Auth(caller): SessionOnly,
-    token_link: Link<get_api_token>,
-    Inject(auth): Inject<Arc<AuthService>>,
-    Json(body): Json<NewApiToken>,
-) -> Result<Created<Json<CreatedApiToken>>, CreateTokenError> {
-    let scopes: Vec<Scope> = body.scopes.iter().map(|s| Scope::from(*s)).collect();
-    let (token, secret) = auth
-        .create_api_token(
-            &caller.user,
-            &body.name,
-            &scopes,
-            body.expires_at.map(crate::temporal::instant),
-        )
-        .await
-        .map_err(|e| match e {
-            AuthError::InvalidRequest(why) => CreateTokenError::InvalidApiToken(why),
-            AuthError::ScopeNotPermitted(_) => CreateTokenError::ScopeNotPermitted,
-            other => Internal::log(other).into(),
-        })?;
-    let location = token_link.uri(TokenPath { id: token.id });
-    Ok(Created::at(
-        location,
-        Json(CreatedApiToken {
-            token: ApiToken::from(&token),
-            secret,
-        }),
-    ))
-}
-
-/// Revoke an API token. It stops working at once.
-#[kynos::delete("/me/api-tokens/{id}", operation_id = "revokeApiToken")]
-async fn revoke_api_token(
-    Auth(caller): SessionOnly,
-    Path(path): Path<TokenPath>,
-    Inject(auth): Inject<Arc<AuthService>>,
-) -> Result<NoContent, TokenError> {
-    let revoked = auth
-        .revoke_api_token(caller.user.id, path.id)
-        .await
-        .map_err(Internal::log)?;
-    if revoked {
-        Ok(NoContent)
-    } else {
-        Err(ApiTokenNotFound.into())
-    }
-}
-
 pub(crate) fn group() -> Group<App> {
-    Group::new("/").tag::<Account>().mount(kynos::routes![
-        get_me,
-        update_me,
-        list_api_tokens,
-        get_api_token,
-        create_api_token,
-        revoke_api_token,
-    ])
+    Group::new("/")
+        .tag::<Account>()
+        .mount(kynos::routes![get_me, update_me,])
 }

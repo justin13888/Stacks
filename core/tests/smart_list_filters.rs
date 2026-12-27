@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use stacks_core::entity::enums::EntryStatus;
 use stacks_core::entity::list;
 use stacks_core::import_export::backup::{
-    self, Backup, ExportOptions, RestoreError, RestoreMode, RestoreOptions, RestoreReport,
+    self, Backup, RestoreError, RestoreMode, RestoreOptions, RestoreReport,
 };
 use stacks_core::library::{EntryPatch, LibraryService};
 use stacks_core::lists::service::{CreateListRequest, ListService};
@@ -48,12 +48,7 @@ async fn store_raw(db: &DatabaseConnection, list: &list::Model, filter: Value) {
 }
 
 async fn export(db: &DatabaseConnection, user: Uuid) -> Backup {
-    let options = ExportOptions {
-        include_secrets: false,
-    };
-    backup::export_backup(db, user, options)
-        .await
-        .expect("export")
+    backup::export_backup(db, user).await.expect("export")
 }
 
 async fn restore(

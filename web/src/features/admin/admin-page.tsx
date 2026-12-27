@@ -17,13 +17,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { formatInstant } from "@/lib/format";
+import { NotificationDelivery } from "./notifications";
 import { Users } from "./users";
 
 const PAGE = 50;
 
 export const JOB_TYPE_LABELS: Record<JobType, string> = {
   import: "Import",
-  notification: "Notification",
   metadata_refresh: "Metadata refresh",
 };
 
@@ -34,21 +34,28 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   failed: "Failed",
 };
 
-/** `/admin`: accounts and the background job queue. */
+/** `/admin`: accounts, the background job queue, and notification delivery. */
 export function AdminPage({ selfId }: { selfId: string }) {
   return (
     <>
-      <PageHeader title="Admin" description="Accounts and background jobs." />
+      <PageHeader
+        title="Admin"
+        description="Accounts, background jobs and notifications."
+      />
       <Tabs defaultValue="users">
         <TabsList>
           <TabsTrigger value="users">Users</TabsTrigger>
           <TabsTrigger value="jobs">Jobs</TabsTrigger>
+          <TabsTrigger value="notifications">Notifications</TabsTrigger>
         </TabsList>
         <TabsContent value="users">
           <Users selfId={selfId} />
         </TabsContent>
         <TabsContent value="jobs">
           <Jobs />
+        </TabsContent>
+        <TabsContent value="notifications">
+          <NotificationDelivery />
         </TabsContent>
       </Tabs>
     </>

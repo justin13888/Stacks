@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::catalog::{TitlePath, TitleSummary, snapshot_summaries};
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::{Internal, TitleNotFound};
-use crate::security::{Caller, Reader, Writer};
+use crate::security::SignedIn;
 
 /// The caller's blocklist.
 #[derive(Tag)]
@@ -57,11 +57,10 @@ pub enum BlockTitleError {
 /// List the caller's blocked titles, most recently blocked first.
 #[kynos::get("/blocklist", operation_id = "listBlocked")]
 async fn list_blocked(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<PageParams>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<Json<Page<BlockedTitle>>, ListBlockedError> {
-    let caller = Caller::from(caller);
     let blocked = BlocklistService::new(db.clone())
         .list_blocked_media(caller.id())
         .await
@@ -90,12 +89,11 @@ async fn list_blocked(
 /// as a placeholder and filled in later.
 #[kynos::put("/blocklist/{ref}", operation_id = "blockTitle")]
 async fn block_title(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<TitlePath>,
     Inject(db): Inject<DatabaseConnection>,
     Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
 ) -> Result<NoContent, BlockTitleError> {
-    let caller = Caller::from(caller);
     let title = MediaService::new(db.clone(), metadata)
         .ensure_in_catalog(path.reference.media_id())
         .await
@@ -116,11 +114,10 @@ async fn block_title(
 /// Unblocking a title that is not blocked changes nothing.
 #[kynos::delete("/blocklist/{ref}", operation_id = "unblockTitle")]
 async fn unblock_title(
-    Auth(caller): Writer,
+    Auth(caller): SignedIn,
     Path(path): Path<TitlePath>,
     Inject(db): Inject<DatabaseConnection>,
 ) -> Result<NoContent, Internal> {
-    let caller = Caller::from(caller);
     // A title Stacks never stored cannot be blocked.
     if let Some(title) = catalog::find_by_ref(&db, path.reference.media_id()).await? {
         BlocklistService::new(db)

@@ -228,7 +228,7 @@ async fn a_title_falls_back_to_its_snapshot_when_the_provider_fails() {
 
     let live: TitleDetail = client
         .get(&format!("/api/v1/titles/{BREAKING_BAD}"))
-        .bearer(&ada.read)
+        .session(&ada)
         .send()
         .await
         .assert_status(StatusCode::OK)
@@ -551,7 +551,7 @@ async fn catalog_reads_cover_every_declared_response() {
     env.metadata.set_all_down(None);
 
     // A failing database is a 500 on every read, even with providers up.
-    let degraded = env.degraded_client(support::db::Credential::Session).await;
+    let degraded = env.degraded_client().await;
     for read in [
         "/api/v1/search?q=x".to_owned(),
         format!("/api/v1/titles/{FIGHT_CLUB}"),

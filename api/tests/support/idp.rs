@@ -4,6 +4,10 @@
 //! endpoint with an RS256 id_token. The token endpoint checks the PKCE
 //! verifier against the challenge the authorization URL carried, so a test
 //! that drives the real sign-in exercises PKCE end to end.
+//!
+//! [`strict`] is a second provider, which enforces FAPI 2.0.
+
+pub mod strict;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -11,12 +15,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{Duration, Utc};
 use openidconnect::core::{
-    CoreIdToken, CoreIdTokenClaims, CoreJsonWebKeySet, CoreJwsSigningAlgorithm,
-    CoreRsaPrivateSigningKey,
+    CoreGenderClaim, CoreJsonWebKey, CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm,
+    CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey,
 };
 use openidconnect::{
-    Audience, EmptyAdditionalClaims, EndUserEmail, EndUserUsername, IssuerUrl, JsonWebKeyId, Nonce,
-    PrivateSigningKey, StandardClaims, SubjectIdentifier,
+    AdditionalClaims, Audience, EndUserEmail, EndUserUsername, IdToken, IdTokenClaims, IssuerUrl,
+    JsonWebKeyId, Nonce, PrivateSigningKey, StandardClaims, SubjectIdentifier,
 };
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use sha2::Digest;
@@ -49,6 +53,18 @@ fn signing_key(slot: usize) -> CoreRsaPrivateSigningKey {
         .expect("a signing key")
 }
 
+/// The id_token claim a user's Matrix ID is in.
+pub const MATRIX_ID_CLAIM: &str = "matrix_id";
+
+/// The claims beyond OpenID Connect's own: [`MATRIX_ID_CLAIM`].
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct MappedClaims {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matrix_id: Option<String>,
+}
+
+impl AdditionalClaims for MappedClaims {}
+
 /// What the next id_token the provider issues says, and how it is signed.
 #[derive(Clone, Debug)]
 pub struct NextLogin {
@@ -57,6 +73,8 @@ pub struct NextLogin {
     /// The `email_verified` claim; `None` leaves it out.
     pub email_verified: Option<bool>,
     pub username: Option<String>,
+    /// The [`MATRIX_ID_CLAIM`] claim; `None` leaves it out.
+    pub matrix_id: Option<String>,
     /// Sign with a key the JWKS does not publish.
     pub foreign_key: bool,
     /// Issue it for another client.
@@ -74,6 +92,7 @@ impl NextLogin {
             email: Some(format!("{subject}@example.test")),
             email_verified: Some(true),
             username: Some(subject.to_owned()),
+            matrix_id: None,
             foreign_key: false,
             wrong_audience: false,
             nonce_override: None,
@@ -127,46 +146,62 @@ impl Respond for TokenEndpoint {
         {
             return invalid_grant();
         }
-        let audience = if next.wrong_audience {
-            "someone-else"
-        } else {
-            CLIENT_ID
-        };
-        let mut standard = StandardClaims::new(SubjectIdentifier::new(next.subject.clone()));
-        if let Some(email) = &next.email {
-            standard = standard.set_email(Some(EndUserEmail::new(email.clone())));
-        }
-        standard = standard.set_email_verified(next.email_verified);
-        if let Some(username) = &next.username {
-            standard =
-                standard.set_preferred_username(Some(EndUserUsername::new(username.clone())));
-        }
-        let nonce = next.nonce_override.clone().unwrap_or(pending.nonce);
-        let claims = CoreIdTokenClaims::new(
-            IssuerUrl::new(self.issuer.clone()).expect("issuer"),
-            vec![Audience::new(audience.to_owned())],
-            Utc::now() + Duration::minutes(5),
-            Utc::now(),
-            standard,
-            EmptyAdditionalClaims {},
-        )
-        .set_nonce(Some(Nonce::new(nonce)));
-        let key = signing_key(usize::from(next.foreign_key));
-        let token = CoreIdToken::new(
-            claims,
-            &key,
-            CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
-            None,
-            None,
-        )
-        .expect("an id_token");
         ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "access_token": "an-access-token",
             "token_type": "Bearer",
             "expires_in": 300,
-            "id_token": token.to_string(),
+            "id_token": rs256_id_token(&self.issuer, pending.nonce, &next),
         }))
     }
+}
+
+/// The id_token for `next`, signed with RS256.
+fn rs256_id_token(issuer: &str, nonce: String, next: &NextLogin) -> String {
+    let key = signing_key(usize::from(next.foreign_key));
+    let alg = CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256;
+    id_token(issuer, nonce, next, &key, alg)
+}
+
+/// The id_token for `next`, bound to the request's `nonce` and signed with
+/// `key`.
+fn id_token<K>(
+    issuer: &str,
+    nonce: String,
+    next: &NextLogin,
+    key: &K,
+    alg: CoreJwsSigningAlgorithm,
+) -> String
+where
+    K: PrivateSigningKey<VerificationKey = CoreJsonWebKey>,
+{
+    let audience = if next.wrong_audience {
+        "someone-else"
+    } else {
+        CLIENT_ID
+    };
+    let mut standard = StandardClaims::new(SubjectIdentifier::new(next.subject.clone()));
+    if let Some(email) = &next.email {
+        standard = standard.set_email(Some(EndUserEmail::new(email.clone())));
+    }
+    standard = standard.set_email_verified(next.email_verified);
+    if let Some(username) = &next.username {
+        standard = standard.set_preferred_username(Some(EndUserUsername::new(username.clone())));
+    }
+    let nonce = next.nonce_override.clone().unwrap_or(nonce);
+    let claims = IdTokenClaims::<_, CoreGenderClaim>::new(
+        IssuerUrl::new(issuer.to_owned()).expect("issuer"),
+        vec![Audience::new(audience.to_owned())],
+        Utc::now() + Duration::minutes(5),
+        Utc::now(),
+        standard,
+        MappedClaims {
+            matrix_id: next.matrix_id.clone(),
+        },
+    )
+    .set_nonce(Some(Nonce::new(nonce)));
+    IdToken::<_, _, CoreJweContentEncryptionAlgorithm, _>::new(claims, key, alg, None, None)
+        .expect("an id_token")
+        .to_string()
 }
 
 fn invalid_grant() -> ResponseTemplate {

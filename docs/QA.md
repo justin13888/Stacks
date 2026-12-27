@@ -49,7 +49,13 @@ What it covers, in order:
    Backup & export, Import, Trash, Blocklist, Admin, and the search palette.
    Written to `e2e/artifacts/screenshots/{light,dark}/`; CI uploads them as
    the `e2e-screenshots` artifact.
-3. **Outage drills** (`tests/drills.spec.ts`):
+3. **Import** (`tests/import.spec.ts`): as `friend@stacks.local`, upload a
+   TMDB list; take the file's side of a status conflict, give the row TMDB
+   doesn't know a title, acknowledge an unknown field, and reload: the choices
+   are kept and the library is unchanged. Then adopt, and compare the library.
+   A second test pastes a MyDramaList list, chooses what its "Not Interested"
+   titles become, marks a completed title watched, and adopts it.
+4. **Outage drills** (`tests/drills.spec.ts`):
    - *TMDB down* (every TMDB call answers 500): the library lists every title,
      the title page renders from its snapshot with the stale banner and the
      episode progress, Stats renders, Discover shows per-rail errors under a
@@ -106,11 +112,9 @@ curl -s http://127.0.0.1:8095/readyz      # {"status":"ready",...}
       to Dex; `dev@stacks.local` / `password` lands on Up Next.
 - [ ] Reloading keeps you signed in; Settings → Sessions lists this browser.
 - [ ] The Admin link is there (you are in `WW_ADMIN_EMAILS`).
-- [ ] Settings → API tokens: create a `read` token; it is shown once;
-      `curl -H "Authorization: Bearer stk_…" http://127.0.0.1:8095/api/v1/library`
-      answers 200, and a write with it,
-      `curl -X PUT -H "Authorization: Bearer stk_…" -H "Content-Type: application/json" -d '{"status":"planning"}' http://127.0.0.1:8095/api/v1/library/tmdb:movie:550`,
-      answers 403 `insufficient-scope`; revoke it and the `GET` answers 401.
+- [ ] A bearer token is no credential:
+      `curl -i -H "Authorization: Bearer stk_x" http://127.0.0.1:8095/api/v1/library`
+      answers 401.
 - [ ] Sign out from the account menu: back to sign-in, and the old cookie no
       longer works.
 
@@ -137,9 +141,21 @@ curl -s http://127.0.0.1:8095/readyz      # {"status":"ready",...}
 
 ### Imports, backups and restore
 
-- [ ] Settings → Import: a MyAnimeList XML export imports, low-confidence
-      matches appear under "Worth a check" and can be resolved.
-- [ ] A TMDB JSON export imports.
+- [ ] Settings → Import: upload a MyAnimeList XML export of titles you partly
+      have. It shows a plan, and the library and History stay as they were.
+- [ ] Each row says how it was matched; matches by name are under "worth a
+      check", and "Wrong title?" picks another.
+- [ ] Where the file and the library differ, the library's value is used;
+      switch one field, one row, then every row. Reload: the choices stay.
+- [ ] A title in the trash is left there until you choose "Restore it".
+- [ ] Set the rows without a title aside, acknowledge the unexpected parts, and
+      adopt: the library matches the plan.
+- [ ] Upload it again, change one of its titles in another tab, and adopt:
+      nothing is applied, and that row is marked "Compared again".
+- [ ] In Firefox and in Chrome, copy your whole MyDramaList page and paste it:
+      every title is matched, asked about or reported, and a second paste of
+      it adopts with nothing left to add.
+- [ ] A TMDB JSON export imports; discarding one changes nothing.
 - [ ] Settings → Backup & export: download the Stacks backup and the CSV.
 - [ ] Sign in as `friend@stacks.local`, preview and restore the backup: the
       library, runs, plays, lists (in order) and tags match the first account.
@@ -170,9 +186,14 @@ curl -s http://127.0.0.1:8095/readyz      # {"status":"ready",...}
 
 ### Notifications
 
-- [ ] Settings → Notifications: add a webhook channel (e.g. a
-      <https://webhook.site> URL), subscribe it to "An import finished", run an
-      import, and see the delivery arrive.
+- [ ] With neither channel configured, Settings → Notifications says so and
+      offers nothing.
+- [ ] Configure Matrix, email or both (docs/DEPLOY.md, "Notifications") and
+      sign in again: the page shows your address on each. Switch "An import is
+      ready" on, upload an import, and see the message arrive.
+- [ ] Stop the mail server or homeserver and run two imports: Admin →
+      Notifications says the channel is not working and two are waiting.
+      Start it again: one message arrives, about both.
 
 ## Starting over
 

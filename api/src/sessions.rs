@@ -22,7 +22,7 @@ use crate::account::User;
 use crate::app::{App, Settings};
 use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
-use crate::security::{Caller, Reader, SESSION_COOKIE, SessionOnly};
+use crate::security::{SESSION_COOKIE, SignedIn};
 
 /// Signing in and out.
 #[derive(Tag)]
@@ -35,8 +35,9 @@ pub struct Sessions;
 /// Where to send the browser to sign in.
 #[derive(Debug, Schema, Serialize, Deserialize)]
 pub struct OidcAuthorization {
-    /// The identity provider's authorization URL, carrying this request's
-    /// `state`, nonce and PKCE challenge.
+    /// The identity provider's authorization URL. It carries this request's
+    /// `state`, nonce and PKCE challenge, or only a reference to them when
+    /// Stacks signs in with a client key.
     pub authorization_url: String,
 }
 
@@ -49,6 +50,11 @@ pub struct NewSession {
     /// The `state` the authorization request carried.
     #[schema(min_length = 1, max_length = 512)]
     pub state: String,
+    /// The `iss` the redirect carried, when it did: the issuer that answered
+    /// (RFC 9207). Another issuer's is refused, and so is a missing one when
+    /// Stacks signs in with a client key.
+    #[schema(min_length = 1, max_length = 2048)]
+    pub iss: Option<String>,
 }
 
 /// A signed-in browser.
@@ -117,8 +123,8 @@ pub enum BeginSignInError {
 #[problem(base = crate::problem::BASE)]
 pub enum SignInError {
     /// The `state` is unknown, expired or used, or not the one this
-    /// browser's `stacks_login` cookie carries; the provider refused the
-    /// code; or the id_token failed verification. Start a new sign-in.
+    /// browser's `stacks_login` cookie carries; the `iss` is another
+    /// issuer's; the provider refused the code; or the id_token failed verification. Start a new sign-in.
     #[error("the sign-in could not be completed; start again")]
     #[problem(status = 400, title = "Sign-in failed")]
     SignInFailed,
@@ -140,14 +146,12 @@ impl From<AuthError> for SignInError {
                 tracing::info!(reason = %why, "sign-in rejected");
                 Self::SignInFailed
             }
-            AuthError::IdentityProvider(why) => {
+            AuthError::IdentityProvider(why) | AuthError::UnsupportedProvider(why) => {
                 tracing::warn!(reason = %why, "identity provider unavailable");
                 Self::IdentityProviderUnavailable
             }
             AuthError::Deactivated => Self::AccountDeactivated,
-            AuthError::InvalidRequest(_) | AuthError::ScopeNotPermitted(_) => {
-                Internal::log(e).into()
-            }
+            AuthError::InvalidRequest(_) => Internal::log(e).into(),
             AuthError::Db(e) => Internal::from(e).into(),
         }
     }
@@ -225,17 +229,17 @@ fn login_removal_cookie(settings: &Settings) -> Cookie {
 /// Start signing in.
 ///
 /// Returns the identity provider's authorization URL; send the browser there.
-/// The provider redirects back to the web app with a `code` and `state` for
-/// `createSession`. The response also sets the httpOnly `stacks_login`
-/// cookie, which ties the sign-in to this browser: `createSession` must be
-/// called from the same one.
+/// The provider redirects back to the web app with a `code`, a `state` and
+/// perhaps an `iss` for `createSession`. The response also sets the httpOnly
+/// `stacks_login` cookie, which ties the sign-in to this browser:
+/// `createSession` must be called from the same one.
 #[kynos::post("/auth/oidc/authorizations", operation_id = "createOidcAuthorization")]
 async fn create_oidc_authorization(
     Inject(auth): Inject<Arc<AuthService>>,
     Inject(settings): Inject<Arc<Settings>>,
 ) -> Result<WithHeaders<Json<OidcAuthorization>, SetCookieHeaders>, BeginSignInError> {
     let started = auth.begin_login().await.map_err(|e| match e {
-        AuthError::IdentityProvider(why) => {
+        AuthError::IdentityProvider(why) | AuthError::UnsupportedProvider(why) => {
             tracing::warn!(reason = %why, "identity provider unavailable");
             BeginSignInError::IdentityProviderUnavailable
         }
@@ -254,11 +258,11 @@ async fn create_oidc_authorization(
 
 /// Finish signing in.
 ///
-/// Verifies the `code` and `state` the identity provider redirected back
-/// with, creates the account on a first sign-in, and sets the httpOnly
-/// session cookie. The `state` must be the one this browser's
-/// `stacks_login` cookie carries, which `createOidcAuthorization` set; the
-/// cookie is cleared once the sign-in completes.
+/// Verifies what the identity provider redirected back with, creates the
+/// account on a first sign-in, and sets the httpOnly session cookie. The
+/// `state` must be the one this browser's `stacks_login` cookie carries,
+/// which `createOidcAuthorization` set; the cookie is cleared once the
+/// sign-in completes.
 #[kynos::post("/sessions", operation_id = "createSession")]
 async fn create_session(
     current: Link<get_current_session>,
@@ -274,7 +278,13 @@ async fn create_session(
         ip: forwarded.client().map(|ip| ip.to_string()),
     };
     let started = auth
-        .complete_login(&body.code, &body.state, login.state.as_deref(), meta)
+        .complete_login(
+            &body.code,
+            &body.state,
+            body.iss.as_deref(),
+            login.state.as_deref(),
+            meta,
+        )
         .await?;
     let cookie = session_cookie(started.token, auth.session_ttl(), &settings);
     let body = CurrentSession {
@@ -291,7 +301,7 @@ async fn create_session(
 
 /// Read the session this request was made with.
 #[kynos::get("/sessions/current", operation_id = "getCurrentSession")]
-async fn get_current_session(Auth(caller): SessionOnly) -> Json<CurrentSession> {
+async fn get_current_session(Auth(caller): SignedIn) -> Json<CurrentSession> {
     Json(CurrentSession {
         session: Session::from_model(&caller.session, Some(caller.session.id)),
         user: User::from(&caller.user),
@@ -301,7 +311,7 @@ async fn get_current_session(Auth(caller): SessionOnly) -> Json<CurrentSession> 
 /// Sign out: end this session and clear its cookie.
 #[kynos::delete("/sessions/current", operation_id = "deleteCurrentSession")]
 async fn delete_current_session(
-    Auth(caller): SessionOnly,
+    Auth(caller): SignedIn,
     Inject(auth): Inject<Arc<AuthService>>,
     Inject(settings): Inject<Arc<Settings>>,
 ) -> Result<WithHeaders<NoContent, SetCookieHeaders>, Internal> {
@@ -330,12 +340,11 @@ pub enum ListError {
 /// List the caller's signed-in browsers, newest first.
 #[kynos::get("/sessions", operation_id = "listSessions")]
 async fn list_sessions(
-    Auth(caller): Reader,
+    Auth(caller): SignedIn,
     Query(params): Query<PageParams>,
     Inject(auth): Inject<Arc<AuthService>>,
 ) -> Result<Json<Page<Session>>, ListError> {
-    let caller = Caller::from(caller);
-    let current = caller.session_id();
+    let current = Some(caller.session.id);
     let sessions = auth
         .list_sessions(caller.id())
         .await
@@ -363,7 +372,7 @@ pub enum EndSessionError {
 /// `deleteCurrentSession` to sign out here.
 #[kynos::delete("/sessions/{id}", operation_id = "deleteSession")]
 async fn delete_session(
-    Auth(caller): SessionOnly,
+    Auth(caller): SignedIn,
     Path(path): Path<SessionPath>,
     Inject(auth): Inject<Arc<AuthService>>,
 ) -> Result<NoContent, EndSessionError> {

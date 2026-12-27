@@ -103,3 +103,13 @@ export function formatInstant(instant: string): string {
     year: "numeric",
   });
 }
+
+/** The time of an instant, in the user's zone, e.g. "9:04 PM" or "21:04". */
+export function formatTime(instant: string): string {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return instant;
+  return date.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}

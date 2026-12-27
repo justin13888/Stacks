@@ -127,6 +127,8 @@ pub async fn user(db: &DatabaseConnection) -> user::Model {
         oidc_issuer: Set("https://idp.test".into()),
         oidc_subject: Set(id.to_string()),
         email: Set(Some(format!("{id}@example.test"))),
+        email_verified: Set(true),
+        matrix_id: Set(None),
         display_name: Set(format!("user-{}", &id.simple().to_string()[..8])),
         role: Set(stacks_core::entity::enums::Role::User),
         settings: Set(serde_json::json!({})),
@@ -137,6 +139,51 @@ pub async fn user(db: &DatabaseConnection) -> user::Model {
     .insert(db)
     .await
     .expect("insert user")
+}
+
+/// A user with every notification switched on.
+pub async fn listener(db: &DatabaseConnection) -> user::Model {
+    use sea_orm::Iterable;
+    use stacks_core::entity::enums::NotificationEventType;
+    let user = user(db).await;
+    for event in NotificationEventType::iter() {
+        stacks_core::notifications::preferences::switch(db, user.id, event, true)
+            .await
+            .expect("switch an event on");
+    }
+    user
+}
+
+/// Email, configured with a server nothing listens for: alerts are queued
+/// for it and never sent.
+pub fn channels() -> std::sync::Arc<stacks_core::notifications::Channels> {
+    use stacks_core::config::models::{NotificationsConfig, SmtpConfig, SmtpSecurity};
+    let config = NotificationsConfig {
+        matrix: None,
+        smtp: Some(SmtpConfig {
+            host: "127.0.0.1".into(),
+            port: 9,
+            security: SmtpSecurity::None,
+            credentials: None,
+            from: "stacks@example.test".into(),
+        }),
+    };
+    std::sync::Arc::new(stacks_core::notifications::Channels::new(&config).expect("channels"))
+}
+
+/// The keys of the events queued for `user`, sorted.
+pub async fn queued_events(db: &DatabaseConnection, user: Uuid) -> Vec<String> {
+    use sea_orm::{DbBackend, Statement};
+    db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT event_key FROM notification_outbox WHERE user_id = $1 ORDER BY event_key COLLATE \"C\"",
+        [user.into()],
+    ))
+    .await
+    .expect("the outbox")
+    .iter()
+    .map(|r| r.try_get("", "event_key").expect("a key"))
+    .collect()
 }
 
 pub fn snapshot(kind: MediaKind, numeric: i32, title: &str) -> MediaSnapshot {
@@ -178,6 +225,23 @@ pub async fn count(db: &DatabaseConnection, table: &str) -> i64 {
         .expect("count query")
         .expect("one row");
     row.try_get::<i64>("", "n").expect("count column")
+}
+
+/// Wait (bounded) until some backend of `db` is blocked on a lock.
+pub async fn until_blocked(db: &DatabaseConnection) {
+    for _ in 0..400 {
+        if count(
+            db,
+            "pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .await
+            > 0
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("nothing ever blocked on a lock");
 }
 
 /// Make every `entry_events` insert fail, to prove a mutation and its event
