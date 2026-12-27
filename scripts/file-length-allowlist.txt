@@ -19,7 +19,7 @@ api/tests/library.rs 1325
 
 core/migration/src/m20261101_000001_baseline.rs 579
 core/src/import_export/backup/restore.rs 1114
-core/src/import_export/import/pipeline.rs 791
+core/src/import_export/import/pipeline.rs 681
 core/src/library/service.rs 734
 core/src/media/catalog.rs 632
 core/src/media/mapping.rs 573

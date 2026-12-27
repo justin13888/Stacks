@@ -9,7 +9,6 @@
 //! `import` job comes back to. An import's `total` is always the sum of the
 //! five.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,14 +16,18 @@ use std::time::Duration;
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Iterable, Order, QueryFilter,
-    QueryOrder, QuerySelect, Select, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait,
 };
 use uuid::Uuid;
 
 mod outcome;
+mod stored;
 
 use outcome::{Outcome, lock_if, set_status, tally, write_outcome};
+use stored::Findings;
+pub use stored::{
+    find_for_user, find_item, findings, items, items_with_matches, list_for_user, row_of,
+};
 
 use crate::entity::enums::{
     ChannelType, ConflictStrategy, ImportOutcome, ImportSource, ImportStatus, JobType,
@@ -33,6 +36,7 @@ use crate::entity::{import, import_item, media};
 use crate::import_export::error::ImportExportError;
 use crate::import_export::import::apply::{self, Unapplied};
 use crate::import_export::import::matching::{Matcher, Resolution};
+use crate::import_export::import::report::Parsed;
 use crate::import_export::import::{mal, tmdb};
 use crate::import_export::models::{ImportEntry, ImportReport};
 use crate::jobs::repo as jobs_repo;
@@ -56,8 +60,8 @@ pub struct ImportPipeline {
     notify: Vec<ChannelType>,
 }
 
-/// Parse an uploaded file into normalised rows.
-pub fn parse(source: ImportSource, bytes: &[u8]) -> Result<Vec<ImportEntry>, ImportExportError> {
+/// Parse an uploaded file into its rows, accounting for every part of it.
+pub fn parse(source: ImportSource, bytes: &[u8]) -> Result<Parsed, ImportExportError> {
     match source {
         ImportSource::MalXml => mal::parse_mal_xml(bytes),
         ImportSource::MalJson => mal::parse_mal_json(bytes),
@@ -68,8 +72,9 @@ pub fn parse(source: ImportSource, bytes: &[u8]) -> Result<Vec<ImportEntry>, Imp
 /// Record an upload and queue it for processing, in one transaction.
 ///
 /// The original file is kept (bounded by `max_bytes`, the configured cap) so
-/// the import can be inspected or re-run later. A file its source's parser
-/// rejects is refused here, with the parser's
+/// the import can be inspected or re-run later, and so are the parts of it
+/// Stacks does not keep ([`findings`]), for the uploader to see. A file its
+/// source's parser rejects is refused here, with the parser's
 /// [`ImportExportError::ParseError`], rather than queued to fail later: the
 /// uploader is still there to be told.
 pub async fn submit(
@@ -87,7 +92,7 @@ pub async fn submit(
             max: max_bytes,
         });
     }
-    parse(source, &bytes)?;
+    let findings = Findings::of(&parse(source, &bytes)?)?;
     let txn = db.begin().await?;
     let row = import::ActiveModel {
         id: Set(Uuid::now_v7()),
@@ -103,6 +108,9 @@ pub async fn submit(
         skipped_count: Set(0),
         unmatched_count: Set(0),
         failed_count: Set(0),
+        findings: Set(Some(findings.stored)),
+        no_place_count: Set(Some(findings.no_place)),
+        unexpected_count: Set(Some(findings.unexpected)),
         error: Set(None),
         started_at: Set(None),
         completed_at: Set(None),
@@ -125,105 +133,6 @@ pub async fn submit(
     Ok(row)
 }
 
-/// Imports without their original file, which only the pipeline reads:
-/// listing a user's imports must not load every upload they ever made.
-fn without_file() -> Select<import::Entity> {
-    import::Entity::find()
-        .select_only()
-        .columns(import::Column::iter().filter(|c| !matches!(c, import::Column::OriginalFile)))
-        .column_as(Expr::cust("NULL::bytea"), "original_file")
-}
-
-/// A user's import, if it is theirs, without its original file.
-pub async fn find_for_user(
-    db: &DatabaseConnection,
-    user_id: Uuid,
-    import_id: Uuid,
-) -> Result<Option<import::Model>, ImportExportError> {
-    Ok(without_file()
-        .filter(import::Column::Id.eq(import_id))
-        .filter(import::Column::UserId.eq(user_id))
-        .one(db)
-        .await?)
-}
-
-/// One page of a user's imports, newest first (ids are UUIDv7, so
-/// time-ordered), before `before` when given, without their original files.
-/// At most `limit` rows; ask for one more than a page to learn whether
-/// another follows.
-pub async fn list_for_user(
-    db: &DatabaseConnection,
-    user_id: Uuid,
-    before: Option<Uuid>,
-    limit: u64,
-) -> Result<Vec<import::Model>, ImportExportError> {
-    let mut query = without_file()
-        .filter(import::Column::UserId.eq(user_id))
-        .order_by(import::Column::Id, Order::Desc);
-    if let Some(before) = before {
-        query = query.filter(import::Column::Id.lt(before));
-    }
-    Ok(query.limit(limit).all(db).await?)
-}
-
-/// One row of an import, by its row number.
-pub async fn find_item(
-    db: &DatabaseConnection,
-    import_id: Uuid,
-    row_number: i32,
-) -> Result<Option<import_item::Model>, ImportExportError> {
-    Ok(import_item::Entity::find()
-        .filter(import_item::Column::ImportId.eq(import_id))
-        .filter(import_item::Column::RowNumber.eq(row_number))
-        .one(db)
-        .await?)
-}
-
-/// The rows of an import in file order, each with the catalog row it was
-/// matched to, if any.
-pub async fn items_with_matches(
-    db: &DatabaseConnection,
-    import_id: Uuid,
-) -> Result<Vec<(import_item::Model, Option<media::Model>)>, ImportExportError> {
-    let rows = items(db, import_id).await?;
-    let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.matched_media_id).collect();
-    let matched: HashMap<Uuid, media::Model> = if ids.is_empty() {
-        HashMap::new()
-    } else {
-        media::Entity::find()
-            .filter(media::Column::Id.is_in(ids))
-            .all(db)
-            .await?
-            .into_iter()
-            .map(|m| (m.id, m))
-            .collect()
-    };
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            let m = r.matched_media_id.and_then(|id| matched.get(&id).cloned());
-            (r, m)
-        })
-        .collect())
-}
-
-/// The rows of an import in file order.
-pub async fn items(
-    db: &DatabaseConnection,
-    import_id: Uuid,
-) -> Result<Vec<import_item::Model>, ImportExportError> {
-    Ok(import_item::Entity::find()
-        .filter(import_item::Column::ImportId.eq(import_id))
-        .order_by(import_item::Column::RowNumber, Order::Asc)
-        .all(db)
-        .await?)
-}
-
-/// The row an [`import_item`] holds, as the parser read it.
-pub fn row_of(item: &import_item::Model) -> Result<ImportEntry, String> {
-    serde_json::from_value(item.raw.clone()).map_err(|e| format!("unreadable import row: {e}"))
-}
-
 /// Why a row cannot be resolved by hand.
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
@@ -238,6 +147,10 @@ pub enum ResolveError {
         /// Which rows the resolution takes.
         allowed: &'static str,
     },
+    /// The row says something Stacks could only guess at, so it applies to
+    /// no title ([`ImportEntry::refusal`]).
+    #[error("the row cannot be applied: {0}")]
+    NotApplicable(String),
     /// The title named does not exist.
     #[error("{0}")]
     TitleNotFound(String),
@@ -308,23 +221,26 @@ impl ImportPipeline {
             .ok_or_else(|| ImportExportError::Internal(format!("import {import_id} not found")))?;
         set_status(&self.db, imp.id, ImportStatus::Running, None).await?;
 
-        let bytes = imp.original_file.clone().unwrap_or_default();
-        let entries = match parse(imp.source, &bytes) {
-            Ok(e) => e,
-            Err(e) => {
-                // A file that does not parse will never parse: fail the import
-                // for good rather than retrying.
-                let why = Some(e.to_string());
-                set_status(&self.db, imp.id, ImportStatus::Failed, why).await?;
-                return Ok(RunReport {
-                    counts: tally(&self.db, imp.id).await?,
-                    settled: 0,
-                    status: ImportStatus::Failed,
-                    paused: None,
-                });
+        // The rows are recorded once, together: an import that comes back
+        // goes on with the ones it has.
+        if !stored::has_items(&self.db, imp.id).await? {
+            let bytes = imp.original_file.clone().unwrap_or_default();
+            match parse(imp.source, &bytes) {
+                Ok(parsed) => stored::record(&self.db, imp.id, &parsed).await?,
+                Err(e) => {
+                    // A file that does not parse will never parse: fail the
+                    // import for good rather than retrying.
+                    let why = Some(e.to_string());
+                    set_status(&self.db, imp.id, ImportStatus::Failed, why).await?;
+                    return Ok(RunReport {
+                        counts: tally(&self.db, imp.id).await?,
+                        settled: 0,
+                        status: ImportStatus::Failed,
+                        paused: None,
+                    });
+                }
             }
-        };
-        self.record_items(imp.id, &entries).await?;
+        }
         tally(&self.db, imp.id).await?;
 
         let began = tokio::time::Instant::now();
@@ -360,7 +276,10 @@ impl ImportPipeline {
                     .await?;
                 continue;
             }
-            let entry = match row_of(&item) {
+            // A row with something Stacks could only guess at is not matched:
+            // it would not be applied to any title.
+            let entry = row_of(&item).and_then(|e| e.refusal().map_or(Ok(e), Err));
+            let entry = match entry {
                 Ok(e) => e,
                 Err(e) => {
                     if self
@@ -431,38 +350,6 @@ impl ImportPipeline {
         })
     }
 
-    async fn record_items(
-        &self,
-        import_id: Uuid,
-        entries: &[ImportEntry],
-    ) -> Result<(), ImportExportError> {
-        let txn = self.db.begin().await?;
-        for (i, entry) in entries.iter().enumerate() {
-            import_item::Entity::insert(import_item::ActiveModel {
-                id: Set(Uuid::now_v7()),
-                import_id: Set(import_id),
-                row_number: Set(i as i32 + 1),
-                raw: Set(serde_json::to_value(entry)
-                    .map_err(|e| ImportExportError::Serialization(e.to_string()))?),
-                outcome: Set(ImportOutcome::Pending),
-                matched_media_id: Set(None),
-                confidence: Set(None),
-                candidates: Set(None),
-                error: Set(None),
-                created_at: NotSet,
-                updated_at: NotSet,
-            })
-            .on_conflict_do_nothing_on([
-                import_item::Column::ImportId,
-                import_item::Column::RowNumber,
-            ])
-            .exec(&txn)
-            .await?;
-        }
-        txn.commit().await?;
-        Ok(())
-    }
-
     /// Match one row of `import_id` to `title` by hand, and apply it under
     /// the import's conflict strategy. The match stays with this user's
     /// import rows, so their next import of the same MAL id matches on its
@@ -500,6 +387,9 @@ impl ImportPipeline {
             return Err(refused(item.outcome));
         }
         let entry = row_of(&item).map_err(ImportExportError::Internal)?;
+        if let Some(why) = entry.refusal() {
+            return Err(ResolveError::NotApplicable(why));
+        }
         let media = match MediaService::new(self.db.clone(), self.metadata.clone())
             .ensure_in_catalog(title)
             .await

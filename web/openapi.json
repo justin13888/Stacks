@@ -20274,7 +20274,7 @@
           "imports"
         ],
         "summary": "Upload an export to import into the caller's library.",
-        "description": "The file is checked against its source's parser and queued; the answer\nis the queued import, which `Location` names. Uploads are capped at the\ndeployment's import size limit.",
+        "description": "The file is checked against its source's parser and queued; the answer\nis the queued import, which `Location` names. A file that is not a whole\nlist of movies and shows (a manga list, one page of several) is refused.\nWhat Stacks does not keep of one it takes is listed by\n`listImportFindings`. Uploads are capped at the deployment's import size\nlimit.",
         "operationId": "createImport",
         "requestBody": {
           "content": {
@@ -21489,13 +21489,385 @@
         ]
       }
     },
+    "/api/v1/imports/{id}/findings": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "List the parts of an import's file that Stacks did not keep.",
+        "description": "Every part of the file is either used or listed here, in the order it was\nread. The list is complete from the upload on, and never changes. It is\nempty for an import read before Stacks recorded findings, whose\n`findings` is `null`.",
+        "operationId": "listImportFindings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "Only this group; both when left out.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FindingGroup"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the previous page. Omit for the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many items (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200.0,
+              "minimum": 1.0,
+              "format": "uint32"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Sent when the credential lacks a required scope, per RFC 6750 section 3.1.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "Bearer error=\"insufficient_scope\""
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request; Invalid cursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            },
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "pointer": {
+                                    "type": "string",
+                                    "format": "json-pointer"
+                                  },
+                                  "detail": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object",
+                                "required": [
+                                  "pointer",
+                                  "detail"
+                                ]
+                              },
+                              "type": "array"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-cursor"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ImportFinding"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Import not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#import-not-found"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          },
+          {
+            "ApiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/imports/{id}/items/{row}": {
       "patch": {
         "tags": [
           "imports"
         ],
         "summary": "Resolve an import row by hand: match it to a title, or skip it.",
-        "description": "`{\"action\": \"match\", \"title\": …}` applies the row to the library under the import's\nconflict strategy, and the title is remembered for the caller's next\nimport of the same MyAnimeList id. A row that already has another title\n(a low-confidence match, say) is re-pointed: what it did to the old\ntitle's entry is taken back first: its plays are voided, and no other\nplay. An entry it added goes back to the trash only when nothing else is\non it (no other live play, no change since the row was applied, no tag);\notherwise it stays in the library, and `previous_entry` says which.\nChanges it made to an entry already in the library stay in that entry's\nhistory. `{\"action\": \"skip\"}` sets a row no title was applied for aside\nas `skipped`. Either way the import's counts move with the row, and the\nanswer is the row as it now stands.",
+        "description": "`{\"action\": \"match\", \"title\": …}` applies the row to the library under the import's\nconflict strategy, and the title is remembered for the caller's next\nimport of the same MyAnimeList id. A row that already has another title\n(a low-confidence match, say) is re-pointed: what it did to the old\ntitle's entry is taken back first: its plays are voided, and no other\nplay. An entry it added goes back to the trash only when nothing else is\non it (no other live play, no change since the row was applied, no tag\nbut the row's own);\notherwise it stays in the library, and `previous_entry` says which.\nChanges it made to an entry already in the library stay in that entry's\nhistory. `{\"action\": \"skip\"}` sets a row no title was applied for aside\nas `skipped`. Either way the import's counts move with the row, and the\nanswer is the row as it now stands.",
         "operationId": "resolveImportItem",
         "parameters": [
           {
@@ -28771,6 +29143,30 @@
         ],
         "description": "How an import's rows turned out, filled in as the worker reads them.\n`total` is always the sum of the others: no row is dropped."
       },
+      "FindingCounts": {
+        "properties": {
+          "no_place": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "Fields the source is known to write, which Stacks has no place for."
+          },
+          "unexpected": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "Fields Stacks does not know, and values it cannot read."
+          }
+        },
+        "type": "object",
+        "required": [
+          "no_place",
+          "unexpected"
+        ],
+        "description": "How many parts of a file Stacks did not keep. Every other part was used."
+      },
       "Import": {
         "properties": {
           "id": {
@@ -28800,6 +29196,17 @@
           },
           "counts": {
             "$ref": "#/components/schemas/ImportCounts"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How much of the file Stacks did not keep, which `listImportFindings`\nlists; `null` for an import read before Stacks recorded it."
           },
           "error": {
             "type": [
@@ -29339,6 +29746,75 @@
           "items"
         ],
         "description": "An import with its rows, in file order."
+      },
+      "FindingGroup": {
+        "type": "string",
+        "enum": [
+          "no_place",
+          "unexpected"
+        ],
+        "description": "Why Stacks did not keep a part of a file."
+      },
+      "ImportFinding": {
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/FindingGroup"
+          },
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32",
+            "description": "The row it belongs to, from 1; `null` for a part of the file itself."
+          },
+          "path": {
+            "type": "string",
+            "description": "Where in the file it is: a JSONPath (`$.data[0].list_status.priority`)\nor, in XML, an XPath (`/myanimelist/anime[1]/my_priority`)."
+          },
+          "value": {
+            "type": "string",
+            "description": "The value as the file writes it: JSON text, or an XML element's text."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is unexpected; `null` for a part with no place."
+          }
+        },
+        "type": "object",
+        "required": [
+          "group",
+          "path",
+          "value"
+        ],
+        "description": "A part of an imported file Stacks did not keep."
+      },
+      "Page_ImportFinding": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFinding"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` to fetch the next page; `null` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "description": "One page of a collection."
       },
       "ImportItemResolution": {
         "oneOf": [

@@ -9,10 +9,11 @@ use chrono::NaiveDate;
 use stacks_core::entity::enums::{
     ConflictStrategy, DatePrecision, EntryStatus, ImportSource, PlaySource,
 };
-use stacks_core::import_export::ImportEntry;
 use stacks_core::import_export::import::apply::{self, Applied};
+use stacks_core::import_export::import::report::Parsed;
 use stacks_core::import_export::import::{mal, pipeline, tmdb};
 use stacks_core::import_export::models::ImportDate;
+use stacks_core::import_export::{ImportEntry, ImportExportError};
 use stacks_core::library::LibraryService;
 use stacks_core::media::MediaKind;
 use stacks_core::media::catalog;
@@ -24,13 +25,18 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{FIXTURES}/{name}")).expect("fixture exists")
 }
 
+/// What a parser reads the rows of a file as.
+fn read(parse: fn(&[u8]) -> Result<Parsed, ImportExportError>, file: &[u8]) -> Vec<ImportEntry> {
+    parse(file).unwrap().entries()
+}
+
 const TMDB: &[u8] = br#"[{"tmdb_id": 550, "title": "Fight Club", "media_type": "movie"}]"#;
 
 // ------------------------------------------------------------------ parsers
 
 #[test]
 fn the_mal_xml_fixture_reads_every_field_mal_gives() {
-    let rows = mal::parse_mal_xml(&fixture("mal-animelist.xml")).unwrap();
+    let rows = read(mal::parse_mal_xml, &fixture("mal-animelist.xml"));
     assert_eq!(rows.len(), 6);
     let eva = &rows[0];
     assert_eq!(eva.external_ids.mal_id.as_deref(), Some("30"));
@@ -43,6 +49,7 @@ fn the_mal_xml_fixture_reads_every_field_mal_gives() {
     assert_eq!(eva.rewatch_count, Some(1));
     assert!(!eva.rewatching);
     assert_eq!(eva.notes.as_deref(), Some("Watched the Rebuilds after."));
+    assert_eq!(eva.tags, ["mecha"]);
     assert_eq!(
         eva.started.map(|d| (d.date, d.precision)),
         Some((
@@ -68,7 +75,7 @@ fn the_mal_xml_fixture_reads_every_field_mal_gives() {
 
 #[test]
 fn the_mal_api_fixture_reads_every_field_mal_gives() {
-    let rows = mal::parse_mal_json(&fixture("mal-animelist.json")).unwrap();
+    let rows = read(mal::parse_mal_json, &fixture("mal-animelist.json"));
     assert_eq!(rows.len(), 4);
     let eva = &rows[0];
     assert_eq!(eva.title.as_deref(), Some("Neon Genesis Evangelion"));
@@ -85,18 +92,16 @@ fn the_mal_api_fixture_reads_every_field_mal_gives() {
     let doc: serde_json::Value = serde_json::from_slice(&fixture("mal-animelist.json")).unwrap();
     let pages = serde_json::json!([doc.clone(), doc.clone()]);
     assert_eq!(
-        mal::parse_mal_json(pages.to_string().as_bytes())
-            .unwrap()
-            .len(),
+        read(mal::parse_mal_json, pages.to_string().as_bytes()).len(),
         8
     );
     let bare = doc["data"].to_string();
-    assert_eq!(mal::parse_mal_json(bare.as_bytes()).unwrap(), rows);
+    assert_eq!(read(mal::parse_mal_json, bare.as_bytes()), rows);
 }
 
 #[test]
 fn each_tmdb_shape_reads() {
-    let account = tmdb::parse_tmdb_json(&fixture("tmdb-account.json")).unwrap();
+    let account = read(tmdb::parse_tmdb_json, &fixture("tmdb-account.json"));
     assert_eq!(account.len(), 4, "a title on three lists is one row");
     let row = |tmdb_id: &str| {
         account
@@ -116,7 +121,7 @@ fn each_tmdb_shape_reads() {
     assert_eq!(row("13").status.as_deref(), Some("planning"));
     assert_eq!(row("64010").kind, Some(MediaKind::Show));
 
-    let page = tmdb::parse_tmdb_json(&fixture("tmdb-rated-page.json")).unwrap();
+    let page = read(tmdb::parse_tmdb_json, &fixture("tmdb-rated-page.json"));
     assert_eq!(page.len(), 2);
     let rated = page.iter().find(|r| r.score.is_some()).unwrap();
     assert_eq!(
@@ -126,7 +131,7 @@ fn each_tmdb_shape_reads() {
     let unrated = page.iter().find(|r| r.score.is_none()).unwrap();
     assert_eq!(unrated.status.as_deref(), Some("planning"));
 
-    let loose = tmdb::parse_tmdb_json(&fixture("tmdb-loose.json")).unwrap();
+    let loose = read(tmdb::parse_tmdb_json, &fixture("tmdb-loose.json"));
     assert_eq!(loose.len(), 3);
     assert_eq!(loose[1].kind, Some(MediaKind::Show));
 }

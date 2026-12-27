@@ -217,6 +217,9 @@ async fn every_enum_column_has_a_check_constraint() {
         "UPDATE users SET matrix_id = 'ada@example.org'",
         // An alert is delivered by a batch, never on its own.
         "UPDATE notification_outbox SET delivered_at = now(), batch_id = NULL",
+        "UPDATE imports SET findings = '{}', no_place_count = 0, unexpected_count = 0",
+        "UPDATE imports SET findings = '[]', no_place_count = -1, unexpected_count = 0",
+        "UPDATE imports SET findings = '[]'", // findings without their counts
     ] {
         assert_rejected_by_check(db, sql).await;
     }
