@@ -4,8 +4,14 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
-import type { FindingCounts, ImportDetail, ImportFinding } from "@/api/schemas";
+import type {
+  FindingCounts,
+  ImportDetail,
+  ImportFinding,
+  ImportItem,
+} from "@/api/schemas";
 import { expectNoSeriousA11yViolations } from "@/test/axe";
+import { BEBOP, BROKEN, TRASHED } from "@/test/plan-server";
 import {
   json,
   makeSession,
@@ -44,7 +50,7 @@ const PRIORITY: ImportFinding = {
   reason: null,
 };
 
-function show(findings: FindingCounts | null) {
+function show(findings: FindingCounts | null, items: ImportItem[] = []) {
   const detail: ImportDetail = {
     id: ID,
     source: "mal_xml",
@@ -67,7 +73,7 @@ function show(findings: FindingCounts | null) {
       same_title: [],
       unacknowledged: findings?.unexpected ?? 0,
     },
-    items: [],
+    items,
   };
   const acknowledged: unknown[] = [];
   const api = mockApi(async (request) => {
@@ -82,6 +88,12 @@ function show(findings: FindingCounts | null) {
       return json(detail);
     }
     if (path === `/imports/${ID}/findings`) {
+      const row = url.searchParams.get("row");
+      if (row !== null)
+        return json({
+          items: [{ ...STATUS, row: Number(row) }, PRIORITY],
+          next_cursor: null,
+        });
       if (url.searchParams.get("group") === "no_place")
         return json({ items: [PRIORITY], next_cursor: null });
       return url.searchParams.get("cursor") === "two"
@@ -168,6 +180,37 @@ describe("what an import did not keep", () => {
     expect(
       screen.queryByRole("region", { name: "Unexpected parts of the file" }),
     ).not.toBeInTheDocument();
+  });
+
+  test("each row says what of it was not kept, and lists it once opened", async () => {
+    const both = { unexpected: 1, no_place: 1 };
+    const { api, acknowledged, container } = show(both, [
+      { ...BEBOP, findings: both },
+      { ...BROKEN, findings: { unexpected: 1, no_place: 0 } },
+      { ...TRASHED, findings: { unexpected: 0, no_place: 0 } },
+    ]);
+    const row = (name: string) =>
+      screen.findByRole("listitem", { name }, { timeout: 5000 });
+    const bebop = await row("Cowboy Bebop");
+    const said = within(bebop).getByText(
+      "1 part of this row couldn't be read · 1 part of this row with no place in Stacks",
+    );
+    expect(await row("Some obscure OVA")).toHaveTextContent(
+      "1 part of this row couldn't be read",
+    );
+    expect(await row("Hellsing")).not.toHaveTextContent("of this row");
+    expect(requestsOf(api).some((r) => r.includes("row="))).toBe(false);
+
+    await userEvent.click(said);
+    expect(await within(bebop).findByText("Abandoned")).toBeInTheDocument();
+    expect(within(bebop).getByText("HIGH")).toBeInTheDocument();
+    expect(requestsOf(api).some((r) => r.includes("row=1"))).toBe(true);
+    await expectNoSeriousA11yViolations(container);
+    // Only what was not expected has to be acknowledged.
+    await userEvent.click(
+      within(bebop).getByRole("button", { name: /^Acknowledge / }),
+    );
+    await waitFor(() => expect(acknowledged).toEqual([{ numbers: [1] }]));
   });
 
   test.each([

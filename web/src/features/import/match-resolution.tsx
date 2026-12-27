@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ImportDetail, ImportItem, TitleRef } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
 import { Poster } from "@/components/ui/poster";
+import { RowFindings } from "./import-findings";
 import { percent, rowLabel, setAsideRows, undecidedRows } from "./sources";
 import { TitleSearch } from "./title-search";
 import type { PlanActions } from "./use-plan";
@@ -53,7 +54,12 @@ export function MatchResolution({
       </div>
       <ul className="flex flex-col gap-3">
         {undecided.map((item) => (
-          <UndecidedRow key={item.row} item={item} actions={actions} />
+          <UndecidedRow
+            key={item.row}
+            importId={detail.id}
+            item={item}
+            actions={actions}
+          />
         ))}
       </ul>
       {aside.length > 0 && (
@@ -135,9 +141,11 @@ function RawValues({ item }: { item: ImportItem }) {
 }
 
 function UndecidedRow({
+  importId,
   item,
   actions,
 }: {
+  importId: string;
   item: ImportItem;
   actions?: PlanActions;
 }) {
@@ -154,6 +162,7 @@ function UndecidedRow({
           <span className="text-xs text-fg-muted">{item.error}</span>
         )}
       </div>
+      <RowFindings importId={importId} item={item} actions={actions} />
       {actions && (
         <>
           <TitleChoices item={item} actions={actions} />

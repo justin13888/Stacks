@@ -301,6 +301,9 @@ pub struct ImportItem {
     /// What the file says about the row; `null` for a row that could not be
     /// read back.
     pub source: Option<ImportRow>,
+    /// How much of the row Stacks did not keep, which `listImportFindings`
+    /// lists by `row`; `null` for an import read before Stacks recorded it.
+    pub findings: Option<FindingCounts>,
     /// The title the row was matched to; `null` when none was.
     pub title: Option<TitleSummary>,
     /// How sure the match is, 0–1.
@@ -322,6 +325,7 @@ pub struct ImportItem {
 impl ImportItem {
     fn new(
         item: import_item::Model,
+        findings: Option<FindingCounts>,
         title: Option<TitleSummary>,
         plan: Option<ImportPlan>,
     ) -> Self {
@@ -332,6 +336,7 @@ impl ImportItem {
             source: pipeline::row_of(&item)
                 .ok()
                 .map(|e| ImportRow::from_entry(&e)),
+            findings,
             title,
             confidence: item.confidence,
             match_method: item.matched_by.map(MatchMethod::from),
@@ -533,13 +538,17 @@ impl ImportDetail {
         let (items, titles): (Vec<import_item::Model>, Vec<_>) = rows.into_iter().unzip();
         let progress = ImportProgress::of(&found, items.iter(), metadata, chrono::Utc::now());
         let readiness = Readiness::of(&found, &items).into();
+        let findings = FindingCounts::by_row(db, found.id).await?;
         let items = items
             .into_iter()
             .zip(titles)
             .map(|(item, media)| {
                 let title = media.as_ref().and_then(|m| summaries.get(&m.id).cloned());
                 let plan = media.and_then(|m| ImportPlan::of(&item, m.kind));
-                ImportItem::new(item, title, plan)
+                let findings = findings
+                    .as_ref()
+                    .map(|rows| rows.get(&item.row_number).copied().unwrap_or_default());
+                ImportItem::new(item, findings, title, plan)
             })
             .collect();
         Ok(Self {

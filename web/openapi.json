@@ -21853,6 +21853,18 @@
             }
           },
           {
+            "name": "row",
+            "in": "query",
+            "description": "Only this row's, from 1; every row's, and the file's own, when left\nout.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647.0,
+              "minimum": 1.0,
+              "format": "int32"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "description": "The `next_cursor` of the previous page. Omit for the first page.",
@@ -30863,7 +30875,7 @@
           "no_place",
           "unexpected"
         ],
-        "description": "How many parts of a file Stacks did not keep. Every other part was used."
+        "description": "How many parts of a file, or of one of its rows, Stacks did not keep.\nEvery other part was used."
       },
       "Import": {
         "properties": {
@@ -31628,6 +31640,17 @@
               }
             ],
             "description": "What the file says about the row; `null` for a row that could not be\nread back."
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FindingCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How much of the row Stacks did not keep, which `listImportFindings`\nlists by `row`; `null` for an import read before Stacks recorded it."
           },
           "title": {
             "anyOf": [

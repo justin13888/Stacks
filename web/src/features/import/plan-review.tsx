@@ -207,7 +207,12 @@ function PlannedRows({
       )}
       <ul className="flex flex-col gap-3">
         {visible.map((item) => (
-          <PlanRow key={item.row} item={item} actions={actions} />
+          <PlanRow
+            key={item.row}
+            importId={detail.id}
+            item={item}
+            actions={actions}
+          />
         ))}
       </ul>
       {lists[show].length > visible.length && (

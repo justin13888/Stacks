@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Poster } from "@/components/ui/poster";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
 import { cn } from "@/lib/cn";
+import { RowFindings } from "./import-findings";
 import { TitleChoices } from "./match-resolution";
 import {
   datesClash,
@@ -25,13 +26,16 @@ import type { PlanActions } from "./use-plan";
 
 /**
  * A row with a title: what it was matched to and how, what adopting it does,
- * and, for each field the file differs on, both values with the one that
- * will be used. `actions` are left out once the plan is settled.
+ * for each field the file differs on, both values with the one that will be
+ * used, and the parts of the row Stacks did not keep. `actions` are left out
+ * once the plan is settled.
  */
 export function PlanRow({
+  importId,
   item,
   actions,
 }: {
+  importId: string;
   item: ImportItem;
   actions?: PlanActions;
 }) {
@@ -111,6 +115,7 @@ export function PlanRow({
           finish before it starts.
         </p>
       )}
+      <RowFindings importId={importId} item={item} actions={actions} />
       {actions && choosing && (
         <TitleChoices item={item} current={title?.ref} actions={actions} />
       )}

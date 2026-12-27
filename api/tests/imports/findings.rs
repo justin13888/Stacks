@@ -75,6 +75,8 @@ async fn what_a_file_says_and_stacks_does_not_keep_is_listed() {
     assert_eq!(second.next_cursor, None);
     let none = list(&client, &ada, queued.id, "?group=no_place").await;
     assert!(none.items.is_empty());
+    let row = list(&client, &ada, queued.id, "?row=2").await;
+    assert_eq!(row.items, second.items);
     client
         .get(&format!(
             "/api/v1/imports/{}/findings?cursor=AAAA",
@@ -96,6 +98,11 @@ async fn what_a_file_says_and_stacks_does_not_keep_is_listed() {
         .await
         .json();
     assert_eq!(done.import.findings, Some(counts));
+    let one_each = Some(FindingCounts {
+        no_place: 0,
+        unexpected: 1,
+    });
+    assert!(done.items.iter().all(|i| i.findings == one_each));
     assert_eq!(done.items[0].outcome, ImportOutcome::Matched);
     assert_eq!(done.items[1].outcome, ImportOutcome::Failed);
     assert!(done.items[1].error.as_deref().unwrap().contains("Shelved"));
@@ -148,6 +155,13 @@ async fn what_a_file_says_and_stacks_does_not_keep_is_listed() {
         .await
         .unwrap();
     assert!(list(&client, &ada, mal.id, "").await.items.is_empty());
+    let old: ImportDetail = client
+        .get(&format!("/api/v1/imports/{}", queued.id))
+        .session(&ada)
+        .send()
+        .await
+        .json();
+    assert!(old.items.iter().all(|i| i.findings.is_none()));
     let all: Page<Import> = client
         .get("/api/v1/imports")
         .session(&ada)

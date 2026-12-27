@@ -7,6 +7,7 @@ import {
 import type {
   FindingGroup,
   ImportDetail,
+  ImportItem,
   PageImportFinding,
 } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
@@ -16,20 +17,23 @@ import type { PlanActions } from "./use-plan";
 
 const PAGE_SIZE = 50;
 
+/** Which of a file's findings to list: a group's, or a row's. */
+type Which = { group: FindingGroup } | { row: number };
+
 /**
  * What a file says is fixed once it is uploaded, so a page never goes stale;
  * acknowledging a part asks for the pages again.
  */
-function findingPagesOptions(importId: string, group: FindingGroup) {
+function findingPagesOptions(importId: string, of: Which) {
   return infiniteQueryOptions({
     queryKey: [
-      ...getListImportFindingsQueryKey(importId, { group }),
+      ...getListImportFindingsQueryKey(importId, of),
       "pages",
     ] as const,
     queryFn: ({ pageParam, signal }) =>
       listImportFindings(
         importId,
-        { group, cursor: pageParam, limit: PAGE_SIZE },
+        { ...of, cursor: pageParam, limit: PAGE_SIZE },
         { signal },
       ),
     initialPageParam: undefined as string | undefined,
@@ -80,7 +84,7 @@ export function ImportFindings({
           )}
           <FindingList
             importId={detail.id}
-            group="unexpected"
+            of={{ group: "unexpected" }}
             actions={actions}
           />
         </section>
@@ -107,8 +111,49 @@ function NoPlace({ detail }: { detail: ImportDetail }) {
           Stacks read these and keeps nothing like them. They stay in the copy
           of the file it stores with the import.
         </p>
-        {opened && <FindingList importId={detail.id} group="no_place" />}
+        {opened && (
+          <FindingList importId={detail.id} of={{ group: "no_place" }} />
+        )}
       </div>
+    </details>
+  );
+}
+
+/**
+ * The parts of one row Stacks did not keep: how many, and, once opened, each
+ * of them. Nothing for a row that was kept whole.
+ */
+export function RowFindings({
+  importId,
+  item,
+  actions,
+}: {
+  importId: string;
+  item: ImportItem;
+  actions?: PlanActions;
+}) {
+  const [opened, setOpened] = useState(false);
+  const { unexpected = 0, no_place = 0 } = item.findings ?? {};
+  if (unexpected + no_place === 0) return null;
+  const said = [
+    unexpected > 0 && `${parts(unexpected)} of this row couldn't be read`,
+    no_place > 0 && `${parts(no_place)} of this row with no place in Stacks`,
+  ];
+  return (
+    <details
+      className="text-sm"
+      onToggle={(event) => event.currentTarget.open && setOpened(true)}
+    >
+      <summary className="cursor-pointer text-fg-muted">
+        {said.filter(Boolean).join(" · ")}
+      </summary>
+      {opened && (
+        <FindingList
+          importId={importId}
+          of={{ row: item.row }}
+          actions={actions}
+        />
+      )}
     </details>
   );
 }
@@ -119,14 +164,14 @@ function parts(n: number): string {
 
 function FindingList({
   importId,
-  group,
+  of,
   actions,
 }: {
   importId: string;
-  group: FindingGroup;
+  of: Which;
   actions?: PlanActions;
 }) {
-  const pages = useInfiniteQuery(findingPagesOptions(importId, group));
+  const pages = useInfiniteQuery(findingPagesOptions(importId, of));
   if (pages.isPending) return <Skeleton className="h-20" />;
   if (pages.isError)
     return (
@@ -153,6 +198,7 @@ function FindingList({
               <span className="text-xs text-fg-muted">{finding.reason}</span>
             )}
             {actions &&
+              finding.group === "unexpected" &&
               (finding.acknowledged ? (
                 <span className="text-xs text-fg-muted">Acknowledged</span>
               ) : (

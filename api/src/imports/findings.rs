@@ -1,5 +1,7 @@
 //! The parts of an imported file Stacks did not keep.
 
+use std::collections::HashMap;
+
 use kynos::prelude::*;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
@@ -13,8 +15,9 @@ use crate::page::{self, InvalidCursor, Page, PageParams};
 use crate::problem::Internal;
 use crate::security::{Caller, Reader};
 
-/// How many parts of a file Stacks did not keep. Every other part was used.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+/// How many parts of a file, or of one of its rows, Stacks did not keep.
+/// Every other part was used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Schema, Serialize, Deserialize)]
 pub struct FindingCounts {
     /// Fields the source is known to write, which Stacks has no place for.
     pub no_place: i32,
@@ -28,6 +31,29 @@ impl FindingCounts {
             no_place: import.no_place_count?,
             unexpected: import.unexpected_count?,
         })
+    }
+
+    /// Each row's own, for the rows that have any; `None` for an import read
+    /// before findings were recorded.
+    pub(super) async fn by_row(
+        db: &DatabaseConnection,
+        import_id: Uuid,
+    ) -> Result<Option<HashMap<i32, Self>>, Internal> {
+        let findings = pipeline::findings(db, import_id)
+            .await
+            .map_err(Internal::log)?;
+        Ok(findings.map(|findings| {
+            let mut rows: HashMap<i32, Self> = HashMap::new();
+            for finding in findings {
+                let Some(row) = finding.row else { continue };
+                let counts = rows.entry(row).or_default();
+                match finding.group {
+                    report::FindingGroup::NoPlace => counts.no_place += 1,
+                    report::FindingGroup::Unexpected => counts.unexpected += 1,
+                }
+            }
+            rows
+        }))
     }
 }
 
@@ -97,6 +123,10 @@ pub struct ImportFindingsPath {
 pub struct ImportFindingsParams {
     /// Only this group; both when left out.
     pub group: Option<FindingGroup>,
+    /// Only this row's, from 1; every row's, and the file's own, when left
+    /// out.
+    #[schema(minimum = 1)]
+    pub row: Option<i32>,
     /// The `next_cursor` of the previous page. Omit for the first page.
     pub cursor: Option<String>,
     /// At most this many items (default 50).
@@ -152,6 +182,7 @@ pub(super) async fn list_import_findings(
         .into_iter()
         .enumerate()
         .filter(|(at, _)| after.is_none_or(|after| *at > after))
+        .filter(|(_, f)| params.row.is_none_or(|row| f.row == Some(row)))
         .map(|(at, f)| (at, ImportFinding::new(at, f, &found.acknowledged)))
         .filter(|(_, f)| params.group.is_none_or(|group| f.group == group))
         .take(paging.limit() as usize + 1)
