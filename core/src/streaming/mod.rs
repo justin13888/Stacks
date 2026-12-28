@@ -100,7 +100,8 @@ pub enum ServiceError {
     /// This side is to end too.
     #[error("the link was ended")]
     Ended,
-    /// Nothing is lost by asking again later.
+    /// Nothing is lost by asking again later. A suspended link is one: its
+    /// server takes the same changes once the account is enabled again.
     #[error("{0}")]
     Later(String),
     /// It would refuse the same request again.

@@ -3,8 +3,8 @@
 //!
 //! Whoever queues for a link holds its row until the transaction ends, so a
 //! link's changes are numbered in the order they were committed. The links are
-//! the last rows a transaction locks, and in the order of their ids, so two
-//! that wait for each other cannot meet here.
+//! the last rows a transaction locks, but for their `beam_link_sync` rows, and
+//! in the order of their ids, so two that wait for each other cannot meet here.
 
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -65,6 +65,20 @@ impl Queued {
     }
 }
 
+/// The user's active links, held until the transaction ends.
+pub(crate) async fn lock_links(
+    txn: &DatabaseTransaction,
+    user_id: Uuid,
+) -> Result<Vec<beam_link::Model>, DbErr> {
+    beam_link::Entity::find()
+        .filter(beam_link::Column::UserId.eq(user_id))
+        .filter(beam_link::Column::State.eq(LinkState::Active))
+        .order_by_asc(beam_link::Column::Id)
+        .lock(LockType::NoKeyUpdate)
+        .all(txn)
+        .await
+}
+
 /// Queue `changes`, oldest first, for the user's active links.
 pub(crate) async fn queue(
     txn: &DatabaseTransaction,
@@ -75,14 +89,7 @@ pub(crate) async fn queue(
     if changes.is_empty() {
         return Ok(());
     }
-    let links = beam_link::Entity::find()
-        .filter(beam_link::Column::UserId.eq(user_id))
-        .filter(beam_link::Column::State.eq(LinkState::Active))
-        .order_by_asc(beam_link::Column::Id)
-        .lock(LockType::NoKeyUpdate)
-        .all(txn)
-        .await?;
-    for link in links {
+    for link in lock_links(txn, user_id).await? {
         let wanted = match to {
             To::AllBut(from) => from != Some(link.id),
             To::Only(id) => id == link.id,

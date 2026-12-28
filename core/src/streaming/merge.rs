@@ -14,7 +14,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::outbox::{self, Queued, To};
-use crate::entity::enums::{LinkState, WatchChangeKind};
+use crate::entity::enums::WatchChangeKind;
 use crate::entity::{beam_link, beam_link_sync};
 
 /// How many titles are queued at once.
@@ -32,16 +32,17 @@ struct WatchedTitle {
 /// Queue the link's next batch. Returns whether there may be more.
 pub async fn next_batch(db: &DatabaseConnection, link_id: Uuid) -> Result<bool, DbErr> {
     let txn = db.begin().await?;
+    let Some(link) = beam_link::Entity::find_by_id(link_id).one(&txn).await? else {
+        return Ok(false);
+    };
+    // The links before the cursor, as a restored backup and a purge do.
+    let active = outbox::lock_links(&txn, link.user_id).await?;
     let sync = beam_link_sync::Entity::find_by_id(link_id)
         .lock_exclusive()
         .one(&txn)
         .await?
         .filter(|sync| sync.merged_at.is_none());
-    let link = beam_link::Entity::find_by_id(link_id)
-        .one(&txn)
-        .await?
-        .filter(|link| link.state == LinkState::Active);
-    let (Some(sync), Some(link)) = (sync, link) else {
+    let Some(sync) = sync.filter(|_| active.iter().any(|l| l.id == link_id)) else {
         return Ok(false);
     };
     let titles = watched_after(&txn, &link, sync.merged_through).await?;

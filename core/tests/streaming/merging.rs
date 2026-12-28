@@ -1,5 +1,6 @@
 //! The first merge of a new link, and what a restored backup does to it.
 
+use sea_orm::TransactionTrait;
 use stacks_core::entity::beam_link_sync;
 use stacks_core::import_export::backup::{self, Backup};
 use stacks_core::streaming::merge;
@@ -117,6 +118,32 @@ async fn a_link_that_ended_is_not_merged() {
         .await;
     w.settle().await;
     assert_eq!(w.beams.take(&den), []);
+    assert_eq!(common::count(&w.t.db, "beam_outbox").await, 0);
+}
+
+/// A restored backup and a purge lock the links, then delete their cursors: a
+/// batch that waits for one of them holds nothing it needs.
+#[tokio::test]
+async fn a_merge_locks_the_links_before_its_cursor() {
+    let w = world!();
+    let dune = common::movie(&w.t.db, 1).await;
+    w.log(&dune, PlayBatch::Movie, None).await;
+    let den = w.link("Den").await;
+    w.send().await;
+    let restore = w.t.db.begin().await.unwrap();
+    restore
+        .execute_unprepared("SELECT 1 FROM beam_links FOR NO KEY UPDATE")
+        .await
+        .unwrap();
+    let db = w.t.second_pool().await;
+    let batch = tokio::spawn(async move { merge::next_batch(&db, den.id).await });
+    common::until_blocked(&w.t.db).await;
+    restore
+        .execute_unprepared("DELETE FROM beam_link_sync")
+        .await
+        .unwrap();
+    restore.commit().await.unwrap();
+    assert!(!batch.await.unwrap().unwrap(), "its cursor is gone");
     assert_eq!(common::count(&w.t.db, "beam_outbox").await, 0);
 }
 
