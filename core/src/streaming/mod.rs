@@ -1,4 +1,5 @@
-//! Keeping watch history in step with the streaming servers users linked.
+//! Keeping watch history, and where to resume, in step with the streaming
+//! servers users linked.
 //!
 //! A [`StreamingService`] is a server that plays titles, seen from one user's
 //! link to it. [`beam`] is the only one there is
@@ -8,7 +9,8 @@
 //! - [`receive`] applies what a service sends, once each.
 //! - [`outbox`] queues what changed here, in the transaction of the change,
 //!   and [`sender`] delivers it.
-//! - [`merge`] queues what was watched before the link was made.
+//! - [`merge`] queues what was watched, and where to resume, before the link
+//!   was made.
 //! - [`matching`] finds the title a service means, by exact id.
 //! - [`held`] is what matched nothing exactly, and `choices` what its user
 //!   said it is.
@@ -17,7 +19,8 @@
 //! - [`states`] answers what the user has watched of some titles.
 //!
 //! The newest change to a title wins. A play is added whenever it arrives, and
-//! an unwatching undoes the older plays of its own link only.
+//! an unwatching undoes the older plays of its own link only. Either clears an
+//! older resume position ([`positions`](crate::library::positions)).
 
 pub mod beam;
 mod choices;
@@ -26,6 +29,7 @@ mod matching;
 pub mod merge;
 mod numbering;
 pub mod outbox;
+mod progress;
 pub mod receive;
 pub mod sender;
 pub mod states;
@@ -40,7 +44,8 @@ pub use receive::{ReceiveError, Receiver};
 pub use sender::Sender;
 pub use states::{WatchedState, watched_states};
 
-use crate::entity::enums::{MediaKind, RefProvider};
+use crate::entity::enums::{MediaKind, RefProvider, WatchChangeKind};
+use crate::library::ResumePoint;
 
 /// A user's link with a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +114,7 @@ impl Title {
     }
 }
 
-/// A change to a user's watch history.
+/// A change to a user's watch history, or to where they resume a title.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchChange {
     /// Unique within a link.
@@ -134,6 +139,20 @@ pub enum Change {
         count: Option<i32>,
     },
     Unwatched,
+    Progress {
+        /// Where to resume, and `None` when that was cleared.
+        position: Option<ResumePoint>,
+    },
+}
+
+impl Change {
+    pub(crate) fn kind(&self) -> WatchChangeKind {
+        match self {
+            Self::Play { .. } => WatchChangeKind::Play,
+            Self::Unwatched => WatchChangeKind::Unwatched,
+            Self::Progress { .. } => WatchChangeKind::Progress,
+        }
+    }
 }
 
 /// Why a service did not do what it was asked. Safe to log.

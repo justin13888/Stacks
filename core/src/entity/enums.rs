@@ -231,7 +231,12 @@ text_enum! {
 
 text_enum! {
     /// What a change shared with a Beam server says of a movie or an episode.
-    WatchChangeKind { Play = "play", Unwatched = "unwatched" }
+    WatchChangeKind {
+        Play = "play",
+        Unwatched = "unwatched",
+        /// Where to resume it changed, or was cleared.
+        Progress = "progress",
+    }
 }
 
 text_enum! {

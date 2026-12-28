@@ -1185,13 +1185,16 @@ async fn up_next_follows_the_furthest_episode_of_the_current_run() {
     let next = svc.up_next(user.id).await.unwrap();
     let summary: Vec<_> = next
         .iter()
-        .map(|n| (n.media.id, n.season, n.number, n.episode.is_some()))
+        .map(|n| (n.media.id, n.numbers, n.episode.is_some()))
         .collect();
     // After S1E2 comes S1E3, even with S1E1 unwatched; a show never watched
     // starts at S1E1 and comes last; a dropped show is not listed.
     assert_eq!(
         summary,
-        vec![(watched.id, 1, 3, true), (fresh.id, 1, 1, true)]
+        vec![
+            (watched.id, Some((1, 3)), true),
+            (fresh.id, Some((1, 1)), true),
+        ]
     );
 
     // Past the stored episodes, the season summary's count still says what
@@ -1208,14 +1211,10 @@ async fn up_next_follows_the_furthest_episode_of_the_current_run() {
     .unwrap();
     let next = svc.up_next(user.id).await.unwrap();
     assert_eq!(
-        (
-            next[0].media.id,
-            next[0].season,
-            next[0].number,
-            next[0].episode.is_some()
-        ),
-        (watched.id, 2, 1, false)
+        (next[0].media.id, next[0].numbers),
+        (watched.id, Some((2, 1)))
     );
+    assert!(next[0].episode.is_none());
     assert_eq!(next[0].last_watched_at, at(30));
 
     // Nothing left: not listed.

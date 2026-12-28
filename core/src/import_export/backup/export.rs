@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::entity::{
     anime_choice, blocklist, entry_event, entry_tag, library_entry, list, list_item, media,
-    media_ref, notification_preference, play, tag, user, watch_run,
+    media_ref, notification_preference, play, resume_position, tag, user, watch_run,
 };
 use crate::import_export::error::ImportExportError;
 use crate::lists::filter::read_stored;
@@ -22,8 +22,8 @@ use crate::media::catalog;
 
 use super::format::{
     Backup, Blocked, Choice, ChoiceTarget, Entry, EntryTag, EpisodeNumber, EpisodeRef, Event,
-    FORMAT, FORMAT_VERSION, List, ListItem, NotificationSwitch, Play, Profile, Run, Tag, Title,
-    TitleRef,
+    FORMAT, FORMAT_VERSION, List, ListItem, NotificationSwitch, Play, Position, Profile, Run, Tag,
+    Title, TitleRef,
 };
 
 /// Everything `user_id` owns, as a backup document.
@@ -116,6 +116,11 @@ async fn read<C: ConnectionTrait>(db: &C, user_id: Uuid) -> Result<Backup, Impor
         .order_by(anime_choice::Column::Id, Order::Asc)
         .all(db)
         .await?;
+    let positions = resume_position::Entity::find()
+        .filter(resume_position::Column::UserId.eq(user_id))
+        .order_by(resume_position::Column::Id, Order::Asc)
+        .all(db)
+        .await?;
 
     let media_ids: BTreeSet<Uuid> = entries
         .iter()
@@ -123,10 +128,15 @@ async fn read<C: ConnectionTrait>(db: &C, user_id: Uuid) -> Result<Backup, Impor
         .chain(items.iter().map(|i| i.media_id))
         .chain(blocked.iter().map(|b| b.media_id))
         .chain(choices.iter().filter_map(|c| c.media_id))
+        .chain(positions.iter().map(|p| p.media_id))
         .collect();
     let media_ids: Vec<Uuid> = media_ids.into_iter().collect();
     let titles = titles(db, &media_ids).await?;
-    let episode_ids: Vec<Uuid> = plays.iter().filter_map(|p| p.episode_id).collect();
+    let episode_ids: Vec<Uuid> = plays
+        .iter()
+        .filter_map(|p| p.episode_id)
+        .chain(positions.iter().filter_map(|p| p.episode_id))
+        .collect();
     let episodes = catalog::episode_numbers(db, &episode_ids).await?;
 
     let mut plays_by_run: HashMap<Uuid, Vec<Play>> = HashMap::new();
@@ -279,6 +289,10 @@ async fn read<C: ConnectionTrait>(db: &C, user_id: Uuid) -> Result<Backup, Impor
             })
             .collect(),
         choices: choices.into_iter().map(choice).collect(),
+        positions: positions
+            .into_iter()
+            .map(|p| position(p, &episodes))
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -297,6 +311,31 @@ fn choice(c: anime_choice::Model) -> Choice {
         created_at: c.created_at,
         updated_at: c.updated_at,
     }
+}
+
+fn position(
+    p: resume_position::Model,
+    episodes: &HashMap<Uuid, (i32, i32)>,
+) -> Result<Position, ImportExportError> {
+    let episode = match p.episode_id {
+        Some(id) => {
+            let (season, number) = episodes.get(&id).copied().ok_or_else(|| {
+                ImportExportError::Internal(format!("episode {id} of position {} is gone", p.id))
+            })?;
+            Some(EpisodeNumber { season, number })
+        }
+        None => None,
+    };
+    Ok(Position {
+        id: p.id,
+        title_id: p.media_id,
+        episode,
+        position_ms: p.position_ms,
+        duration_ms: p.duration_ms,
+        changed_at: p.changed_at,
+        created_at: p.created_at,
+        updated_at: p.updated_at,
+    })
 }
 
 /// The rows `query` selects for each bounded chunk of `ids`, in order.

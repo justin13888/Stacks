@@ -10046,7 +10046,7 @@
           "library"
         ],
         "summary": "List what to watch next.",
-        "description": "For each show the caller is watching, the episode after the furthest one\nwatched in the current run (the first, when none is). The show watched\nmost recently comes first; a show with nothing left to watch is not\nlisted.",
+        "description": "For each show the caller is watching, the episode they stopped in the\nmiddle of on a linked Beam server, or else the one after the furthest\nwatched in the current run (the first, when none is). A show with nothing\nleft to watch is not listed. Any other title they can resume is listed too,\nin the library or not, unless they paused, dropped, deleted or blocked it.\nThe title watched or stopped most recently comes first.",
         "operationId": "listUpNext",
         "parameters": [
           {
@@ -10610,6 +10610,636 @@
                         "type": {
                           "type": "string",
                           "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-date-range"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/titles/{ref}/resume-positions": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "List where the caller can resume a title.",
+        "description": "The movie, or each episode of the show they stopped in the middle of on a\nlinked Beam server, in episode order. The title need not be in the library.",
+        "operationId": "listResumePositions",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "description": "The title's reference, such as `tmdb:movie:550`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TitleRef"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the previous page. Omit for the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many items (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200.0,
+              "minimum": 1.0,
+              "format": "uint32"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request; Invalid cursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "about:blank"
+                            },
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "pointer": {
+                                    "type": "string",
+                                    "format": "json-pointer"
+                                  },
+                                  "detail": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object",
+                                "required": [
+                                  "pointer",
+                                  "detail"
+                                ]
+                              },
+                              "type": "array"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#invalid-cursor"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ResumePosition"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/resume-positions/{id}": {
+      "delete": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Clear a resume position.",
+        "description": "The caller's linked Beam servers clear theirs too.",
+        "operationId": "clearResumePosition",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The position's id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "the request succeeded and there is no content to send",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resume position not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#resume-position-not-found"
                         }
                       }
                     }
@@ -23966,7 +24596,7 @@
         "tags": [
           "connections"
         ],
-        "summary": "List what the caller watched in Beam that matches no title exactly.",
+        "summary": "List what the caller watched or started in Beam that matches no title exactly.",
         "description": "One item for each season, and for each movie. A title whose providers have\nyet to answer is not listed: it is matched by itself, or appears here.",
         "operationId": "listUnmatched",
         "parameters": [
@@ -29415,7 +30045,7 @@
         "tags": [
           "sync"
         ],
-        "summary": "Take what a linked user watched and unwatched on the Beam server.",
+        "summary": "Take what a linked user watched, unwatched and stopped in on the Beam server.",
         "description": "Success means every event was dealt with for good: applied, held because\nits title matches nothing exactly, or dropped. After anything else the\ncaller sends the whole batch again, and an event that was already taken\nchanges nothing.",
         "operationId": "deliverPeerEvents",
         "parameters": [
@@ -29898,7 +30528,7 @@
           "sync"
         ],
         "summary": "Read what a linked user has watched of up to 100 movies and episodes.",
-        "description": "A title Stacks knows nothing about for that user is absent. One that was\nunwatched has no plays.",
+        "description": "A title Stacks knows nothing about for that user is absent. One that was\nunwatched, or only started, has no plays.",
         "operationId": "queryPeerWatchStates",
         "parameters": [
           {
@@ -32635,29 +33265,92 @@
         ],
         "description": "One page of a collection."
       },
+      "ResumePosition": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "format": "uint32",
+            "description": "`null` for a movie."
+          },
+          "episode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "format": "uint32",
+            "description": "`null` for a movie."
+          },
+          "position_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "Milliseconds from the start."
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "The length of the file they stopped in, where it is known."
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they stopped there."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "position_ms",
+          "changed_at"
+        ],
+        "description": "Where the caller stopped in a movie or an episode."
+      },
       "UpNextItem": {
         "properties": {
           "title": {
             "$ref": "#/components/schemas/TitleSummary"
           },
           "season": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "maximum": 4294967295.0,
             "minimum": 0.0,
-            "format": "uint32"
+            "format": "uint32",
+            "description": "`null` for a movie."
           },
           "episode": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "maximum": 4294967295.0,
             "minimum": 0.0,
-            "format": "uint32"
+            "format": "uint32",
+            "description": "`null` for a movie."
           },
           "name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "`null` until the episode's details are known."
+            "description": "`null` for a movie, and until the episode's details are known."
           },
           "air_date": {
             "type": [
@@ -32668,7 +33361,18 @@
           },
           "aired": {
             "type": "boolean",
-            "description": "Whether it has aired: `false` when its air date is later or unknown."
+            "description": "Whether it can be watched: the caller is in the middle of it, or its air\ndate has come."
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumePosition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the caller stopped in it."
           },
           "last_watched_at": {
             "type": [
@@ -32676,17 +33380,15 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When the caller last watched anything of the show."
+            "description": "When the caller last watched the movie, or anything of the show."
           }
         },
         "type": "object",
         "required": [
           "title",
-          "season",
-          "episode",
           "aired"
         ],
-        "description": "The next episode of a show the caller is watching."
+        "description": "The next episode of a show, or a movie the caller stopped in the middle of."
       },
       "Page_UpNextItem": {
         "properties": {
@@ -32766,6 +33468,28 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/CalendarEpisode"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` to fetch the next page; `null` on the last page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "description": "One page of a collection."
+      },
+      "Page_ResumePosition": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResumePosition"
             },
             "type": "array"
           },
@@ -33711,6 +34435,10 @@
             "$ref": "#/components/schemas/RestoreTally",
             "description": "What the caller decided about titles from Beam servers."
           },
+          "positions": {
+            "$ref": "#/components/schemas/RestoreTally",
+            "description": "Where the caller can resume movies and episodes."
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/RestoredEntry"
@@ -33751,6 +34479,7 @@
           "blocklist",
           "notifications",
           "choices",
+          "positions",
           "changes",
           "left_out_channels",
           "warnings"
@@ -35402,7 +36131,7 @@
           "reason",
           "since"
         ],
-        "description": "A movie, or episodes of one season of a show, that a Beam server says the\ncaller watched and that match no title exactly."
+        "description": "A movie, or episodes of one season of a show, that a Beam server says the\ncaller watched or stopped in and that match no title exactly."
       },
       "Page_UnmatchedTitle": {
         "properties": {
@@ -36433,7 +37162,7 @@
     },
     {
       "name": "library",
-      "description": "Entries, watch runs and plays; the event log and history; what is up next and what airs when."
+      "description": "Entries, watch runs and plays; the event log and history; what is up next, where to resume, and what airs when."
     },
     {
       "name": "lists",

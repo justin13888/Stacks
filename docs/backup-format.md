@@ -26,7 +26,7 @@ on another server, connect the accounts again, from Beam.
 ```jsonc
 {
   "format": "stacks-backup",        // always this
-  "format_version": 5,              // this page describes version 5
+  "format_version": 6,              // this page describes version 6
   "exported_at": "2026-10-20T18:00:00Z",
   "generator": "stacks 0.1.0",
   "user": { "id": "…", "display_name": "Ada", "email": "…",
@@ -38,13 +38,14 @@ on another server, connect the accounts again, from Beam.
   "tags": [ … ],
   "blocklist": [ … ],
   "notifications": [ … ],
-  "choices": [ … ]
+  "choices": [ … ],
+  "positions": [ … ]
 }
 ```
 
 | Member | What it holds |
 | --- | --- |
-| `titles` | Every title an entry, list item, blocklist row or choice refers to. A title has its catalog `id` from the server the backup came from, its `name` and `kind`, and every external id it is known by in `refs`. Exactly one ref is `primary`: the public id (`tmdb:movie:550`, `anilist:show:21`). The others link the same title across providers (`mal`, `imdb`, `tvdb`). |
+| `titles` | Every title an entry, list item, blocklist row, choice or resume position refers to. A title has its catalog `id` from the server the backup came from, its `name` and `kind`, and every external id it is known by in `refs`. Exactly one ref is `primary`: the public id (`tmdb:movie:550`, `anilist:show:21`). The others link the same title across providers (`mal`, `imdb`, `tvdb`). |
 | `entries` | Every library entry. Soft-deleted ones are included, with `deleted_at` set. An entry has its `runs`, its `events` and its `tags`. |
 | `entries[].runs` | Each watch-through, with its dates and their precision (`day`, `month` or `year`). Run 1 is the first watch. A run has every `play`, and voided plays are included with `voided_at` set. A play names its episode by `season` and `number`. A movie play has no episode. |
 | `entries[].events` | The entry's append-only event log, oldest first. `before` and `after` are the rows as they were stored, so they keep the members that the release which wrote them had. |
@@ -53,6 +54,7 @@ on another server, connect the accounts again, from Beam.
 | `blocklist` | The titles the user never wants suggested. |
 | `notifications` | One switch per event the user has ever switched (`new_episode`, `import_completed`), with whether it is `enabled`. Where they are sent is not the user's to keep: the administrator configures the channels and the identity provider names the addresses. |
 | `choices` | What the user decided about titles from Beam servers that matched nothing exactly. Each names the title by the id the server gave it (`provider`, `kind`, `external_id`) and, for a show, the episode it starts with (`from`). `target` is the title it is, with the episode there that `from` is; no `target` means the user dismissed it. Later episodes of the season follow the choice, up to where another one begins. |
+| `positions` | Where the user can resume a movie or an episode, as linked Beam servers said, whether or not the title has an entry: `position_ms` and, where known, the `duration_ms` of the file. `changed_at` is when they stopped there. A position that was cleared (finished, unwatched or cleared by hand) stays, without a `position_ms`, so that an older one does not come back. |
 
 The catalog's metadata is not included: no overviews, posters, seasons or
 episode titles. The refs are enough to find each title again, and a restore
@@ -98,13 +100,19 @@ row and adds nothing.
 same row when it has the same id. Ids are also matched by their natural
 key: an entry by its title, a run by its number, a tag by its name, a
 list item by its title, a blocklist row by its title, a notification switch
-by its event, and a choice by the title and episode it starts with.
+by its event, a choice by the title and episode it starts with, and a resume position by its
+movie or episode.
 
 | Mode | An existing row | Plays, events, tag assignments |
 | --- | --- | --- |
 | `merge` (default) | An incoming value fills a field that is empty locally: a score, notes, a run date, a tag colour or a list description. A field that is set on both sides keeps the local value. | Unioned. A play the backup has voided is voided here too, unless this account restored it after that void. |
 | `skip` | Left untouched, with everything under it. | Added only under rows the restore adds. |
 | `overwrite` | The backup's values replace the local ones. | Unioned. |
+
+A resume position has a rule of its own: in `merge` and `overwrite` the one with
+the newest `changed_at` wins, and a time in the future counts as the time of the
+restore. `skip` keeps the one that is there. Then a position older than the last
+time its title was watched is cleared, as it is everywhere else.
 
 No mode deletes anything or un-voids a play. Every change a restore makes
 to a row that already existed is written to that entry's event log, so
@@ -126,7 +134,8 @@ account. Otherwise the play keeps its `import` source and loses the link.
 A play that came from a linked Beam server has the source `beam` and nothing
 else about the link, which stays with the server that made it. A restored one
 therefore counts as Stacks' own: unwatching the title in Beam later does not
-undo it. Plays from Beam that match no title yet are not in the document.
+undo it. Likewise, a resume position does not say which server it came from.
+Plays from Beam that match no title yet are not in the document.
 
 ### Versions
 
@@ -143,7 +152,8 @@ with a 422 `unsupported-backup-version`. Restore it with a newer Stacks.
 | 2 | Stacks 0.1.0 | The filter is typed, and gains `category`, `tag`, `user_score_min`, `user_score_max` and the `library` source. Has `notification_channels`, each with its subscriptions, and `secrets_included`. Upgrades to version 3 with a switch on for each event an enabled channel was subscribed to; the channels are left out and reported. |
 | 3 | Stacks 0.2.0 candidates | `notifications` replaces `notification_channels`, and nothing in the document is a secret. Upgrades to version 4 unchanged. |
 | 4 | development builds after Stacks 0.2.0-rc.2 | A play's `source` may be `beam`. Upgrades to version 5 with no `choices`. |
-| 5 | Later versions | This page. `choices` is new. |
+| 5 | development builds after Stacks 0.2.0-rc.2 | `choices` is new. Upgrades to version 6 with no `positions`. |
+| 6 | Later versions | This page. `positions` is new. |
 
 ### Refusals
 
@@ -151,7 +161,7 @@ with a 422 `unsupported-backup-version`. Restore it with a newer Stacks.
 | --- | --- | --- |
 | 422 | `unreadable-backup` | Not JSON, no `"format": "stacks-backup"`, or not a valid document of its version. |
 | 422 | `unsupported-backup-version` | Written by a newer Stacks. |
-| 422 | `invalid-backup` | The document contradicts itself, or breaks a rule the database holds every row to. Examples: an entry that names a title the document lacks, a score outside 0–100, a run date without its precision, a blank list or tag name, a list filter its own rules refuse (bounds out of range or out of order, an unknown status or category) or that names another account's tag, an `import_id` on a play whose source is not `import`, or settings that no release would write. |
+| 422 | `invalid-backup` | The document contradicts itself, or breaks a rule the database holds every row to. Examples: an entry that names a title the document lacks, a score outside 0–100, a run date without its precision, a blank list or tag name, a list filter its own rules refuse (bounds out of range or out of order, an unknown status or category) or that names another account's tag, an `import_id` on a play whose source is not `import`, a resume position of a show without its episode, or settings that no release would write. |
 | 413 | | Larger than the deployment's import size limit (`WW_IMPORT_MAX_BYTES`). |
 
 Nothing is written in any of these cases.

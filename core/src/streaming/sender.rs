@@ -6,9 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
+use sea_orm::ActiveValue::{NotSet, Set};
+use sea_orm::sea_query::{Expr, OnConflict, SimpleExpr};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr,
+    EntityTrait, FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Statement,
+    TransactionTrait,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -21,6 +24,7 @@ use crate::entity::{beam_outbox, episode, media_ref};
 use crate::jobs::handlers::link_merge::{LinkMergePayload, MAX_ATTEMPTS};
 use crate::jobs::repo::build_job;
 use crate::jobs::runner::backoff_for;
+use crate::library::ResumePoint;
 use crate::links::Links;
 use crate::media::catalog;
 use crate::peers::Peers;
@@ -40,6 +44,10 @@ const LINKS: usize = 8;
 /// For how long a link belongs to who claimed it, in seconds. Renewed before
 /// each request, which takes less.
 const LEASE_SECS: i64 = 120;
+
+/// How long after one resume position of a title a link is sent the next, in
+/// seconds.
+const POSITION_EVERY_SECS: i64 = 30;
 
 /// Sends what the outbox holds to the linked servers.
 pub struct Sender {
@@ -135,8 +143,15 @@ impl Sender {
         txn.commit().await
     }
 
-    /// What an ended link had yet to deliver goes nowhere.
+    /// What an ended link had yet to deliver goes nowhere, and a delivered
+    /// position need not be remembered for longer than it holds up the next.
     async fn drop_ended(&self) -> Result<(), DbErr> {
+        self.db
+            .execute_unprepared(&format!(
+                "DELETE FROM beam_outbox \
+                 WHERE sent_at <= now() - make_interval(secs => {POSITION_EVERY_SECS})"
+            ))
+            .await?;
         self.db
             .execute_unprepared(
                 "DELETE FROM beam_outbox o USING beam_links l \
@@ -161,7 +176,8 @@ impl Sender {
                 JOIN beam_links dl ON dl.id = d.link_id AND dl.state = 'active'
                 JOIN users u ON u.id = dl.user_id AND u.deactivated_at IS NULL
                 WHERE d.next_attempt_at <= now()
-                  AND EXISTS (SELECT 1 FROM beam_outbox o WHERE o.link_id = d.link_id)
+                  AND EXISTS (SELECT 1 FROM beam_outbox o
+                              WHERE o.link_id = d.link_id AND o.sent_at IS NULL)
                 FOR UPDATE OF d SKIP LOCKED)
             RETURNING s.link_id, l.peer, s.attempts
             "#,
@@ -186,7 +202,8 @@ impl Sender {
     }
 
     /// Deliver a claimed link's changes until none is left or one has to
-    /// wait. Those of an anime whose season has yet to be found stay behind.
+    /// wait. Those of an anime whose season has yet to be found stay behind,
+    /// and so does a position that comes too soon after the last of its title.
     /// Returns how many were delivered.
     async fn serve(&self, link: &Claimed) -> Result<usize, DbErr> {
         let to = ServiceLink {
@@ -200,6 +217,8 @@ impl Sender {
             let rows = beam_outbox::Entity::find()
                 .filter(beam_outbox::Column::LinkId.eq(to.id))
                 .filter(beam_outbox::Column::MediaId.not_in_subquery(numbering::waiting()))
+                .filter(beam_outbox::Column::SentAt.is_null())
+                .filter(due())
                 .order_by_asc(beam_outbox::Column::Seq)
                 .limit(BATCH)
                 .all(&self.db)
@@ -208,14 +227,15 @@ impl Sender {
                 break;
             }
             let changes = changes(&self.db, &rows).await?;
-            let ids: Vec<Uuid> = changes.iter().map(|c| c.id).collect();
             self.due_in(to.id, attempts, LEASE_SECS).await?;
             let sent = match self.service.deliver(&to, &changes).await {
                 Ok(()) => {
-                    self.delivered(ids).await?;
+                    self.delivered(&rows).await?;
                     Ok(rows.len())
                 }
-                Err(ServiceError::Refused(_)) => self.one_by_one(&to, attempts, changes).await?,
+                Err(ServiceError::Refused(_)) => {
+                    self.one_by_one(&to, attempts, &rows, &changes).await?
+                }
                 Err(e) => Err(e),
             };
             match sent {
@@ -239,31 +259,46 @@ impl Sender {
         &self,
         to: &ServiceLink,
         attempts: i32,
-        changes: Vec<WatchChange>,
+        rows: &[beam_outbox::Model],
+        changes: &[WatchChange],
     ) -> Result<Result<usize, ServiceError>, DbErr> {
         let mut delivered = 0;
-        for change in changes {
-            let id = change.id;
+        for (row, change) in rows.iter().zip(changes) {
             self.due_in(to.id, attempts, LEASE_SECS).await?;
-            match self
-                .service
-                .deliver(to, std::slice::from_ref(&change))
-                .await
-            {
+            match self.service.deliver(to, std::slice::from_ref(change)).await {
                 Ok(()) => delivered += 1,
                 Err(ServiceError::Refused(reason)) => {
-                    tracing::error!(peer = %to.server, link = %to.id, event = %id, %reason,
+                    tracing::error!(peer = %to.server, link = %to.id, event = %row.id, %reason,
                         "dropped a change the Beam server refuses");
                 }
                 Err(e) => return Ok(Err(e)),
             }
-            self.delivered(vec![id]).await?;
+            self.delivered(std::slice::from_ref(row)).await?;
         }
         Ok(Ok(delivered))
     }
 
-    /// Forget changes that need no more sending.
-    async fn delivered(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
+    /// Forget changes that need no more sending. Of a position, when it was
+    /// sent is kept, even if a newer one took its place in the meantime.
+    async fn delivered(&self, rows: &[beam_outbox::Model]) -> Result<(), DbErr> {
+        let (positions, others): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .partition(|row| row.kind == WatchChangeKind::Progress);
+        if !positions.is_empty() {
+            let sent = positions.into_iter().map(|row| beam_outbox::ActiveModel {
+                seq: NotSet,
+                sent_at: Set(Some(crate::db::now())),
+                ..row.clone().into_active_model().reset_all()
+            });
+            let kept = OnConflict::column(beam_outbox::Column::Id)
+                .update_column(beam_outbox::Column::SentAt)
+                .to_owned();
+            beam_outbox::Entity::insert_many(sent)
+                .on_conflict(kept)
+                .exec_without_returning(&self.db)
+                .await?;
+        }
+        let ids = others.into_iter().map(|row| row.id);
         beam_outbox::Entity::delete_many()
             .filter(beam_outbox::Column::Id.is_in(ids))
             .exec(&self.db)
@@ -281,6 +316,18 @@ impl Sender {
             "changes wait for a Beam server");
         self.due_in(link.link_id, attempts, retry_in).await
     }
+}
+
+/// Whether a change may go now: not a position so soon after the last one of
+/// its title.
+fn due() -> SimpleExpr {
+    Expr::cust(format!(
+        "(beam_outbox.kind <> 'progress' OR NOT EXISTS (\
+            SELECT 1 FROM beam_outbox p \
+            WHERE p.link_id = beam_outbox.link_id AND p.media_id = beam_outbox.media_id \
+              AND p.episode_id IS NOT DISTINCT FROM beam_outbox.episode_id \
+              AND p.sent_at > now() - make_interval(secs => {POSITION_EVERY_SECS})))"
+    ))
 }
 
 /// The queued rows as a service is told of them, with every id their titles
@@ -356,6 +403,12 @@ async fn changes<C: ConnectionTrait>(
                 count: row.play_count,
             },
             WatchChangeKind::Unwatched => Change::Unwatched,
+            WatchChangeKind::Progress => Change::Progress {
+                position: row.position_ms.map(|position_ms| ResumePoint {
+                    position_ms,
+                    duration_ms: row.duration_ms,
+                }),
+            },
         };
         out.push(WatchChange {
             id: row.id,

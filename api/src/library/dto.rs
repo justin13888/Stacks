@@ -12,6 +12,7 @@ use stacks_core::library::events::{Change as CoreChange, PlayState, RunState};
 use stacks_core::library::{EntryState, EntryView, LibrarySort, RunDate as CoreRunDate};
 use uuid::Uuid;
 
+use super::ResumePosition;
 use crate::catalog::{Category, Status, TitleSummary};
 use crate::ids::TitleRef;
 use crate::patch::Nullable;
@@ -560,18 +561,23 @@ pub struct HistoryEvent {
 
 // ------------------------------------------------------- up next, calendar
 
-/// The next episode of a show the caller is watching.
+/// The next episode of a show, or a movie the caller stopped in the middle of.
 #[derive(Clone, Debug, PartialEq, Schema, Serialize, Deserialize)]
 pub struct UpNextItem {
     pub title: TitleSummary,
-    pub season: u32,
-    pub episode: u32,
-    /// `null` until the episode's details are known.
+    /// `null` for a movie.
+    pub season: Option<u32>,
+    /// `null` for a movie.
+    pub episode: Option<u32>,
+    /// `null` for a movie, and until the episode's details are known.
     pub name: Option<String>,
     pub air_date: Option<Date>,
-    /// Whether it has aired: `false` when its air date is later or unknown.
+    /// Whether it can be watched: the caller is in the middle of it, or its air
+    /// date has come.
     pub aired: bool,
-    /// When the caller last watched anything of the show.
+    /// Where the caller stopped in it.
+    pub position: Option<ResumePosition>,
+    /// When the caller last watched the movie, or anything of the show.
     pub last_watched_at: Option<Timestamp>,
 }
 

@@ -1,6 +1,6 @@
 //! The first merge of a link: what the user had watched before it was made is
-//! queued for the server, one change per title, in batches. The server does
-//! the same on its side.
+//! queued for the server, one change per title, in batches, and then where
+//! they can resume. The server does the same on its side.
 //!
 //! Each batch moves the link's cursor in its own transaction, so a merge that
 //! was interrupted goes on where it stopped.
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::outbox::{self, Queued, To};
 use crate::entity::enums::WatchChangeKind;
 use crate::entity::{beam_link, beam_link_sync};
+use crate::library::positions::{self, Moved};
 
 /// How many titles are queued at once.
 pub const BATCH: usize = 100;
@@ -48,7 +49,21 @@ pub async fn next_batch(db: &DatabaseConnection, link_id: Uuid) -> Result<bool, 
     let titles = watched_after(&txn, &link, sync.merged_through).await?;
     let through = titles.last().map(|t| t.episode_id.unwrap_or(t.media_id));
     let more = titles.len() == BATCH;
-    let queued = titles.into_iter().map(|t| Queued {
+    let mut queued: Vec<Queued> = Vec::new();
+    if !more {
+        let mut stopped = positions::live(&txn, link.user_id).await?;
+        stopped.retain(|p| p.link_id != Some(link_id));
+        queued.extend(stopped.iter().rev().map(|p| {
+            Queued::progress(&Moved {
+                media_id: p.media_id,
+                episode_id: p.episode_id,
+                to: p.point(),
+                at: p.changed_at,
+                link_id: None,
+            })
+        }));
+    }
+    let watched = titles.into_iter().map(|t| Queued {
         media_id: t.media_id,
         episode_id: t.episode_id,
         at: t.watched_at.unwrap_or(t.logged_at),
@@ -56,8 +71,10 @@ pub async fn next_batch(db: &DatabaseConnection, link_id: Uuid) -> Result<bool, 
         watched_at: t.watched_at,
         by_hand: false,
         count: Some(i32::try_from(t.plays).unwrap_or(i32::MAX)),
+        position: None,
     });
-    outbox::queue(&txn, link.user_id, To::Only(link_id), queued.collect()).await?;
+    queued.splice(0..0, watched);
+    outbox::queue(&txn, link.user_id, To::Only(link_id), queued).await?;
     beam_link_sync::ActiveModel {
         link_id: Unchanged(link_id),
         merged_through: Set(through.or(sync.merged_through)),

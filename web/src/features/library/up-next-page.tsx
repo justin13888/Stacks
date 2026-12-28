@@ -1,30 +1,21 @@
-import {
-  infiniteQueryOptions,
-  useInfiniteQuery,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { CalendarDays, Clapperboard, Play, Sparkles } from "lucide-react";
+import { CalendarDays, Clapperboard, Sparkles } from "lucide-react";
 import {
   getListUpNextQueryKey,
   listUpNext,
   useListLibrary,
-  voidPlay,
 } from "@/api/library/library";
 import type { LibraryEntry, PageUpNextItem, UpNextItem } from "@/api/schemas";
 import { PageHeader } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { ErrorState, reportFailure } from "@/components/ui/error-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { LoadMore } from "@/components/ui/load-more";
 import { Poster } from "@/components/ui/poster";
 import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toast";
-import { episodeLabel } from "@/features/titles/episodes";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
-import { formatDay, formatInstant } from "@/lib/format";
-import { invalidateTracking, logEpisode } from "./entry";
+import { UpNextCard } from "./up-next-card";
 import { useQuickLog } from "./use-library";
 
 const upNextOptions = infiniteQueryOptions({
@@ -35,39 +26,10 @@ const upNextOptions = infiniteQueryOptions({
   getNextPageParam: (last: PageUpNextItem) => last.next_cursor ?? undefined,
 });
 
-/** Logs the episode an Up Next card offers, with an undo. */
-function useLogUpNext() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (item: UpNextItem) =>
-      logEpisode(item.title.ref, {
-        season: item.season,
-        episode: item.episode,
-      }),
-    onSuccess: ({ plays }, item) => {
-      toast({
-        tone: "success",
-        title: `Logged ${episodeLabel(item)}`,
-        description: item.title.title,
-        action: {
-          label: "Undo",
-          onClick: () => {
-            void Promise.all(plays.map((play) => voidPlay(play.id)))
-              .catch(reportFailure)
-              .finally(() => invalidateTracking(queryClient, item.title.ref));
-          },
-        },
-      });
-    },
-    onError: reportFailure,
-    onSettled: (_data, _error, item) =>
-      invalidateTracking(queryClient, item.title.ref),
-  });
-}
-
 /**
- * Home: the next episode of every show in progress (most recently watched
- * first), each one tap from logged, and the movies waiting on Planning.
+ * Home: the next episode of every show in progress and whatever else can be
+ * resumed (the latest first), each one tap from logged, and the movies
+ * waiting on Planning.
  */
 export function UpNextPage() {
   const upNext = useInfiniteQuery(upNextOptions);
@@ -156,66 +118,6 @@ function UpNextList({
       </ul>
       <LoadMore {...paging} />
     </>
-  );
-}
-
-function UpNextCard({ item }: { item: UpNextItem }) {
-  const { title_language } = usePreferences();
-  const log = useLogUpNext();
-  const name = displayTitle(item.title, title_language);
-  const label = episodeLabel(item);
-  return (
-    <article
-      aria-label={name}
-      className="flex gap-3 rounded-xl border border-line bg-surface p-3 shadow-raised"
-    >
-      <Link
-        to="/titles/$ref"
-        params={{ ref: item.title.ref }}
-        className="shrink-0 rounded-poster focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <Poster
-          src={item.title.poster_url}
-          title={name}
-          size="xs"
-          className="w-16"
-        />
-      </Link>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <Link
-          to="/titles/$ref"
-          params={{ ref: item.title.ref }}
-          className="truncate rounded-sm text-sm font-semibold text-fg hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          {name}
-        </Link>
-        <p className="truncate text-sm text-fg">
-          <span className="font-medium tabular-nums">{label}</span>
-          {item.name && <span className="text-fg-muted"> · {item.name}</span>}
-        </p>
-        <p className="text-xs text-fg-muted">
-          {item.aired
-            ? item.last_watched_at
-              ? `Last watched ${formatInstant(item.last_watched_at)}`
-              : "Ready to watch"
-            : item.air_date
-              ? `Airs ${formatDay(item.air_date)}`
-              : "Air date not announced"}
-        </p>
-        <div className="mt-auto flex justify-end">
-          <Button
-            size="sm"
-            variant={item.aired ? "primary" : "secondary"}
-            loading={log.isPending}
-            onClick={() => log.mutate(item)}
-            aria-label={`Log ${label} of ${name}`}
-          >
-            <Play aria-hidden className="size-4" />
-            Log {label}
-          </Button>
-        </div>
-      </div>
-    </article>
   );
 }
 

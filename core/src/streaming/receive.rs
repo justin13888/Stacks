@@ -1,4 +1,4 @@
-//! Applying what a linked server says was watched and unwatched.
+//! Applying what a linked server says was watched, unwatched and stopped at.
 //!
 //! Each event is one transaction, which also writes its `beam_events` row, so
 //! a repeated one is recognised and one that fails leaves nothing behind.
@@ -18,11 +18,13 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::matching::{self, Match, Season};
+use super::matching::{self, Match, Renumbered, Season};
+use super::progress::{self, of_episode};
 use super::{Change, Title, WatchChange, outbox};
 use crate::entity::enums::{BeamEventOutcome, HeldReason, PlaySource, WatchChangeKind};
 use crate::entity::{beam_event, beam_link, library_entry, media, play, user};
 use crate::jobs::handlers::metadata_refresh;
+use crate::library::positions::Moved;
 use crate::library::service::logging::{self, Received};
 use crate::library::{LibraryError, PlayBatch, plays, repo};
 use crate::links::LinkRefusal;
@@ -158,10 +160,7 @@ async fn receive(
         id: Set(id),
         link_id: Set(link.id),
         event_id: Set(change.id),
-        kind: Set(match change.change {
-            Change::Play { .. } => WatchChangeKind::Play,
-            Change::Unwatched => WatchChangeKind::Unwatched,
-        }),
+        kind: Set(change.change.kind()),
         at: Set(change.at.into()),
         outcome: Set(BeamEventOutcome::Ignored),
         media_id: Set(None),
@@ -202,7 +201,7 @@ pub(super) async fn settle(
     txn: &DatabaseTransaction,
     link: &beam_link::Model,
     event_id: Uuid,
-    mut change: WatchChange,
+    change: WatchChange,
     missing: &HashSet<MediaId>,
 ) -> Result<(), ReceiveError> {
     let mut found = matching::find(txn, link.user_id, &change.title).await?;
@@ -216,10 +215,7 @@ pub(super) async fn settle(
         found = matching::find(txn, link.user_id, &change.title).await?;
     }
     match found {
-        Match::Title(media, at) => {
-            change.title.renumber(at);
-            apply(txn, link, event_id, &change, &media).await
-        }
+        Match::Title(media, at) => apply(txn, link, event_id, &change, &media, at).await,
         Match::Waiting(Season {
             media_id,
             season,
@@ -238,8 +234,12 @@ pub(super) async fn settle(
     }
 }
 
-/// Leave an event out for good.
+/// Leave an event out for good. A position is not even remembered: there may be
+/// one every half a minute, and repeating it changes nothing either.
 pub(super) async fn ignore(txn: &DatabaseTransaction, event_id: Uuid) -> Result<(), ReceiveError> {
+    if progress::forget(txn, event_id).await? {
+        return Ok(());
+    }
     beam_event::ActiveModel {
         id: Unchanged(event_id),
         outcome: Set(BeamEventOutcome::Ignored),
@@ -262,6 +262,9 @@ async fn hold(
     media_id: Option<Uuid>,
 ) -> Result<(), ReceiveError> {
     let held = serde_json::to_value(change).map_err(|e| DbErr::Json(e.to_string()))?;
+    if change.change.kind() == WatchChangeKind::Progress {
+        progress::forget_held(txn, event_id, held["title"].clone()).await?;
+    }
     beam_event::ActiveModel {
         id: Unchanged(event_id),
         media_id: Set(media_id),
@@ -275,15 +278,20 @@ async fn hold(
     Ok(())
 }
 
-/// Apply the event `event_id` to the title it was matched to.
+/// Apply the event `event_id` to the title it was matched to, where its
+/// episode is `at`.
 pub(super) async fn apply(
     txn: &DatabaseTransaction,
     link: &beam_link::Model,
     event_id: Uuid,
     change: &WatchChange,
     media: &media::Model,
+    at: Renumbered,
 ) -> Result<(), ReceiveError> {
-    let (episode_id, batch) = match &change.title {
+    let others = matching::others(txn, &change.title, media.id).await?;
+    let mut title = change.title.clone();
+    title.renumber(at);
+    let (episode_id, batch) = match &title {
         Title::Movie { .. } => (None, PlayBatch::Movie),
         Title::Episode { season, number, .. } => {
             let episode = catalog::ensure_episode(txn, media.id, *season, *number).await?;
@@ -292,7 +300,19 @@ pub(super) async fn apply(
         }
     };
     let entry = repo::lock_entry(txn, link.user_id, media.id).await?;
+    let moved = |to| Moved {
+        media_id: media.id,
+        episode_id,
+        to,
+        at: change.at.into(),
+        link_id: Some(link.id),
+    };
     let applied = match (&change.change, entry) {
+        // Where to resume a title has nothing to do with the library.
+        (Change::Progress { position }, _) => {
+            let moved = moved(*position);
+            progress::store(txn, link, event_id, &moved, &others).await?
+        }
         // What the user deleted stays as they left it.
         (_, Some(entry)) if entry.deleted_at.is_some() => false,
         (Change::Unwatched, None) => false,
@@ -324,6 +344,9 @@ pub(super) async fn apply(
             title.log(txn, batch, received).await?
         }
     };
+    if change.change.kind() != WatchChangeKind::Progress {
+        progress::ended(txn, link, &moved(None), &others).await?;
+    }
     beam_event::ActiveModel {
         id: Unchanged(event_id),
         media_id: Set(Some(media.id)),
@@ -389,15 +412,11 @@ impl Watched<'_> {
         known: &[play::Model],
         received: &Received,
     ) -> Result<Option<DateTimeWithTimeZone>, DbErr> {
-        let episode = match self.episode_id {
-            Some(id) => beam_event::Column::EpisodeId.eq(id),
-            None => beam_event::Column::EpisodeId.is_null(),
-        };
         let unwatched = beam_event::Entity::find()
             .filter(beam_event::Column::LinkId.eq(received.link_id))
             .filter(beam_event::Column::Kind.eq(WatchChangeKind::Unwatched))
             .filter(beam_event::Column::MediaId.eq(self.media.id))
-            .filter(episode)
+            .filter(of_episode(self.episode_id))
             .filter(beam_event::Column::At.gt(received.at))
             .order_by_desc(beam_event::Column::At)
             .one(txn)

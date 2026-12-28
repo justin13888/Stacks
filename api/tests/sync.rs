@@ -179,7 +179,10 @@ async fn what_is_finished_in_beam_shows_in_stacks() {
     assert_eq!(kind, "play_logged");
     assert_eq!((play.source, play.watched_at), (PlaySource::Beam, Some(at)));
 
-    // Starting something adds nothing.
+    // Starting something adds nothing, but it can be resumed.
+    let stopped = client.get("/api/v1/titles/tmdb:movie:551/resume-positions");
+    let stopped = stopped.session(&w.ada).send().await.json::<Value>();
+    assert_eq!(stopped["items"][0]["position_ms"], 1000);
     client
         .get("/api/v1/library/tmdb:movie:551")
         .session(&w.ada)
@@ -222,6 +225,17 @@ async fn beam_reads_the_state_of_titles_that_are_new_to_it() {
         (state.last_watched_at, state.changed_at),
         (Some(at), Some(at))
     );
+    // What it stopped in has a position and no plays.
+    let position = json!({ "position_ms": 1000, "duration_ms": 9000 });
+    let progress = json!({ "title": fight_club(), "position": position });
+    let later = ago(1);
+    w.deliver(&client, json!([event(later, "progress", progress)]))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let response = w.signed(&client, STATES, &query).await;
+    let states = response.json::<Value>();
+    assert_eq!(states["states"][0]["position"], position);
+    assert_eq!(states["states"][0]["position_changed_at"], json!(later));
     client.assert_conformance();
 }
 

@@ -12,6 +12,7 @@ const TALLIES: readonly [keyof RestoreReport, string][] = [
   ["blocklist", "Hidden titles"],
   ["notifications", "Notification switches"],
   ["choices", "Matches chosen for Beam titles"],
+  ["positions", "Resume positions"],
 ];
 
 /** How many changed entries the diff lists before summing up the rest. */

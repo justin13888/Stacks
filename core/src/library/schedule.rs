@@ -1,5 +1,6 @@
 //! What to watch next, and what airs when: computed from the catalog's
-//! stored seasons and episodes and the plays of each entry's current run.
+//! stored seasons and episodes, the plays of each entry's current run and
+//! where the user stopped.
 //!
 //! Both lists are per user and small (one item per show, or the episodes of
 //! a few weeks), so each is computed whole in a fixed number of queries and
@@ -14,43 +15,44 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entity::enums::EntryStatus;
-use crate::entity::{episode, library_entry, media, season};
+use crate::entity::enums::{EntryStatus, MediaKind};
+use crate::entity::{blocklist, episode, library_entry, media, resume_position, season};
 use crate::media::catalog;
 
-use super::{plays, repo};
+use super::{plays, positions, repo};
 
-/// The next episode of one show the user is watching.
+/// The next episode of a show, or a movie the user stopped in the middle of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UpNext {
-    pub entry: library_entry::Model,
     pub media: media::Model,
-    pub season: i32,
-    pub number: i32,
+    /// The season and number of the episode, and `None` for a movie.
+    pub numbers: Option<(i32, i32)>,
     /// The stored episode, or `None` when only the season's episode count
     /// says it exists (its details have not been fetched yet).
     pub episode: Option<episode::Model>,
-    /// When the user last watched anything of the show.
+    /// Where the user stopped in it.
+    pub position: Option<resume_position::Model>,
+    /// When the user last watched the movie, or anything of the show.
     pub last_watched_at: Option<DateTimeWithTimeZone>,
 }
 
-/// Where an up-next item sits: most recently watched first, never-watched
-/// last, then by entry.
+/// Where an up-next item sits: the most recently watched or stopped first,
+/// never-watched last, then by title.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpNextPosition {
-    pub last_watched_at: Option<DateTimeWithTimeZone>,
-    pub entry_id: Uuid,
+    pub active_at: Option<DateTimeWithTimeZone>,
+    pub media_id: Uuid,
 }
 
 impl Ord for UpNextPosition {
     fn cmp(&self, other: &Self) -> Ordering {
-        let watched = match (&self.last_watched_at, &other.last_watched_at) {
+        let active = match (&self.active_at, &other.active_at) {
             (Some(a), Some(b)) => b.cmp(a),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => Ordering::Equal,
         };
-        watched.then_with(|| other.entry_id.cmp(&self.entry_id))
+        active.then_with(|| other.media_id.cmp(&self.media_id))
     }
 }
 
@@ -62,9 +64,10 @@ impl PartialOrd for UpNextPosition {
 
 impl UpNext {
     pub fn position(&self) -> UpNextPosition {
+        let stopped = self.position.as_ref().map(|p| p.changed_at);
         UpNextPosition {
-            last_watched_at: self.last_watched_at,
-            entry_id: self.entry.id,
+            active_at: self.last_watched_at.max(stopped),
+            media_id: self.media.id,
         }
     }
 }
@@ -88,10 +91,28 @@ fn known_episodes(
     known
 }
 
-/// For each show the user is watching, the episode after the furthest one
-/// watched in the current run (the first episode when none is), ordered by
-/// [`UpNextPosition`]. A show with nothing left is not listed.
+/// What to go on with, ordered by [`UpNextPosition`], each title once.
+///
+/// A show the user is watching has the episode they stopped in the middle of,
+/// if they watched nothing of it since, and otherwise the one after the
+/// furthest watched in the current run (the first episode when none is). With
+/// nothing left it is not listed. Any other title is listed while the user can
+/// resume it, unless they put it aside: paused, dropped, deleted or blocked.
 pub async fn up_next<C: ConnectionTrait>(db: &C, user_id: Uuid) -> Result<Vec<UpNext>, DbErr> {
+    // Newest first, so the first of a title is the one to go on with.
+    let stopped = positions::live(db, user_id).await?;
+    let mut out = next_of_shows(db, user_id, &stopped).await?;
+    out.extend(resumable(db, user_id, &stopped).await?);
+    out.sort_by_key(UpNext::position);
+    Ok(out)
+}
+
+/// The shows the user is watching.
+async fn next_of_shows<C: ConnectionTrait>(
+    db: &C,
+    user_id: Uuid,
+    stopped: &[resume_position::Model],
+) -> Result<Vec<UpNext>, DbErr> {
     let entries = repo::watching_shows(db, user_id).await?;
     let entry_ids: Vec<Uuid> = entries.iter().map(|(e, _)| e.id).collect();
     let media_ids: Vec<Uuid> = entries.iter().map(|(_, m)| m.id).collect();
@@ -130,22 +151,114 @@ pub async fn up_next<C: ConnectionTrait>(db: &C, user_id: Uuid) -> Result<Vec<Up
             .filter(|(_, e)| seen.contains(&e.id))
             .map(|(s, e)| (*s, e.number))
             .max();
-        let next = known
-            .into_iter()
-            .find(|(position, _)| furthest.is_none_or(|f| *position > f));
-        let Some(((season, number), episode)) = next else {
+        let last_watched_at = progress.get(&entry.id).copied().flatten();
+        let latest = stopped.iter().find(|p| p.media_id == media.id);
+        let resumed = latest.filter(|p| since(p, last_watched_at)).and_then(|p| {
+            let of_show = episodes.get(&media.id)?;
+            let (season, e) = of_show.iter().find(|(_, e)| Some(e.id) == p.episode_id)?;
+            Some(((*season, e.number), Some(e.clone())))
+        });
+        let next = resumed.or_else(|| {
+            known
+                .into_iter()
+                .find(|(position, _)| furthest.is_none_or(|f| *position > f))
+        });
+        let Some((numbers, episode)) = next else {
             continue;
         };
+        let position = episode.as_ref().and_then(|e| {
+            let mut stopped = stopped.iter();
+            stopped.find(|p| p.episode_id == Some(e.id)).cloned()
+        });
         out.push(UpNext {
-            last_watched_at: progress.get(&entry.id).copied().flatten(),
-            entry,
+            last_watched_at,
             media,
-            season,
-            number,
+            numbers: Some(numbers),
             episode,
+            position,
         });
     }
-    out.sort_by_key(UpNext::position);
+    Ok(out)
+}
+
+/// Whether the user stopped there after they last watched anything of the title.
+fn since(position: &resume_position::Model, watched: Option<DateTimeWithTimeZone>) -> bool {
+    watched.is_none_or(|at| position.changed_at > at)
+}
+
+/// The titles the user can resume that are not shows they are watching.
+async fn resumable<C: ConnectionTrait>(
+    db: &C,
+    user_id: Uuid,
+    stopped: &[resume_position::Model],
+) -> Result<Vec<UpNext>, DbErr> {
+    if stopped.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<Uuid> = stopped.iter().map(|p| p.media_id).collect();
+    let mut titles: HashMap<Uuid, media::Model> = media::Entity::find()
+        .filter(media::Column::Id.is_in(ids.clone()))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|m| (m.id, m))
+        .collect();
+    let blocked = blocklist::Entity::find()
+        .filter(blocklist::Column::UserId.eq(user_id))
+        .filter(blocklist::Column::MediaId.is_in(ids.clone()))
+        .all(db)
+        .await?;
+    for row in blocked {
+        titles.remove(&row.media_id);
+    }
+    let entries = library_entry::Entity::find()
+        .filter(library_entry::Column::UserId.eq(user_id))
+        .filter(library_entry::Column::MediaId.is_in(ids))
+        .all(db)
+        .await?;
+    let mut watched: HashMap<Uuid, Option<DateTimeWithTimeZone>> =
+        repo::progress_many(db, entries.iter().map(|e| e.id).collect())
+            .await?
+            .into_iter()
+            .map(|p| (p.entry_id, p.last_watched_at))
+            .collect();
+    let mut last_watched = HashMap::new();
+    for entry in entries {
+        let aside = matches!(entry.status, EntryStatus::Paused | EntryStatus::Dropped);
+        let show = titles.get(&entry.media_id).map(|m| m.kind) == Some(MediaKind::Show);
+        let listed = show && entry.status == EntryStatus::Watching;
+        if aside || listed || entry.deleted_at.is_some() {
+            titles.remove(&entry.media_id);
+        }
+        last_watched.insert(entry.media_id, watched.remove(&entry.id).flatten());
+    }
+
+    let episode_ids: Vec<Uuid> = stopped.iter().filter_map(|p| p.episode_id).collect();
+    let numbers = catalog::episode_numbers(db, &episode_ids).await?;
+    let mut episodes: HashMap<Uuid, episode::Model> = episode::Entity::find()
+        .filter(episode::Column::Id.is_in(episode_ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|e| (e.id, e))
+        .collect();
+    let mut out = Vec::new();
+    for position in stopped {
+        let last_watched_at = last_watched.get(&position.media_id).copied().flatten();
+        // Only the first of a title finds it here.
+        let Some(media) = titles.remove(&position.media_id) else {
+            continue;
+        };
+        if since(position, last_watched_at) {
+            out.push(UpNext {
+                media,
+                numbers: position.episode_id.and_then(|e| numbers.get(&e).copied()),
+                episode: position.episode_id.and_then(|e| episodes.remove(&e)),
+                position: Some(position.clone()),
+                last_watched_at,
+            });
+        }
+    }
     Ok(out)
 }
 
@@ -259,20 +372,20 @@ mod tests {
         let ids: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
         let mut positions = [
             UpNextPosition {
-                last_watched_at: None,
-                entry_id: ids[0],
+                active_at: None,
+                media_id: ids[0],
             },
             UpNextPosition {
-                last_watched_at: at(10),
-                entry_id: ids[1],
+                active_at: at(10),
+                media_id: ids[1],
             },
             UpNextPosition {
-                last_watched_at: at(20),
-                entry_id: ids[2],
+                active_at: at(20),
+                media_id: ids[2],
             },
         ];
         positions.sort();
-        let order: Vec<Uuid> = positions.iter().map(|p| p.entry_id).collect();
+        let order: Vec<Uuid> = positions.iter().map(|p| p.media_id).collect();
         assert_eq!(order, vec![ids[2], ids[1], ids[0]]);
     }
 }

@@ -1,5 +1,5 @@
 //! The caller's library: entries, watch runs, plays, the event log, and what
-//! is up next or airing.
+//! is up next, airing or can be resumed.
 //!
 //! Every title is named by its [`TitleRef`](crate::ids::TitleRef) and every
 //! stored title renders from its catalog snapshot, so the library reads
@@ -12,6 +12,7 @@ mod dto;
 mod entries;
 mod feeds;
 mod plays;
+mod positions;
 
 use kynos::prelude::*;
 use sea_orm::DatabaseConnection;
@@ -22,6 +23,7 @@ use stacks_core::tags::TagService;
 use uuid::Uuid;
 
 pub use dto::*;
+pub use positions::{ResumePosition, ResumePositionNotFound, ResumePositionPath};
 
 use crate::app::App;
 use crate::catalog::snapshot_summaries;
@@ -32,7 +34,7 @@ use crate::problem::Internal;
 #[derive(Tag)]
 #[tag(
     name = "library",
-    description = "Entries, watch runs and plays; the event log and history; what is up next and what airs when."
+    description = "Entries, watch runs and plays; the event log and history; what is up next, where to resume, and what airs when."
 )]
 pub struct Library;
 
@@ -208,5 +210,7 @@ pub(crate) fn group() -> Group<App> {
         feeds::list_history,
         feeds::list_up_next,
         feeds::list_calendar,
+        positions::list_resume_positions,
+        positions::clear_resume_position,
     ])
 }

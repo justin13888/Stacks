@@ -28,8 +28,8 @@ pub enum Again {
     All,
 }
 
-/// Episodes of one season, or a movie, that a linked server says were watched
-/// or unwatched and that match no title exactly.
+/// Episodes of one season, or a movie, that a linked server says were watched,
+/// unwatched or stopped in the middle and that match no title exactly.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unmatched {
     /// The event of the first of the episodes.
@@ -279,7 +279,7 @@ impl Receiver {
             .one(&txn)
             .await?
             .ok_or(ChoiceError::NotFound)?;
-        let mut change = read(&event).ok_or(ChoiceError::NotFound)?;
+        let change = read(&event).ok_or(ChoiceError::NotFound)?;
         // A movie has no episode, whatever was asked for.
         let target = target.map(|(media, at)| match media.kind {
             MediaKind::Movie => (media, None),
@@ -301,8 +301,7 @@ impl Receiver {
             // The server gave it no id, so it is this event's alone.
             match target {
                 Some((media, at)) => {
-                    change.title.renumber(at);
-                    receive::apply(&txn, &link, event.id, &change, media).await?;
+                    receive::apply(&txn, &link, event.id, &change, media, at).await?;
                 }
                 None => receive::ignore(&txn, event.id).await?,
             }

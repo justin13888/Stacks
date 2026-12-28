@@ -52,6 +52,7 @@ const PURGE_STATEMENTS: &[&str] = &[
     "DELETE FROM beam_outbox WHERE link_id IN (SELECT id FROM beam_links WHERE user_id = $1)",
     "DELETE FROM beam_link_sync WHERE link_id IN (SELECT id FROM beam_links WHERE user_id = $1)",
     "DELETE FROM beam_events WHERE link_id IN (SELECT id FROM beam_links WHERE user_id = $1)",
+    "DELETE FROM resume_positions WHERE user_id = $1",
     "DELETE FROM beam_links WHERE user_id = $1",
     "DELETE FROM anime_choices WHERE user_id = $1",
     "DELETE FROM sessions WHERE user_id = $1",

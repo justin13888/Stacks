@@ -117,6 +117,9 @@ async fn credentials_and_ops(db: &sea_orm::DatabaseConnection, user_id: uuid::Uu
          INSERT INTO beam_outbox (link_id, kind, media_id, at) \
          SELECT l.id, 'play', m.id, now() FROM beam_links l, (SELECT id FROM media LIMIT 1) m \
          WHERE l.user_id = '{user_id}';
+         INSERT INTO resume_positions (user_id, media_id, position_ms, changed_at, link_id) \
+         SELECT '{user_id}', m.id, 1, now(), l.id FROM beam_links l, (SELECT id FROM media LIMIT 1) m \
+         WHERE l.user_id = '{user_id}';
          INSERT INTO beam_pairings (user_id, peer, code_hash, expires_at) \
          VALUES ('{user_id}', 'Den', '{hash}', now());
          INSERT INTO anime_choices (user_id, provider, kind, external_id) \

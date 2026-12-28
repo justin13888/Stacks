@@ -1,16 +1,45 @@
-//! Restoring what an account has beside its library: which events it hears
-//! about, and what it decided about titles from linked servers.
+//! Restoring what an account has beside its library: the titles it blocked,
+//! which events it hears about, what it decided about titles from linked
+//! servers, and where it can resume.
 
 use sea_orm::ActiveValue::{Set, Unchanged};
 use sea_orm::sea_query::IntoCondition;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
 
-use crate::entity::{anime_choice, notification_preference};
+use crate::entity::{anime_choice, blocklist, notification_preference, resume_position};
+use crate::library::positions;
+use crate::media::catalog;
 
 use super::super::format;
 use super::{RestoreError, RestoreMode, Restorer, free_id};
 
 impl Restorer<'_> {
+    pub(super) async fn blocked(&mut self, x: &format::Blocked) -> Result<(), RestoreError> {
+        let media_id = self.local(x.title_id)?;
+        let exists = blocklist::Entity::find()
+            .filter(blocklist::Column::UserId.eq(self.user_id))
+            .filter(blocklist::Column::MediaId.eq(media_id))
+            .one(self.txn)
+            .await?
+            .is_some();
+        if exists {
+            self.report.blocklist.unchanged += 1;
+            return Ok(());
+        }
+        let id = free_id::<blocklist::Entity>(self.txn, x.id).await?;
+        blocklist::ActiveModel {
+            id: Set(id),
+            user_id: Set(self.user_id),
+            media_id: Set(media_id),
+            created_at: Set(x.created_at),
+            updated_at: Set(x.updated_at),
+        }
+        .insert(self.txn)
+        .await?;
+        self.report.blocklist.inserted += 1;
+        Ok(())
+    }
+
     pub(super) async fn switch(
         &mut self,
         s: &format::NotificationSwitch,
@@ -120,6 +149,71 @@ impl Restorer<'_> {
                 self.report.choices.updated += 1;
             }
             RestoreMode::Merge | RestoreMode::Overwrite => self.report.choices.unchanged += 1,
+        }
+        Ok(())
+    }
+
+    /// Where to resume, once every play is there and the user's links are held:
+    /// what was watched since clears a position, restored or not.
+    pub(super) async fn positions(
+        &mut self,
+        backup: &[format::Position],
+    ) -> Result<(), RestoreError> {
+        for p in backup {
+            self.position(p).await?;
+        }
+        Ok(positions::drop_watched(self.txn, self.user_id).await?)
+    }
+
+    /// The newest change of a title's position wins, and `skip` keeps the one
+    /// that is there.
+    async fn position(&mut self, p: &format::Position) -> Result<(), RestoreError> {
+        let media_id = self.local(p.title_id)?;
+        let episode_id = match &p.episode {
+            Some(e) => {
+                let episode = catalog::ensure_episode(self.txn, media_id, e.season, e.number);
+                Some(episode.await?.id)
+            }
+            None => None,
+        };
+        // One from the future would win over every later change.
+        let changed_at = p.changed_at.min(crate::db::now());
+        let local = positions::find(self.txn, self.user_id, media_id, episode_id).await?;
+        let Some(local) = local else {
+            let id = free_id::<resume_position::Entity>(self.txn, p.id).await?;
+            resume_position::ActiveModel {
+                id: Set(id),
+                user_id: Set(self.user_id),
+                media_id: Set(media_id),
+                episode_id: Set(episode_id),
+                position_ms: Set(p.position_ms),
+                duration_ms: Set(p.duration_ms),
+                changed_at: Set(changed_at),
+                link_id: Set(None),
+                created_at: Set(p.created_at),
+                updated_at: Set(p.updated_at),
+            }
+            .insert(self.txn)
+            .await?;
+            self.report.positions.inserted += 1;
+            return Ok(());
+        };
+        if self.mode == RestoreMode::Skip {
+            self.report.positions.skipped += 1;
+        } else if changed_at > local.changed_at {
+            resume_position::ActiveModel {
+                id: Unchanged(local.id),
+                position_ms: Set(p.position_ms),
+                duration_ms: Set(p.duration_ms),
+                changed_at: Set(changed_at),
+                link_id: Set(None),
+                ..Default::default()
+            }
+            .update(self.txn)
+            .await?;
+            self.report.positions.updated += 1;
+        } else {
+            self.report.positions.unchanged += 1;
         }
         Ok(())
     }

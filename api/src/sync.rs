@@ -69,7 +69,7 @@ async fn link(
     Ok(Links::new(db.clone(), peers).of_peer(peer, id).await?)
 }
 
-/// Take what a linked user watched and unwatched on the Beam server.
+/// Take what a linked user watched, unwatched and stopped in on the Beam server.
 ///
 /// Success means every event was dealt with for good: applied, held because
 /// its title matches nothing exactly, or dropped. After anything else the
@@ -97,7 +97,7 @@ async fn deliver_peer_events(
 /// Read what a linked user has watched of up to 100 movies and episodes.
 ///
 /// A title Stacks knows nothing about for that user is absent. One that was
-/// unwatched has no plays.
+/// unwatched, or only started, has no plays.
 #[kynos::post("/peer/watch-states", operation_id = "queryPeerWatchStates")]
 async fn query_peer_watch_states(
     Auth(_head): SignedPeer,

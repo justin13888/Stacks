@@ -27,6 +27,7 @@ import { formatInstant } from "@/lib/format";
 import { LibraryControls } from "./library-controls";
 import { displayTitle, usePreferences } from "./preferences";
 import { Progress, RunHistory } from "./progress";
+import { ResumePositions } from "./resume-positions";
 import { SeasonsGrid } from "./seasons-grid";
 import { TitleActions } from "./title-actions";
 
@@ -72,6 +73,7 @@ export function TitlePage({ titleRef }: { titleRef: TitleRef }) {
           )}
         </div>
       )}
+      <ResumePositions titleRef={titleRef} />
       {isShow &&
         (seasons.isPending ? (
           <Skeleton className="h-48" />

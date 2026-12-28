@@ -21,6 +21,9 @@
 //! - **overwrite**: the incoming values replace the local ones. Nothing is
 //!   ever deleted or un-voided: plays and events are still unioned.
 //!
+//! A resume position follows its own rule: the newest change wins, except that
+//! `skip` keeps one that is there.
+//!
 //! Every change to a row that already existed is written with its
 //! `entry_events` row, like any other library mutation; rows the restore
 //! inserts bring their own history from the backup.
@@ -38,8 +41,8 @@ use uuid::Uuid;
 
 use crate::entity::enums::{EntryEventKind, RefProvider};
 use crate::entity::{
-    blocklist, entry_event, entry_tag, import, library_entry, list, list_item, media_ref, play,
-    tag, user, watch_run,
+    entry_event, entry_tag, import, library_entry, list, list_item, media_ref, play, tag, user,
+    watch_run,
 };
 use crate::library::{events, plays};
 use crate::lists::fractional_index;
@@ -138,6 +141,7 @@ pub struct RestoreReport {
     pub blocklist: Tally,
     pub notifications: Tally,
     pub choices: Tally,
+    pub positions: Tally,
     /// Notification channels an older backup held. The administrator
     /// configures those now, so none was restored.
     pub left_out_channels: Vec<LeftOutChannel>,
@@ -187,6 +191,7 @@ pub async fn restore(
     };
     run.restore(&read.backup).await?;
     outbox::backup_restored(&txn, user_id, &run.voided).await?;
+    run.positions(&read.backup.positions).await?;
     let report = run.report;
     if options.dry_run {
         txn.rollback().await?;
@@ -991,32 +996,6 @@ impl Restorer<'_> {
         .insert(self.txn)
         .await?;
         self.report.list_items.inserted += 1;
-        Ok(())
-    }
-
-    async fn blocked(&mut self, x: &format::Blocked) -> Result<(), RestoreError> {
-        let media_id = self.local(x.title_id)?;
-        let exists = blocklist::Entity::find()
-            .filter(blocklist::Column::UserId.eq(self.user_id))
-            .filter(blocklist::Column::MediaId.eq(media_id))
-            .one(self.txn)
-            .await?
-            .is_some();
-        if exists {
-            self.report.blocklist.unchanged += 1;
-            return Ok(());
-        }
-        let id = free_id::<blocklist::Entity>(self.txn, x.id).await?;
-        blocklist::ActiveModel {
-            id: Set(id),
-            user_id: Set(self.user_id),
-            media_id: Set(media_id),
-            created_at: Set(x.created_at),
-            updated_at: Set(x.updated_at),
-        }
-        .insert(self.txn)
-        .await?;
-        self.report.blocklist.inserted += 1;
         Ok(())
     }
 }

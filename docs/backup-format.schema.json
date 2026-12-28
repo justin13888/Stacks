@@ -660,6 +660,69 @@
       ],
       "type": "string"
     },
+    "Position": {
+      "description": "Where to resume a movie or an episode, as a linked Beam server said.",
+      "properties": {
+        "changed_at": {
+          "description": "When the user stopped there, or cleared it. The newest wins.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "The length of the file it was measured in, where known.",
+          "format": "int64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "episode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EpisodeNumber"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a movie."
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "position_ms": {
+          "description": "Milliseconds from the start; absent once the position was cleared.",
+          "format": "int64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title_id",
+        "changed_at",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
     "Profile": {
       "description": "Who the backup belongs to. Informational: a restore applies the backup to\nwhoever restores it and never changes their identity.",
       "properties": {
@@ -815,7 +878,7 @@
       "description": "A title, by the external ids that name it.",
       "properties": {
         "id": {
-          "description": "The title's catalog id where the backup was taken; entries, list\nitems and blocklist rows refer to it.",
+          "description": "The title's catalog id where the backup was taken; entries, list\nitems, blocklist rows, choices and resume positions refer to it.",
           "format": "uuid",
           "type": "string"
         },
@@ -900,8 +963,8 @@
       "type": "string"
     },
     "format_version": {
-      "const": 5,
-      "description": "The format version; this document describes version 5. A reader\nrefuses a newer version and upgrades an older one.",
+      "const": 6,
+      "description": "The format version; this document describes version 6. A reader\nrefuses a newer version and upgrades an older one.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
@@ -924,6 +987,13 @@
       },
       "type": "array"
     },
+    "positions": {
+      "description": "Where the user stopped in movies and episodes, whether or not the\ntitle has an entry.",
+      "items": {
+        "$ref": "#/$defs/Position"
+      },
+      "type": "array"
+    },
     "settings": {
       "additionalProperties": true,
       "description": "The user's preferences, as stored (`users.settings`).",
@@ -936,7 +1006,7 @@
       "type": "array"
     },
     "titles": {
-      "description": "Every title any entry, list item, blocklist row or choice refers to.",
+      "description": "Every title any entry, list item, blocklist row, choice or resume\nposition refers to.",
       "items": {
         "$ref": "#/$defs/Title"
       },
@@ -966,7 +1036,8 @@
     "tags",
     "blocklist",
     "notifications",
-    "choices"
+    "choices",
+    "positions"
   ],
   "title": "Stacks backup",
   "type": "object"

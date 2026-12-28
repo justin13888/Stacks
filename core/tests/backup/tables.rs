@@ -19,6 +19,7 @@ const TABLES: &[&str] = &[
     "blocklist",
     "notification_preferences",
     "anime_choices",
+    "resume_positions",
 ];
 
 pub async fn counts(db: &sea_orm::DatabaseConnection) -> Vec<i64> {

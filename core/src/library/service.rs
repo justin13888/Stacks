@@ -266,7 +266,7 @@ impl LibraryService {
         Ok(repo::entries_by_ids(&self.db, entry_ids).await?)
     }
 
-    /// For each show the user is watching, the next episode to watch.
+    /// The next episode of each show in progress, and what else to resume.
     pub async fn up_next(&self, user_id: Uuid) -> Result<Vec<UpNext>, LibraryError> {
         Ok(schedule::up_next(&self.db, user_id).await?)
     }

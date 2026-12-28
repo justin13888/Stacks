@@ -97,7 +97,8 @@ api/                  stacks-api binary + library (kynos HTTP)
                       handlers, group()
     library/          The library area, split: mod.rs (Tag, group()),
                       dto.rs, entries.rs (entries + watch runs), plays.rs,
-                      feeds.rs (events, history, up next, calendar)
+                      feeds.rs (events, history, up next, calendar),
+                      positions.rs (where to resume)
   tests/              TestClient suites per area; support/ is the harness
                       (ephemeral DB, mock metadata, mock OIDC provider,
                       the generic status sweep), also the
@@ -119,7 +120,8 @@ core/                 stacks-core domain library (no HTTP)
                       show as one season), pacer, breaker, catalog
                       snapshot, category, service, mapping, enrichment,
                       filter, build_metadata_provider
-    library/          entries, watch runs, plays, the entry_events log
+    library/          entries, watch runs, plays, the entry_events log, and
+                      resume positions (from linked Beam servers)
     lists/            custom lists with string fractional indexing and
                       typed smart-list filters
     tags/             per-user tags + entry tags

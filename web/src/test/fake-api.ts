@@ -9,6 +9,7 @@ import type {
   LibraryEntryDetail,
   NewPlays,
   Preferences,
+  ResumePosition,
   RunDate,
   Tag,
   TitlePage,
@@ -28,6 +29,8 @@ export interface Write {
 export interface FakeApiOptions extends StoreSeed {
   preferences?: Partial<Preferences>;
   recommendations?: Record<string, TitlePage>;
+  /** Where the caller can resume, by title. Clearing one takes it out. */
+  positions?: Record<string, ResumePosition[]>;
   /**
    * The caller's tags. When given, putting one on an entry or taking it off
    * (`/library/{ref}/tags/{id}`) changes the entry; otherwise those routes
@@ -59,6 +62,7 @@ export function fakeApi(options: FakeApiOptions) {
     logPlays,
   } = createStore(options);
   const writes: Write[] = [];
+  const cleared = new Set<string>();
   // Entries removed from the library, kept whole until restored.
   const trash = new Map<string, NonNullable<ReturnType<typeof entries.get>>>();
 
@@ -120,6 +124,13 @@ export function fakeApi(options: FakeApiOptions) {
           freshness: { stale: false },
         });
       }
+      if (rest === "/resume-positions") {
+        const items = options.positions?.[ref] ?? [];
+        return json({
+          items: items.filter((p) => !cleared.has(p.id)),
+          next_cursor: null,
+        });
+      }
       if (rest === "/recommendations") {
         return json(
           options.recommendations?.[ref] ?? {
@@ -129,6 +140,12 @@ export function fakeApi(options: FakeApiOptions) {
           },
         );
       }
+    }
+
+    const positionMatch = path.match(/^\/resume-positions\/([^/]+)$/);
+    if (method === "DELETE" && positionMatch) {
+      cleared.add(positionMatch[1] ?? "");
+      return new Response(null, { status: 204 });
     }
 
     const entryMatch = path.match(/^\/library\/([^/]+)(\/.*)?$/);

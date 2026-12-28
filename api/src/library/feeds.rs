@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::entries::stored_title;
 use super::{
     CalendarEpisode, CalendarParams, EntryEvent, EntryNotFound, EntryPath, HistoryEvent,
-    InvalidDateRange, MAX_CALENDAR_DAYS, UpNextItem, unexpected, window,
+    InvalidDateRange, MAX_CALENDAR_DAYS, ResumePosition, UpNextItem, unexpected, window,
 };
 use crate::catalog::snapshot_summaries;
 use crate::page::{self, InvalidCursor, Page, PageParams};
@@ -132,10 +132,12 @@ pub(super) async fn list_history(
 
 /// List what to watch next.
 ///
-/// For each show the caller is watching, the episode after the furthest one
-/// watched in the current run (the first, when none is). The show watched
-/// most recently comes first; a show with nothing left to watch is not
-/// listed.
+/// For each show the caller is watching, the episode they stopped in the
+/// middle of on a linked Beam server, or else the one after the furthest
+/// watched in the current run (the first, when none is). A show with nothing
+/// left to watch is not listed. Any other title they can resume is listed too,
+/// in the library or not, unless they paused, dropped, deleted or blocked it.
+/// The title watched or stopped most recently comes first.
 #[kynos::get("/up-next", operation_id = "listUpNext")]
 pub(super) async fn list_up_next(
     Auth(caller): SignedIn,
@@ -156,14 +158,17 @@ pub(super) async fn list_up_next(
         .items
         .into_iter()
         .filter_map(|i| {
+            let (season, episode) = i.numbers.unzip();
+            let position = i.position.as_ref();
             let air_date = i.episode.as_ref().and_then(|e| e.air_date);
             Some(UpNextItem {
                 title: titles.get(&i.media.id)?.clone(),
-                season: u32::try_from(i.season).ok()?,
-                episode: u32::try_from(i.number).ok()?,
+                season: season.and_then(|n| u32::try_from(n).ok()),
+                episode: episode.and_then(|n| u32::try_from(n).ok()),
                 name: i.episode.as_ref().and_then(|e| e.title.clone()),
                 air_date: air_date.map(crate::temporal::date),
-                aired: air_date.is_some_and(|d| d <= today),
+                aired: position.is_some() || air_date.is_some_and(|d| d <= today),
+                position: position.and_then(|p| ResumePosition::new(p, i.numbers)),
                 last_watched_at: i.last_watched_at.map(crate::temporal::timestamp),
             })
         })

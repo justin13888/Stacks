@@ -141,6 +141,46 @@ describe("up next", () => {
     );
   });
 
+  test("a title stopped in the middle says what is left, and clears", async () => {
+    const position = {
+      id: "0194214d-9b00-7c4e-9a6f-2f6b8d1c7e10",
+      position_ms: 97 * 60_000,
+      duration_ms: 120 * 60_000,
+      changed_at: "2026-10-20T21:00:00Z",
+    };
+    const fake = upNextServer([{ title: MOVIE, aired: true, position }]);
+    const user = userEvent.setup();
+    const { container } = renderApp("/");
+    const card = await screen.findByRole("article", { name: "Fight Club" });
+    expect(within(card).getByText(/^23 min left · Stopped /)).toBeVisible();
+    await expectNoSeriousA11yViolations(container);
+    await user.click(
+      within(card).getByRole("button", {
+        name: "Clear the position in Fight Club",
+      }),
+    );
+    await waitFor(() =>
+      expect(fake.writesTo("/resume-positions/")).toEqual([
+        {
+          method: "DELETE",
+          path: `/resume-positions/${position.id}`,
+          body: undefined,
+        },
+      ]),
+    );
+    await user.click(
+      within(card).getByRole("button", { name: "Log Fight Club" }),
+    );
+    await screen.findByText("Logged the movie");
+    expect(fake.writesTo("/library/")).toEqual([
+      {
+        method: "POST",
+        path: `/library/${MOVIE.ref}/plays`,
+        body: { kind: "movie" },
+      },
+    ]);
+  });
+
   test("with nothing in progress it says how to start", async () => {
     upNextServer([]);
     renderApp("/");

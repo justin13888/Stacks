@@ -53,6 +53,8 @@ pub async fn seed(db: &DatabaseConnection) {
         INSERT INTO beam_events (id, link_id, event_id, kind, at) VALUES ('{BE}', '{BL}', '{BE}', 'play', now());
         INSERT INTO plays (id, run_id, episode_id, source, beam_event_id) VALUES (uuidv7(), '{R}', '{E}', 'beam', '{BE}');
         INSERT INTO beam_outbox (link_id, kind, media_id, at) VALUES ('{BL}', 'play', '{M}', now());
+        INSERT INTO resume_positions (user_id, media_id, episode_id, position_ms, duration_ms, changed_at, link_id)
+            VALUES ('{U}', '{M}', '{E}', 1, 2, now(), '{BL}');
         INSERT INTO beam_link_sync (link_id) VALUES ('{BL}');
         INSERT INTO anime_seasons (media_id, season) VALUES ('{M}', 1);
         INSERT INTO anime_lookups (media_id) VALUES ('{M}');
