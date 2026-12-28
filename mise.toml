@@ -81,7 +81,9 @@ depends = ["test:api", "test:core", "test:e2e", "test:web"]
 
 # Coverage gate: 80% line coverage on api and core, measured with the
 # DB-backed tests running (set DATABASE_URL to a PostgreSQL 18 server; without
-# it those tests skip and their code goes unmeasured).
+# it those tests skip and their code goes unmeasured). One after the other, not
+# `depends`: both keep their profiles in target/llvm-cov-target, so in parallel
+# api's tests would count towards core.
 [tasks.coverage]
 description = "Coverage gate: 80% line coverage on api and core"
 run = [{ task = "coverage:api" }, { task = "coverage:core" }]
@@ -194,11 +196,11 @@ run = "bun run format"
 
 [tasks."lint:web"]
 dir = "web"
-run = "bun run biome check --formatter-enabled=false ."
+run = "bun run lint"
 
 [tasks."lint-fix:web"]
 dir = "web"
-run = "bun run biome check --formatter-enabled=false --write ."
+run = "bun run lint:fix"
 
 [tasks."typecheck:web"]
 depends = ["codegen"]
@@ -241,11 +243,11 @@ run = "bun run format"
 
 [tasks."lint:browser"]
 dir = "e2e"
-run = "bun run biome check --formatter-enabled=false ."
+run = "bun run lint"
 
 [tasks."lint-fix:browser"]
 dir = "e2e"
-run = "bun run biome check --formatter-enabled=false --write ."
+run = "bun run lint:fix"
 
 [tasks."typecheck:browser"]
 dir = "e2e"

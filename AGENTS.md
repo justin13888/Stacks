@@ -315,9 +315,9 @@ task instead. A task whose script needs bash syntax calls a file in
 
 ```bash
 mise run check                        # full gate: format-check + lint + typecheck + test + contract + check:openapi + check:env-docs + check:compose + check:file-length (mirrors CI / pre-push)
-mise run lint                         # clippy -D warnings + biome lint (read-only)
+mise run lint                         # clippy -D warnings + biome lint rules and import order (read-only)
 mise run format                       # write cargo fmt + biome format fixes
-mise run lint-fix                     # apply clippy --fix + biome lint --fix
+mise run lint-fix                     # apply clippy --fix + biome lint and import-order fixes
 mise run test                         # cargo test (api + core + e2e; DB tests need DATABASE_URL) + Vitest (web)
 mise run commit-lint MSG_FILE         # one commit message (needs convco)
 mise run commit-lint:range BASE HEAD  # every commit in BASE..HEAD

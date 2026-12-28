@@ -60,8 +60,8 @@ elsewhere, add or extend a task instead. `mise tasks` shows everything.
 ```bash
 mise run check              # full gate: format-check + lint + typecheck + test + contract + check:openapi + check:env-docs + check:compose + check:file-length (same as CI / pre-push)
 mise run format             # write cargo fmt + biome format fixes
-mise run lint               # clippy -D warnings + biome lint (read-only)
-mise run lint-fix           # apply clippy --fix + biome lint --fix
+mise run lint               # clippy -D warnings + biome lint rules and import order (read-only)
+mise run lint-fix           # apply clippy --fix + biome lint and import-order fixes
 mise run test               # cargo test (api, core) + Vitest (web)
 mise run coverage           # cargo llvm-cov for api + core, 80% line minimum (set DATABASE_URL)
 mise run check:file-length  # fail on a file longer than its package's limit
@@ -100,8 +100,8 @@ mise task so the hooks, CI, and local invocations stay in lockstep.
 - **pre-commit (piped):**
   1. `mise run format:{api,core,web}` — `cargo fmt` for the Rust crates, `biome
      format --write` for `web/`, all in parallel.
-  2. `mise run lint-fix:{api,core,web}` — `cargo clippy --fix` and `biome lint
-     --fix`, after formatting completes.
+  2. `mise run lint-fix:{api,core,web}` — `cargo clippy --fix`, and biome's
+     lint and import-order fixes for `web/`, after formatting completes.
   Modified files are auto-staged via `stage_fixed: true`; you should not need
   to hand-format anything that hits a hook.
 - **commit-msg:** `mise run commit-lint` enforces Conventional Commits (needs
