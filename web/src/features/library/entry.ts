@@ -23,6 +23,7 @@ import {
   getListEntryEventsQueryKey,
   getListHistoryQueryKey,
   getListLibraryQueryKey,
+  getListResumePositionsQueryKey,
   getListUpNextQueryKey,
   logPlays,
   putLibraryEntry,
@@ -88,6 +89,7 @@ export async function invalidateTracking(
           getGetLibraryEntryQueryKey(ref),
           getGetTitleQueryKey(ref),
           getListEntryEventsQueryKey(ref),
+          getListResumePositionsQueryKey(ref),
         ]
       : []),
   ];

@@ -24596,7 +24596,7 @@
         "tags": [
           "connections"
         ],
-        "summary": "List what the caller watched in Beam that matches no title exactly.",
+        "summary": "List what the caller watched or started in Beam that matches no title exactly.",
         "description": "One item for each season, and for each movie. A title whose providers have\nyet to answer is not listed: it is matched by itself, or appears here.",
         "operationId": "listUnmatched",
         "parameters": [
@@ -36131,7 +36131,7 @@
           "reason",
           "since"
         ],
-        "description": "A movie, or episodes of one season of a show, that a Beam server says the\ncaller watched and that match no title exactly."
+        "description": "A movie, or episodes of one season of a show, that a Beam server says the\ncaller watched or stopped in and that match no title exactly."
       },
       "Page_UnmatchedTitle": {
         "properties": {

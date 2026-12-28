@@ -23,6 +23,7 @@ export function report(dryRun: boolean): RestoreReport {
     blocklist: NO_TALLY,
     notifications: NO_TALLY,
     choices: NO_TALLY,
+    positions: NO_TALLY,
     left_out_channels: [{ name: "Home hook", type: "webhook" }],
     changes: [
       { title: "tmdb:movie:550", action: "inserted" },

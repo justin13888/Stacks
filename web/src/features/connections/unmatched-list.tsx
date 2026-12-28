@@ -75,7 +75,7 @@ export function episodesOf({
   return `Season ${season}, episode${episodes.length > 1 ? "s" : ""} ${listed}`;
 }
 
-/** What was watched in Beam and matches no title exactly, if anything. */
+/** What was watched or started in Beam and matches no title exactly, if anything. */
 export function UnmatchedList() {
   const headingId = useId();
   const pages = useInfiniteQuery(unmatchedPagesOptions());
@@ -93,8 +93,8 @@ export function UnmatchedList() {
         Unmatched
       </h3>
       <p className="text-sm text-fg-muted">
-        You watched these in Beam, and Stacks cannot tell exactly which title
-        they are.
+        You watched or started these in Beam, and Stacks cannot tell exactly
+        which title they are.
       </p>
       <ul
         aria-labelledby={headingId}

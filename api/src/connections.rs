@@ -149,7 +149,7 @@ pub struct BeamTitleIds {
 }
 
 /// A movie, or episodes of one season of a show, that a Beam server says the
-/// caller watched and that match no title exactly.
+/// caller watched or stopped in and that match no title exactly.
 #[derive(Clone, Debug, PartialEq, Schema, Serialize, Deserialize)]
 pub struct UnmatchedTitle {
     pub id: Uuid,
@@ -396,7 +396,7 @@ async fn approve_pairing(
     Ok(Json(ApprovedPairing { continue_url }))
 }
 
-/// List what the caller watched in Beam that matches no title exactly.
+/// List what the caller watched or started in Beam that matches no title exactly.
 ///
 /// One item for each season, and for each movie. A title whose providers have
 /// yet to answer is not listed: it is matched by itself, or appears here.
