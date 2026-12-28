@@ -38,6 +38,12 @@ updates:
     commit-message:
       prefix: chore(deps)
       prefix-development: chore(deps)
+    # jsdom 31.3 moved an internal that vitest 5.1.2 reads, which breaks every
+    # file-upload test (vitest-dev/vitest#12288). Drop this once a vitest
+    # release carries the fix.
+    ignore:
+      - dependency-name: jsdom
+        versions: [">=31.3.0"]
     groups:
       bun:
         applies-to: version-updates
