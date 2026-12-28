@@ -5,6 +5,7 @@
 
 import {
   type QueryClient,
+  type QueryKey,
   queryOptions,
   useMutation,
   useQueryClient,
@@ -46,8 +47,11 @@ import { isApiProblem } from "@/lib/api-client";
  * library (a 404 is an answer here, not a failure).
  */
 export function entryQueryOptions(ref: TitleRef) {
+  // The generated key is typed for a cached `LibraryEntryDetail`; as a plain
+  // `QueryKey` it takes the type of this query, which also caches `null`.
+  const queryKey: QueryKey = getGetLibraryEntryQueryKey(ref);
   return queryOptions({
-    queryKey: getGetLibraryEntryQueryKey(ref),
+    queryKey,
     queryFn: async ({ signal }): Promise<LibraryEntryDetail | null> => {
       try {
         return await getLibraryEntry(ref, { signal });

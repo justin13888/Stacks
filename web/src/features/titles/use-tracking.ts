@@ -4,7 +4,6 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  getGetLibraryEntryQueryKey,
   logPlays,
   restorePlay,
   startRewatch,
@@ -27,6 +26,7 @@ import { formatRunDate } from "@/components/ui/when-field";
 import {
   addToLibrary,
   currentRun,
+  entryQueryOptions,
   invalidateTracking,
 } from "@/features/library/entry";
 import { today } from "@/lib/format";
@@ -41,7 +41,7 @@ interface Snapshot {
 /** The title page's cached entry for `ref`, and its optimistic updates. */
 export function useEntryCache(ref: TitleRef) {
   const queryClient = useQueryClient();
-  const queryKey = getGetLibraryEntryQueryKey(ref);
+  const { queryKey } = entryQueryOptions(ref);
   return {
     queryClient,
     /** Applies `update` to the cached entry and returns what it replaced. */
@@ -49,13 +49,13 @@ export function useEntryCache(ref: TitleRef) {
       update: (entry: LibraryEntryDetail) => LibraryEntryDetail,
     ): Promise<Snapshot> {
       await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData<Entry>(queryKey);
+      const previous = queryClient.getQueryData(queryKey);
       if (previous) queryClient.setQueryData(queryKey, update(previous));
       return { previous };
     },
     /** The cached entry as it stands. */
     current(): Entry {
-      return queryClient.getQueryData<Entry>(queryKey);
+      return queryClient.getQueryData(queryKey);
     },
     rollback(snapshot: Snapshot | undefined): void {
       if (snapshot) queryClient.setQueryData(queryKey, snapshot.previous);

@@ -6,6 +6,7 @@
 
 import {
   type QueryClient,
+  type QueryKey,
   queryOptions,
   useMutation,
   useQuery,
@@ -27,13 +28,18 @@ export function isUnauthenticated(error: unknown): boolean {
   return isApiProblem(error) && error.status === 401;
 }
 
+// The generated key is typed for a cached `CurrentSession`, and `queryOptions`
+// keeps a type a key already has. As a plain `QueryKey` it takes the type of
+// the query below, which also caches `null`.
+const sessionKey: QueryKey = getGetCurrentSessionQueryKey();
+
 /**
  * The current session, or `null` when signed out. A 401 is an answer, not an
  * error: it is cached as `null` so the route guard can redirect without
  * retrying. Any other failure (the API is down) stays an error.
  */
 export const sessionQueryOptions = queryOptions({
-  queryKey: getGetCurrentSessionQueryKey(),
+  queryKey: sessionKey,
   queryFn: async ({ signal }): Promise<CurrentSession | null> => {
     try {
       return await getCurrentSession({ signal });

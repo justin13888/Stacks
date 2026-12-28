@@ -19,6 +19,8 @@ import {
 import {
   browserNavigation,
   exchangeAuthorizationCode,
+  loadSession,
+  markSignedOut,
   sessionQueryOptions,
 } from "./use-auth";
 
@@ -35,6 +37,15 @@ describe("session query", () => {
     await expect(client.fetchQuery(sessionQueryOptions)).rejects.toMatchObject({
       status: 500,
     });
+  });
+
+  test("signing out caches null, so the guard does not ask again", async () => {
+    const api = mockApi(() => json(makeSession()));
+    const client = testQueryClient();
+    markSignedOut(client);
+    expect(client.getQueryData(sessionQueryOptions.queryKey)).toBeNull();
+    await expect(loadSession(client)).resolves.toBeNull();
+    expect(requestsOf(api)).toEqual([]);
   });
 });
 
