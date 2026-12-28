@@ -26,7 +26,7 @@ on another server, connect the accounts again, from Beam.
 ```jsonc
 {
   "format": "stacks-backup",        // always this
-  "format_version": 3,              // this page describes version 3
+  "format_version": 4,              // this page describes version 4
   "exported_at": "2026-10-20T18:00:00Z",
   "generator": "stacks 0.1.0",
   "user": { "id": "…", "display_name": "Ada", "email": "…",
@@ -121,6 +121,11 @@ list by its name and creation time.
 A play's `import_id` is kept only when that import belongs to the restoring
 account. Otherwise the play keeps its `import` source and loses the link.
 
+A play that came from a linked Beam server has the source `beam` and nothing
+else about the link, which stays with the server that made it. A restored one
+therefore counts as Stacks' own: unwatching the title in Beam later does not
+undo it. Plays from Beam that match no title yet are not in the document.
+
 ### Versions
 
 A newer Stacks can always read an older backup. Each older `format_version`
@@ -134,7 +139,8 @@ with a 422 `unsupported-backup-version`. Restore it with a newer Stacks.
 | 0 | pre-release builds (`{"version": 1, "entries": […]}`) | One row per live entry: status, score and the first run's dates. Upgrades to version 1 with those fields. Its `progress` count named no episodes, so it is dropped. |
 | 1 | development builds before Stacks 0.1.0 | A smart list's `filter` is any object. Upgrades to version 2 keeping the members version 1 defined (`media_type`, `genre`, `year_min`, `year_max`, `status`, `score_min`, `score_max`, `sort`) and dropping the rest, which never narrowed a list. A filter that is not an object is unreadable. |
 | 2 | Stacks 0.1.0 | The filter is typed, and gains `category`, `tag`, `user_score_min`, `user_score_max` and the `library` source. Has `notification_channels`, each with its subscriptions, and `secrets_included`. Upgrades to version 3 with a switch on for each event an enabled channel was subscribed to; the channels are left out and reported. |
-| 3 | Later versions | This page. `notifications` replaces `notification_channels`, and nothing in the document is a secret. |
+| 3 | Stacks 0.2.0 candidates | `notifications` replaces `notification_channels`, and nothing in the document is a secret. Upgrades to version 4 unchanged. |
+| 4 | Later versions | This page. A play's `source` may be `beam`. |
 
 ### Refusals
 

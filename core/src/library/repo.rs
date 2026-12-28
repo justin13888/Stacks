@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::db::now;
 use crate::entity::enums::{EntryStatus, MediaKind};
-use crate::entity::{entry_progress, entry_tag, library_entry, media, tag, watch_run};
+use crate::entity::{entry_progress, entry_tag, library_entry, media, play, tag, watch_run};
 
 /// The user's entry for a title, including a soft-deleted one.
 pub async fn find_entry<C: ConnectionTrait>(
@@ -41,6 +41,25 @@ pub async fn lock_entry<C: ConnectionTrait>(
     library_entry::Entity::find()
         .filter(library_entry::Column::UserId.eq(user_id))
         .filter(library_entry::Column::MediaId.eq(media_id))
+        .lock_exclusive()
+        .one(db)
+        .await
+}
+
+/// The user's entry a play belongs to, locked as [`lock_entry`] does.
+pub async fn lock_entry_of_play<C: ConnectionTrait>(
+    db: &C,
+    user_id: Uuid,
+    play_id: Uuid,
+) -> Result<Option<library_entry::Model>, DbErr> {
+    let Some(play) = play::Entity::find_by_id(play_id).one(db).await? else {
+        return Ok(None);
+    };
+    let Some(run) = find_run(db, play.run_id).await? else {
+        return Ok(None);
+    };
+    library_entry::Entity::find_by_id(run.entry_id)
+        .filter(library_entry::Column::UserId.eq(user_id))
         .lock_exclusive()
         .one(db)
         .await

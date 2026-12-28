@@ -18,6 +18,8 @@ use stacks_core::auth::{AuthError, AuthService};
 use stacks_core::jobs::{JobContext, JobRunner};
 use stacks_core::notifications::Channels;
 use stacks_core::peers::{CHECK_INTERVAL, Peers};
+use stacks_core::streaming::beam::Beam;
+use stacks_core::streaming::sender::{SEND_INTERVAL, Sender};
 use stacks_link::{KeyError, SecretKey};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
@@ -101,6 +103,11 @@ async fn main() -> Result<()> {
         let (peers, db, stop) = (peers.clone(), db.clone(), stop_jobs.clone());
         async move { peers.watch(&db, CHECK_INTERVAL, stop).await }
     });
+
+    // What users watch goes to their linked servers within seconds.
+    let beam = Arc::new(Beam::new(peers.clone()));
+    let sender = Sender::new(db.clone(), peers.clone(), beam);
+    tokio::spawn(sender.run(SEND_INTERVAL, stop_jobs.clone()));
 
     if !config.server.metrics_bind.trim().is_empty() {
         let addr: SocketAddr = config

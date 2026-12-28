@@ -164,7 +164,8 @@ pub fn router(
     let peers = Router::<App>::new()
         .intercept(per_client(settings.peer_rate_limit_per_minute))
         .group(crate::peers::key_group())
-        .group(crate::peers::group());
+        .group(crate::peers::group())
+        .group(crate::sync::group());
 
     Router::<App>::new()
         .info(info())

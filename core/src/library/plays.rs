@@ -5,13 +5,13 @@
 //! (see the baseline migration's `stacks_plays_void_only` trigger).
 
 use sea_orm::ActiveValue::{Set, Unchanged};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, Order, QueryFilter,
     QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
-use crate::db::now;
 use crate::entity::play;
 
 use super::repo::runs_for_entry;
@@ -35,12 +35,16 @@ pub async fn lock_play<C: ConnectionTrait>(
         .await
 }
 
-/// Mark a play voided. With [`restore_play`], the only write a play ever
-/// receives after insert.
-pub async fn void_play<C: ConnectionTrait>(db: &C, play_id: Uuid) -> Result<play::Model, DbErr> {
+/// Mark a play voided, as of `at`. With [`restore_play`], the only write a
+/// play ever receives after insert.
+pub async fn void_play<C: ConnectionTrait>(
+    db: &C,
+    play_id: Uuid,
+    at: DateTimeWithTimeZone,
+) -> Result<play::Model, DbErr> {
     play::ActiveModel {
         id: Unchanged(play_id),
-        voided_at: Set(Some(now())),
+        voided_at: Set(Some(at)),
         ..Default::default()
     }
     .update(db)
@@ -93,6 +97,18 @@ pub async fn plays_for_entry<C: ConnectionTrait>(
         .await
 }
 
+/// Every play, in any run of an entry, of one of its episodes or, with no
+/// `episode_id`, of the movie it is. Oldest first, voided ones included.
+pub async fn plays_of_title<C: ConnectionTrait>(
+    db: &C,
+    entry_id: Uuid,
+    episode_id: Option<Uuid>,
+) -> Result<Vec<play::Model>, DbErr> {
+    let mut plays = plays_for_entry(db, entry_id).await?;
+    plays.retain(|p| p.episode_id == episode_id);
+    Ok(plays)
+}
+
 /// Insert many plays in one statement. The caller builds the full rows
 /// (ids and timestamps included), so they are returned as stored.
 pub async fn insert_plays<C: ConnectionTrait>(db: &C, rows: &[play::Model]) -> Result<(), DbErr> {
@@ -104,6 +120,7 @@ pub async fn insert_plays<C: ConnectionTrait>(db: &C, rows: &[play::Model]) -> R
             watched_at: Set(p.watched_at),
             source: Set(p.source),
             import_id: Set(p.import_id),
+            beam_event_id: Set(p.beam_event_id),
             voided_at: Set(p.voided_at),
             created_at: Set(p.created_at),
             updated_at: Set(p.updated_at),

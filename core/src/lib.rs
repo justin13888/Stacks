@@ -14,6 +14,7 @@ pub mod pagination;
 pub mod patch;
 pub mod peers;
 pub mod stats;
+pub mod streaming;
 pub mod tags;
 pub mod user;
 

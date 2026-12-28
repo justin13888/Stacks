@@ -19,8 +19,8 @@ api/src/lists.rs 848
 api/tests/library.rs 1304
 
 core/migration/src/m20261101_000001_baseline.rs 579
-core/src/import_export/backup/restore.rs 1114
-core/src/library/service.rs 734
+core/src/import_export/backup/restore.rs 1111
+core/src/library/service.rs 637
 core/src/media/catalog.rs 632
 core/src/media/mapping.rs 573
 core/src/media/provider.rs 897

@@ -342,6 +342,8 @@ pub enum PlaySource {
     Bulk,
     /// From an import.
     Import,
+    /// From a linked Beam server.
+    Beam,
 }
 
 impl From<CorePlaySource> for PlaySource {
@@ -350,6 +352,7 @@ impl From<CorePlaySource> for PlaySource {
             CorePlaySource::Manual => Self::Manual,
             CorePlaySource::Bulk => Self::Bulk,
             CorePlaySource::Import => Self::Import,
+            CorePlaySource::Beam => Self::Beam,
         }
     }
 }

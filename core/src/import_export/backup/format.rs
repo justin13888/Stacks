@@ -1,4 +1,4 @@
-//! The Stacks backup document, format version 3.
+//! The Stacks backup document, format version 4.
 //!
 //! These types are the format's definition: `docs/backup-format.schema.json`
 //! is generated from them (`mise run gen:backup-schema`) and a test fails when
@@ -28,7 +28,7 @@ use crate::media::filter::FilterQuery;
 pub const FORMAT: &str = "stacks-backup";
 
 /// The format version this release writes, and the newest it reads.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// A whole-account backup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -37,7 +37,7 @@ pub struct Backup {
     /// Always `stacks-backup`.
     #[schemars(extend("const" = FORMAT))]
     pub format: String,
-    /// The format version; this document describes version 3. A reader
+    /// The format version; this document describes version 4. A reader
     /// refuses a newer version and upgrades an older one.
     #[schemars(extend("const" = FORMAT_VERSION))]
     pub format_version: u32,
@@ -147,6 +147,8 @@ pub struct Play {
     /// The episode watched; absent for a movie.
     pub episode: Option<EpisodeRef>,
     pub watched_at: Option<DateTimeWithTimeZone>,
+    /// Where the play came from. One from a linked Beam server is `beam`; the
+    /// link itself is not in the document.
     pub source: PlaySource,
     /// The import the play came from, where it was recorded.
     pub import_id: Option<Uuid>,

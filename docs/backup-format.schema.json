@@ -517,7 +517,8 @@
           ]
         },
         "source": {
-          "$ref": "#/$defs/PlaySource"
+          "$ref": "#/$defs/PlaySource",
+          "description": "Where the play came from. One from a linked Beam server is `beam`; the\nlink itself is not in the document."
         },
         "updated_at": {
           "format": "date-time",
@@ -552,7 +553,8 @@
       "enum": [
         "manual",
         "bulk",
-        "import"
+        "import",
+        "beam"
       ],
       "type": "string"
     },
@@ -789,8 +791,8 @@
       "type": "string"
     },
     "format_version": {
-      "const": 3,
-      "description": "The format version; this document describes version 3. A reader\nrefuses a newer version and upgrades an older one.",
+      "const": 4,
+      "description": "The format version; this document describes version 4. A reader\nrefuses a newer version and upgrades an older one.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"

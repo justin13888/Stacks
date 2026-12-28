@@ -148,6 +148,16 @@ describe("describing events", () => {
       ).lines,
     ).toEqual(["Watched Dune"]);
   });
+
+  test("a play from a linked server says so", () => {
+    const { lines } = describeChange(
+      { kind: "play_logged", play: play("b", { source: "beam" }) },
+      "Frieren",
+      "point_100",
+      new Set(),
+    );
+    expect(lines).toEqual(["Watched S1E3 of Frieren on Beam"]);
+  });
 });
 
 describe("history", () => {

@@ -3,7 +3,10 @@
 //! The schema itself lives in the migrations (`core/migration/src/`); these
 //! types mirror it.
 
+pub mod beam_event;
 pub mod beam_link;
+pub mod beam_link_sync;
+pub mod beam_outbox;
 pub mod beam_pairing;
 pub mod blocklist;
 pub mod entry_event;

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, TransactionTrait};
 use uuid::Uuid;
 
-use crate::entity::enums::{EntryEventKind, EntryStatus, MediaKind, PlaySource};
+use crate::entity::enums::{EntryEventKind, EntryStatus, PlaySource};
 use crate::entity::{entry_progress, library_entry, media, play, tag, watch_run};
 use crate::media::catalog;
 use crate::pagination::Slice;
@@ -16,9 +16,12 @@ use super::events::{Described, EntryState};
 use super::listing::{self, EntryPosition, LibraryFilter, LibrarySort};
 use super::patch::{EntryPatch, RunDate, RunPatch};
 use super::schedule::{self, CalendarEpisode, UpNext};
-use super::{LibraryError, completion, events, plays, repo};
-use writes::{apply_patch, ensure_entry, insert_run, restore_entry, set_status, start_by, today};
+use super::{LibraryError, events, plays, repo};
+use crate::streaming::outbox;
+use logging::Stamp;
+use writes::{apply_patch, ensure_entry, insert_run, restore_entry, set_status, today};
 
+pub(crate) mod logging;
 pub(in crate::library) mod writes;
 
 /// An entry with its catalog snapshot and derived progress.
@@ -48,14 +51,6 @@ pub enum PlayBatch {
     /// One play of each listed `(season, episode)` not already watched in
     /// the current run.
     Unwatched(Vec<(i32, i32)>),
-}
-
-/// When and how a batch of plays was watched.
-struct Stamp {
-    watched_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
-    on: Option<RunDate>,
-    source: PlaySource,
-    import_id: Option<Uuid>,
 }
 
 /// An episode watched in a run, with when it was last watched and the live
@@ -514,6 +509,7 @@ impl LibraryService {
             on: None,
             source,
             import_id,
+            received: None,
         };
         self.log_batch(user_id, media, batch, stamp).await
     }
@@ -538,6 +534,7 @@ impl LibraryService {
             on,
             source,
             import_id: None,
+            received: None,
         };
         self.log_batch(user_id, media, batch, stamp).await
     }
@@ -549,141 +546,49 @@ impl LibraryService {
         batch: PlayBatch,
         stamp: Stamp,
     ) -> Result<Vec<play::Model>, LibraryError> {
-        let Stamp {
-            watched_at,
-            on,
-            source,
-            import_id,
-        } = stamp;
-        let (episodes, skip_watched) = match batch {
-            PlayBatch::Movie if media.kind == MediaKind::Movie => (vec![None], false),
-            PlayBatch::Movie => return Err(LibraryError::NotAMovie),
-            _ if media.kind != MediaKind::Show => return Err(LibraryError::NotAShow),
-            PlayBatch::Episodes(e) => (e.into_iter().map(Some).collect::<Vec<_>>(), false),
-            PlayBatch::Unwatched(e) => (e.into_iter().map(Some).collect::<Vec<_>>(), true),
-        };
         let txn = self.db.begin().await?;
-        let index = catalog::episodes_of_many(&txn, &[media.id])
-            .await?
-            .remove(&media.id)
-            .unwrap_or_default();
-        let index: HashMap<(i32, i32), Uuid> = index
-            .into_iter()
-            .map(|(s, e)| ((s, e.number), e.id))
-            .collect();
-        let mut episode_ids: Vec<Option<Uuid>> = Vec::with_capacity(episodes.len());
-        for episode in &episodes {
-            episode_ids.push(match episode {
-                Some(key) => Some(match index.get(key) {
-                    Some(id) => *id,
-                    None => {
-                        catalog::ensure_episode(&txn, media.id, key.0, key.1)
-                            .await?
-                            .id
-                    }
-                }),
-                None => None,
-            });
-        }
-        // A trashed entry counts too: `ensure_entry` restores it with the
-        // same current run, so what that run has seen is still seen.
-        if skip_watched
-            && let Some(entry) = repo::lock_entry(&txn, user_id, media.id).await?
-            && let Some(run) = repo::current_run(&txn, entry.id).await?
-        {
-            let seen: std::collections::HashSet<Uuid> = plays::live_plays_in_runs(&txn, &[run.id])
-                .await?
-                .into_iter()
-                .filter_map(|p| p.episode_id)
-                .collect();
-            episode_ids.retain(|e| e.is_none_or(|id| !seen.contains(&id)));
-        }
-        if episode_ids.is_empty() {
-            txn.commit().await?;
-            return Ok(Vec::new());
-        }
-        let (mut entry, _) =
-            ensure_entry(&txn, user_id, media.id, EntryStatus::Watching, on).await?;
-        if entry.status == EntryStatus::Planning {
-            entry = set_status(&txn, user_id, entry, EntryStatus::Watching, on).await?;
-        }
-        let run = match repo::current_run(&txn, entry.id).await? {
-            Some(r) => r,
-            None => {
-                let started = on.unwrap_or_else(today);
-                insert_run(&txn, user_id, entry.id, 1, Some(started), None).await?
-            }
-        };
-        if let Some(on) = on {
-            start_by(&txn, user_id, &run, on).await?;
-        }
-        let now = crate::db::now();
-        let logged: Vec<play::Model> = episode_ids
-            .into_iter()
-            .map(|episode_id| play::Model {
-                id: Uuid::now_v7(),
-                run_id: run.id,
-                episode_id,
-                watched_at,
-                source,
-                import_id,
-                voided_at: None,
-                created_at: now,
-                updated_at: now,
-            })
-            .collect();
-        plays::insert_plays(&txn, &logged).await?;
-        let afters: Vec<(Uuid, &play::Model)> = logged.iter().map(|p| (entry.id, p)).collect();
-        events::record_many(&txn, user_id, EntryEventKind::PlayLogged, &afters).await?;
-        if completion::completes(&txn, media, &entry, &run, &logged, on).await? {
-            let done = completion::finished_on(&txn, user_id, &run, on, watched_at).await?;
-            set_status(&txn, user_id, entry, EntryStatus::Completed, done).await?;
-        }
+        let logged = logging::log(&txn, user_id, media, batch, stamp).await?;
         txn.commit().await?;
         Ok(logged)
     }
 
-    /// Undo a play by voiding it. The play row is kept.
+    /// Undo a play by voiding it. The play row is kept. A title left without
+    /// a play is unwatched on the user's linked servers too.
     pub async fn void_play(
         &self,
         user_id: Uuid,
         play_id: Uuid,
     ) -> Result<play::Model, LibraryError> {
         let txn = self.db.begin().await?;
-        let (play, entry_id) = owned_play(&txn, user_id, play_id).await?;
+        let (play, entry) = owned_play(&txn, user_id, play_id).await?;
         if play.voided_at.is_some() {
             return Err(LibraryError::AlreadyVoided);
         }
-        let after = plays::void_play(&txn, play.id).await?;
-        events::record(
-            &txn,
-            entry_id,
-            user_id,
-            EntryEventKind::PlayVoided,
-            Some(&play),
-            Some(&after),
-        )
-        .await?;
+        let at = crate::db::now();
+        let after = logging::void(&txn, &entry, &play, at).await?;
+        outbox::voided(&txn, &entry, play.episode_id, at, None).await?;
         txn.commit().await?;
         Ok(after)
     }
 
     /// Undo a void: the play counts again, exactly as it was logged (same
-    /// id, run, episode, time and source).
+    /// id, run, episode, time and source). A title that had no other play is
+    /// watched again on the user's linked servers too.
     pub async fn restore_play(
         &self,
         user_id: Uuid,
         play_id: Uuid,
     ) -> Result<play::Model, LibraryError> {
         let txn = self.db.begin().await?;
-        let (play, entry_id) = owned_play(&txn, user_id, play_id).await?;
+        let (play, entry) = owned_play(&txn, user_id, play_id).await?;
         if play.voided_at.is_none() {
             return Err(LibraryError::NotVoided);
         }
+        outbox::restored(&txn, &entry, &play, crate::db::now()).await?;
         let after = plays::restore_play(&txn, play.id).await?;
         events::record(
             &txn,
-            entry_id,
+            entry.id,
             user_id,
             EntryEventKind::PlayRestored,
             Some(&play),
@@ -702,23 +607,21 @@ async fn media_row(db: &DatabaseConnection, media_id: Uuid) -> Result<media::Mod
         .ok_or_else(|| LibraryError::Db(DbErr::RecordNotFound(media_id.to_string())))
 }
 
-/// A play of the user's, locked, with the id of the entry it belongs to.
-/// Someone else's play is [`LibraryError::PlayNotFound`], like a missing one.
+/// A play of the user's and the entry it belongs to, both locked: the entry
+/// first, as everything that logs plays does. Someone else's play is
+/// [`LibraryError::PlayNotFound`], like a missing one.
 async fn owned_play(
     txn: &DatabaseTransaction,
     user_id: Uuid,
     play_id: Uuid,
-) -> Result<(play::Model, Uuid), LibraryError> {
+) -> Result<(play::Model, library_entry::Model), LibraryError> {
+    let entry = repo::lock_entry_of_play(txn, user_id, play_id)
+        .await?
+        .ok_or(LibraryError::PlayNotFound)?;
     let play = plays::lock_play(txn, play_id)
         .await?
         .ok_or(LibraryError::PlayNotFound)?;
-    let run = repo::find_run(txn, play.run_id)
-        .await?
-        .ok_or(LibraryError::PlayNotFound)?;
-    owned_entry(txn, user_id, run.entry_id)
-        .await?
-        .ok_or(LibraryError::PlayNotFound)?;
-    Ok((play, run.entry_id))
+    Ok((play, entry))
 }
 
 /// The entry with `entry_id` if it belongs to `user_id`.
