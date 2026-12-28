@@ -177,6 +177,12 @@ describe("the title page", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  test("signs the caller out when the session has ended", async () => {
+    linked([connection("Den")], () => problem(401));
+    renderApp(PAGE);
+    expect(await screen.findByTestId("login-page")).toBeInTheDocument();
+  });
+
   test("never asks for a caller without a link in use", async () => {
     const { asked, api } = linked(
       [connection("Den", "ended"), connection("Attic", "server_removed")],
@@ -237,6 +243,23 @@ describe("the cards", () => {
     const other = screen.getByRole("article", { name: "Movie 1" });
     expect(within(other).queryByText("On Beam")).toBeNull();
     expect(asked).toEqual([{ titles: ["tmdb:movie:1", "tmdb:movie:2"] }]);
+  });
+
+  test("a grid signs the caller out when the session has ended", async () => {
+    const { asked } = linked([connection("Den")], () => problem(401), {
+      extra: (_request, path) =>
+        path === "/feeds/trending"
+          ? json({
+              items: [card(1), card(2)],
+              next_cursor: null,
+              degraded: [],
+              unreadable: 0,
+            })
+          : undefined,
+    });
+    renderApp("/discover/trending");
+    expect(await screen.findByTestId("login-page")).toBeInTheDocument();
+    expect(asked[0]?.titles).toEqual(["tmdb:movie:1", "tmdb:movie:2"]);
   });
 
   test("more than a hundred cards ask a hundred at a time", async () => {

@@ -2,10 +2,12 @@
 //! read as the title that was asked for.
 
 use stacks_core::config::models::{BeamServerConfig, LinkConfig};
+use stacks_core::entity::anime_season;
 use stacks_core::links::Links;
+use stacks_core::media::anime_match::store;
 use stacks_core::media::{MediaId, Provider};
 use stacks_core::streaming::Availability;
-use stacks_core::streaming::availability::{Answers, Offer, Pace, PlayableEpisode};
+use stacks_core::streaming::availability::{Answers, MAX_TITLES, Offer, Pace, PlayableEpisode};
 use stacks_link::SecretKey;
 
 use super::anime::{PART_1, PART_2, SHOW, split_in_two};
@@ -185,6 +187,25 @@ async fn every_server_is_asked_once_a_minute() {
 }
 
 #[tokio::test]
+async fn only_so_many_answers_are_kept() {
+    let w = world!();
+    let of = w.availability(&["Den"], Pace::default());
+    w.link("Den").await;
+    let films: Vec<_> = (1..=10_000).map(film).collect();
+    for ids in films.chunks(MAX_TITLES) {
+        w.playable(&of, ids, false).await;
+    }
+    assert_eq!(w.beams.times_asked(), 100);
+    let first = &films[..MAX_TITLES];
+    w.playable(&of, first, false).await;
+    assert_eq!(w.beams.times_asked(), 0);
+    // One more, and the others make room for it.
+    w.playable(&of, &[film(10_001)], false).await;
+    w.playable(&of, first, false).await;
+    assert_eq!(w.beams.times_asked(), 2);
+}
+
+#[tokio::test]
 async fn an_answer_is_its_users_alone() {
     let w = world!();
     let of = w.availability(&["Den"], Pace::default());
@@ -310,4 +331,52 @@ async fn an_entry_of_a_matched_season_is_playable_by_its_own_episodes() {
     // A grid learns the same, and lists none.
     let answers = w.playable(&of, &ids, false).await;
     assert_eq!(listed(&answers), [(PART_2, vec![]), (21, vec![])]);
+}
+
+#[tokio::test]
+async fn an_entry_that_two_seasons_hold_is_in_neither() {
+    let w = world!();
+    split_in_two(&w);
+    let den = w.linked("Den").await;
+    let show = w.fetch(Provider::Tmdb, SHOW).await;
+    w.receive(&den, &[finished(episode(tmdb(SHOW), 3, 13), ago(8))])
+        .await;
+    w.run_jobs().await;
+    let held = async || {
+        let held = store::held_by(&w.t.db, &[PART_1, PART_2]).await.unwrap();
+        let mut seasons: Vec<_> = held.iter().map(|(id, held)| (*id, held.season)).collect();
+        seasons.sort_unstable();
+        seasons
+    };
+    assert_eq!(held().await, [(PART_1, 3), (PART_2, 3)]);
+
+    // A fourth season holds part 2 as well.
+    let third = store::season(&w.t.db, show.id, 3, None).await.unwrap();
+    let third = third.unwrap();
+    let mut parts = third.parts.clone();
+    let of_part_2 = |part: &serde_json::Value| part["entry"] == PART_2;
+    parts.as_array_mut().unwrap().retain(of_part_2);
+    assert_eq!(parts.as_array().unwrap().len(), 1);
+    let fourth = anime_season::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        season: Set(4),
+        parts: Set(parts),
+        ..third.into()
+    };
+    let fourth = anime_season::Entity::insert(fourth);
+    fourth.exec_without_returning(&w.t.db).await.unwrap();
+    assert_eq!(held().await, [(PART_1, 3)]);
+
+    // Its own id is asked for, so no episode of the show counts as its own.
+    w.shelve(&den, tmdb(SHOW), &[(3, 1), (3, 14), (4, 14)]);
+    let of = w.availability(&["Den"], Pace::default());
+    let ids = [anime(PART_1), anime(PART_2)];
+    let answers = w.playable(&of, &ids, false).await;
+    assert_eq!(read(&answers), (vec![(PART_1, vec!["Den"])], vec![]));
+    let mut asked: Vec<_> = w.beams.with(|b| {
+        let titles = b.asked.iter().flat_map(|(_, titles, _)| titles);
+        titles.map(|t| (t.ids.tmdb, t.ids.anilist)).collect()
+    });
+    asked.sort_unstable();
+    assert_eq!(asked, [(None, Some(PART_2)), (Some(SHOW), None)]);
 }

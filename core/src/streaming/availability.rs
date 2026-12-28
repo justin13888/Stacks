@@ -423,3 +423,35 @@ async fn asks<'a, C: ConnectionTrait>(
         })
         .collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_expired_makes_room_before_what_still_counts() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(60);
+        let link = Uuid::nil();
+        let question = |id: usize| {
+            let id = i32::try_from(id).unwrap();
+            let film = MediaId::new(Provider::Tmdb, MediaKind::Movie, id);
+            (link, film, false)
+        };
+        let mut kept = Kept::default();
+        kept.answers
+            .extend((1..MAX_KEPT).map(|id| (question(id), (now, None))));
+        kept.answers.insert(question(0), (later, None));
+        kept.make_room(now);
+        assert_eq!(kept.answers.keys().collect::<Vec<_>>(), [&question(0)]);
+
+        // With one place left nothing goes; with none, everything does.
+        kept.answers
+            .extend((1..MAX_KEPT - 1).map(|id| (question(id), (later, None))));
+        kept.make_room(now);
+        assert_eq!(kept.answers.len(), MAX_KEPT - 1);
+        kept.answers.insert(question(MAX_KEPT), (later, None));
+        kept.make_room(now);
+        assert!(kept.answers.is_empty());
+    }
+}
