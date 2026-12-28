@@ -114,17 +114,36 @@ jobs:
           install_args: bun
       - name: Sync lockfiles
         run: mise run release:sync-lockfiles
+      # Through the API, not `git commit`: GitHub signs a commit it creates, and
+      # master requires every commit of a pull request to be signed.
       - name: Commit lockfile changes
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           # web/openapi.json carries the version as info.version.
-          if git diff --quiet -- Cargo.lock web/bun.lock web/openapi.json; then
+          mapfile -t files < <(git diff --name-only -- Cargo.lock web/bun.lock web/openapi.json)
+          if [ "${#files[@]}" -eq 0 ]; then
             echo "Lockfiles and the OpenAPI document already match the release versions."
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore(deps): sync lockfiles with the release version" -- Cargo.lock web/bun.lock web/openapi.json
-          git push origin "HEAD:refs/heads/${BRANCH}"
+          # The contents go through files: a lockfile is too long for an argument.
+          additions="$RUNNER_TEMP/additions.jsonl"
+          for file in "${files[@]}"; do
+            base64 -w0 "$file" > "$RUNNER_TEMP/contents"
+            jq -n --arg path "$file" --rawfile contents "$RUNNER_TEMP/contents" \
+              '{path: $path, contents: $contents}'
+          done > "$additions"
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" \
+            --arg head "$(git rev-parse HEAD)" --slurpfile additions "$additions" '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+              variables: {input: {
+                branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                expectedHeadOid: $head,
+                message: {headline: "chore(deps): sync lockfiles with the release version"},
+                fileChanges: {additions: $additions}
+              }}
+            }' > "$RUNNER_TEMP/commit.json"
+          gh api graphql --input "$RUNNER_TEMP/commit.json" --jq .data.createCommitOnBranch.commit.oid
 
   # Each platform builds on a runner of its own architecture (no QEMU), and
   # a release pushes it by digest only; `images` then joins the two into the
