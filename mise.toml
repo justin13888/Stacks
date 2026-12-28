@@ -8,7 +8,8 @@
 # Naming:
 #   format:*        write formatter fixes (cargo fmt / biome format --write)
 #   format-check:*  read-only formatter check
-#   lint:*          read-only lint (clippy -D warnings / biome lint)
+#   lint:*          read-only lint (clippy -D warnings / biome's lint rules and
+#                   import order, which CI's `biome ci` also enforces)
 #   lint-fix:*      apply lint autofixes
 #   test:*          unit + integration tests
 #   coverage:*      llvm-cov with the 80% line gate (see below)
@@ -187,11 +188,11 @@ run = "bun run format"
 
 [tasks."lint:web"]
 dir = "web"
-run = "bun run lint"
+run = "bun run biome check --formatter-enabled=false ."
 
 [tasks."lint-fix:web"]
 dir = "web"
-run = "bun run lint:fix"
+run = "bun run biome check --formatter-enabled=false --write ."
 
 [tasks."typecheck:web"]
 depends = ["codegen"]
@@ -225,11 +226,11 @@ run = "bun run format"
 
 [tasks."lint:browser"]
 dir = "e2e"
-run = "bun run lint"
+run = "bun run biome check --formatter-enabled=false ."
 
 [tasks."lint-fix:browser"]
 dir = "e2e"
-run = "bun run lint:fix"
+run = "bun run biome check --formatter-enabled=false --write ."
 
 [tasks."typecheck:browser"]
 dir = "e2e"
