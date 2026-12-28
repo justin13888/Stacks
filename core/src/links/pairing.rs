@@ -77,6 +77,11 @@ fn hash(token: &Token) -> String {
     hex::encode(token.hash())
 }
 
+/// When a code or a confirmation made `now` is worth nothing any more.
+fn expiry(now: DateTime<Utc>) -> DateTime<Utc> {
+    now + TimeDelta::seconds(PAIRING_LIFETIME_SECS)
+}
+
 /// What is kept of an account a peer names. It is shown as text, and a peer
 /// may send anything.
 fn cleaned(account: LinkAccount) -> Result<LinkAccount, ClientError> {
@@ -177,11 +182,13 @@ impl Links {
             .await?;
         let account = cleaned(redeemed.account)?;
         let confirmation = Token::generate()?;
+        // Its ten minutes start now, however late in the code's this is.
         let kept = beam_pairing::Entity::update_many()
             .set(beam_pairing::ActiveModel {
                 confirmation_hash: Set(Some(hash(&confirmation))),
                 beam_account_id: Set(Some(account.id)),
                 beam_account_name: Set(Some(account.display_name)),
+                expires_at: Set(expiry(Utc::now()).into()),
                 ..Default::default()
             })
             .filter(beam_pairing::Column::Id.eq(pairing.id))
@@ -216,7 +223,7 @@ impl Links {
             confirmation_hash: Set(None),
             beam_account_id: Set(None),
             beam_account_name: Set(None),
-            expires_at: Set((now + TimeDelta::seconds(PAIRING_LIFETIME_SECS)).into()),
+            expires_at: Set(expiry(now).into()),
             confirmed_at: Set(None),
             created_at: NotSet,
             updated_at: NotSet,

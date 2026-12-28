@@ -4,16 +4,17 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use chrono::{TimeDelta, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use serde_json::json;
 use stacks_core::config::models::{BeamServerConfig, LinkConfig};
 use stacks_core::entity::enums::{JobStatus, JobType, LinkState};
-use stacks_core::entity::{beam_link, job, user};
+use stacks_core::entity::{beam_link, beam_pairing, job, user};
 use stacks_core::jobs::handlers::link_end::{self, LinkEndPayload};
 use stacks_core::jobs::{JobContext, JobError, JobRunner, repo};
 use stacks_core::links::pairing::{ConfirmError, PairingError};
@@ -25,7 +26,7 @@ use stacks_link::wire::problems;
 use stacks_link::{SecretKey, Token};
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 /// A Beam server that redeems every code for one account.
 struct Beam {
@@ -191,6 +192,70 @@ async fn a_code_is_kept_for_who_approved_it_and_for_its_link() {
         .unwrap();
     beam.approved(&t, &eve).await;
     assert_eq!(common::count(&t.db, "beam_pairings").await, 1);
+}
+
+/// An approval that succeeds only on a late retry still gives Beam the whole
+/// time to bring the confirmation back.
+#[tokio::test]
+async fn a_confirmation_lasts_ten_minutes_from_its_redemption() {
+    let t = test_db!();
+    let beam = Beam::start("7").await;
+    let links = beam.links(&t);
+    let ada = common::user(&t.db).await;
+    let code = Token::generate().unwrap();
+    let approve = async || {
+        let approved = links.approve(&ada, &beam.fingerprint, code.clone()).await;
+        approved.unwrap();
+    };
+    approve().await;
+    t.db.execute_unprepared("UPDATE beam_pairings SET expires_at = now() + interval '10 seconds'")
+        .await
+        .unwrap();
+    let before = Utc::now();
+    approve().await;
+    let pairing = beam_pairing::Entity::find().one(&t.db).await.unwrap();
+    let lasts = pairing.unwrap().expires_at.to_utc() - before;
+    assert!(lasts >= TimeDelta::seconds(599), "{lasts}");
+}
+
+/// Beam ends the pairing while it is being asked to redeem the code: the user
+/// is refused, not sent back with a confirmation that is worth nothing.
+#[tokio::test]
+async fn an_end_during_the_redemption_refuses_the_approval() {
+    let t = test_db!();
+    let beam = Beam::start("7").await;
+    let ada = common::user(&t.db).await;
+    let (asked, mut link) = tokio::sync::mpsc::unbounded_channel::<Uuid>();
+    let (answer, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    Mock::given(method("POST"))
+        .and(path("/v1/peer/pairings/redeem"))
+        .respond_with(move |request: &Request| {
+            let redeem: serde_json::Value = request.body_json().unwrap();
+            asked
+                .send(redeem["link"].as_str().unwrap().parse().unwrap())
+                .unwrap();
+            // The mock server has a thread of its own to wait on.
+            held.lock().unwrap().recv().unwrap();
+            let account = json!({ "id": "7", "display_name": "ada" });
+            ResponseTemplate::new(200).set_body_json(json!({ "account": account }))
+        })
+        .with_priority(1)
+        .mount(&beam.server)
+        .await;
+    let links = beam.links(&t);
+    let end = async {
+        let link = link.recv().await.unwrap();
+        links.end_by_peer("Den", link).await.unwrap();
+        answer.send(()).unwrap();
+    };
+    let code = Token::generate().unwrap();
+    let (approved, ()) = tokio::join!(links.approve(&ada, &beam.fingerprint, code), end);
+    assert!(
+        matches!(approved, Err(PairingError::Refused)),
+        "{approved:?}"
+    );
+    assert_eq!(common::count(&t.db, "beam_pairings").await, 0);
 }
 
 #[tokio::test]
