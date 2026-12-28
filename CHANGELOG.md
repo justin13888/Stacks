@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0-rc.2](https://github.com/justin13888/Stacks/compare/v0.2.0-rc.1...v0.2.0-rc.2) (2026-12-28)
+
+
+### Documentation
+
+* name the current prometheus exporter version ([922ef81](https://github.com/justin13888/Stacks/commit/922ef81a0125b8bae246827831b9a13e862ca238))
+
+
+### Continuous Integration
+
+* sign the release pull request's lockfile commit ([e329270](https://github.com/justin13888/Stacks/commit/e3292708f8a5ec4cc39e7e9f681f44cf19cd0adf))
+
 ## [0.2.0-rc.1](https://github.com/justin13888/Stacks/compare/v0.1.0...v0.2.0-rc.1) (2026-12-28)
 
 
