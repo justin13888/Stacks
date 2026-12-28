@@ -70,6 +70,9 @@ pub mod problems {
     /// 403: the link exists, but its account is disabled for now. The caller
     /// keeps its events and tries again later.
     pub const LINK_SUSPENDED: &str = "link-suspended";
+    /// 409: the link was redeemed but not yet confirmed here. The caller keeps
+    /// its events and tries again soon.
+    pub const LINK_PENDING: &str = "link-pending";
     /// 404: the code or confirmation is unknown, expired or used.
     pub const PAIRING_REFUSED: &str = "pairing-refused";
 }

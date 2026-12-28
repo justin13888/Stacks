@@ -140,6 +140,10 @@ pub enum ClientError {
     /// The caller keeps what it had to send, and tries again later.
     #[error("the peer says the link is suspended")]
     LinkSuspended,
+    /// The caller keeps what it had to send, and tries again soon: the peer
+    /// has yet to learn that the pairing was confirmed.
+    #[error("the peer says the link is not confirmed yet")]
+    LinkPending,
     #[error("the pairing code or confirmation is unknown, expired or used")]
     PairingRefused,
     #[error("the peer did not accept this server's signature")]
@@ -363,6 +367,7 @@ fn refusal(status: StatusCode, body: &[u8]) -> ClientError {
     match slug {
         Some(problems::LINK_ENDED) => ClientError::LinkEnded,
         Some(problems::LINK_SUSPENDED) => ClientError::LinkSuspended,
+        Some(problems::LINK_PENDING) => ClientError::LinkPending,
         Some(problems::PAIRING_REFUSED) => ClientError::PairingRefused,
         Some(problems::SIGNATURE_REFUSED) => ClientError::SignatureRefused,
         _ => ClientError::Status(status),

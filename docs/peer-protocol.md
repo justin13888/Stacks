@@ -213,7 +213,7 @@ title has none.
 Either side may end a link, for any reason. It stops both directions on its
 own side at once, then calls `links/end`, and keeps trying while the peer
 cannot be reached. The call succeeds for a link that was already ended or
-never existed.
+never existed, and ends one that is still [pending](#a-lost-confirmation).
 
 Until that call arrives the peer may still use the link. Every such request is
 answered with [`link-ended`](#link-ended), and the caller then ends its own
@@ -269,8 +269,9 @@ The user links two accounts in one browser, with nothing to copy.
 4. **Confirm.** The Beam page removes the fragment and hands the confirmation
    to Beam. Beam accepts it **only from the browser session that began**, for
    the pairing that session began, and passes it to Stacks with the link's id
-   (`pairings/confirm`). Stacks checks it against that link and that peer.
-   Both servers then record the link.
+   (`pairings/confirm`). Stacks checks it against that link and that peer, and
+   the link is active on Stacks. It is active on Beam once Beam has read the
+   answer.
 
 No link exists, and no watch data moves, before step 4.
 
@@ -280,10 +281,30 @@ No link exists, and no watch data moves, before step 4.
   confirming for the same link and confirmation, until they expire: a lost
   answer does not lose the pairing. Any other second use is refused.
 - Beam refuses a link id it already has for another pairing.
-- If Beam never learns that a confirmation succeeded, only Stacks has the
-  link. The first event it sends is answered with `link-ended`, and Stacks
-  ends its side.
 - One link is active per Stacks account and Beam server, and per Beam account.
+
+### A lost confirmation
+
+Stacks has the link from the moment it accepts the confirmation, and Beam only
+from the moment it reads the answer. Stacks may use the link in between, and
+the answer may be lost.
+
+From redemption until it reads that answer, Beam holds the link as **pending**.
+It answers every operation on a pending link but `links/end` with
+[`link-pending`](#link-pending), and acts on nothing in it. Stacks keeps its
+events and tries again, as after a `5xx`. A request from Stacks never stands in
+for the confirmation: only the browser session that began can complete the
+pairing.
+
+Beam repeats a `pairings/confirm` that got no answer, a `429` or a `5xx`,
+keeping the confirmation in memory only, until it gets another answer or the
+pending link expires. A refusal does not make the link active. A pending link
+expires ten minutes after redemption, or when a confirm call under way at that
+time has returned.
+
+An expired link is one that does not exist. If Stacks did accept the
+confirmation, its next request is answered with [`link-ended`](#link-ended), and
+it ends its side. The user then pairs again.
 
 ## Syncing watch data
 
@@ -362,6 +383,12 @@ caller ends its own side.
 
 `403`. The link exists, but its account is disabled on the answering server.
 The caller keeps its events and tries again later.
+
+### link-pending
+
+`409`. The link was redeemed, but the answering server has not yet learned that
+its confirmation succeeded ([A lost confirmation](#a-lost-confirmation)). The
+caller keeps its events and tries again soon, with backoff.
 
 ### pairing-refused
 

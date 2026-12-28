@@ -244,12 +244,15 @@ async fn a_refusal_tells_the_caller_what_to_do() {
     let elsewhere = ResponseTemplate::new(410)
         .set_body_json(serde_json::json!({ "type": "https://example.com/#link-ended" }));
     type Expected = fn(&ClientError) -> bool;
-    let cases: [(ResponseTemplate, Expected); 7] = [
+    let cases: [(ResponseTemplate, Expected); 8] = [
         (problem(410, "link-ended"), |e| {
             matches!(e, ClientError::LinkEnded)
         }),
         (problem(403, "link-suspended"), |e| {
             matches!(e, ClientError::LinkSuspended)
+        }),
+        (problem(409, "link-pending"), |e| {
+            matches!(e, ClientError::LinkPending)
         }),
         (problem(404, "pairing-refused"), |e| {
             matches!(e, ClientError::PairingRefused)
