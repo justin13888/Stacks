@@ -351,12 +351,12 @@ pub async fn sweep(env: &Env, tag: &str) {
                 }
                 Some(r)
             } else if op.has_limit {
-                let mut r = client.method(
-                    op.http_method(),
-                    &format!("{}{}", op.path(false), op.query(&[("limit", "0")], false)),
-                );
+                let target = format!("{}{}", op.path(false), op.query(&[("limit", "0")], false));
+                let mut r = client.method(op.http_method(), &target);
                 if op.session {
                     r = r.session(&who.user);
+                } else if op.signed {
+                    r = env.sign(r, op.http_method().as_str(), &target, b"");
                 }
                 Some(r)
             } else if op.json_body.is_some() {
@@ -369,12 +369,12 @@ pub async fn sweep(env: &Env, tag: &str) {
                 r = as_caller(r, op, who, b"{");
                 Some(r)
             } else if !op.required_query.is_empty() {
-                let mut r = client.method(
-                    op.http_method(),
-                    &format!("{}{}", op.path(false), op.query(&[], true)),
-                );
+                let target = format!("{}{}", op.path(false), op.query(&[], true));
+                let mut r = client.method(op.http_method(), &target);
                 if op.session {
                     r = r.session(&who.user);
+                } else if op.signed {
+                    r = env.sign(r, op.http_method().as_str(), &target, b"");
                 }
                 Some(r)
             } else {

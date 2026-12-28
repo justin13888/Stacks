@@ -247,6 +247,12 @@ One page of the user's planned titles (`list=planned`) or favourites
 `cursor` is the previous page's `next_cursor`. An item has the title, its name
 and year, and the address of its Stacks page: nothing else about the user.
 
+"Newest" is the title the user added to their library last. Titles they deleted
+or blocked are on neither list. An entry AniList has for one season of a show
+carries the show's TMDB id beside its own when Stacks knows it, so several
+items may name the same show. A cursor belongs to the list it came from; with
+any other, the answer is a `400`, and the caller starts from the first page.
+
 ## Pairing
 
 The user links two accounts in one browser, with nothing to copy.

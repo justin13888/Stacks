@@ -705,7 +705,7 @@ them with `WW_BIND` / `WW_METRICS_BIND` rather than the config file
 | `WW_OIDC_CLIENT_ID` | yes | — | Stacks' client id at the provider. |
 | `WW_OIDC_CLIENT_SECRET` | this or the key | — | That client's secret. |
 | `WW_OIDC_CLIENT_KEY` | this or the secret | — | An Ed25519 private key (PKCS #8 PEM), which turns the strict sign-in on; see [A client key](#a-client-key-fapi-20). |
-| `WW_OIDC_REDIRECT_URI` | yes | `http://localhost:3000/auth/callback` in compose | The web app's `/auth/callback`; `https://` makes the cookie `Secure`. |
+| `WW_OIDC_REDIRECT_URI` | yes | `http://localhost:3000/auth/callback` in compose | The web app's `/auth/callback`; `https://` makes the cookie `Secure`. Beam servers are given links to pages at the same origin. |
 | `WW_OIDC_INTERNAL_ISSUER` | no | — | The issuer as the API reaches it, when different (split horizon). |
 | `WW_ADMIN_EMAILS` | no | — | Comma-separated verified emails made admins at sign-in. |
 | `WW_SESSION_TTL_SECS` | no | `2592000` | Session lifetime (30 days); sign-out and revocation are immediate. |
