@@ -306,4 +306,11 @@ describe("connections in settings", () => {
     await within(section).findByText("No Beam account is connected");
     expect(section).toHaveTextContent("start in Beam");
   });
+
+  test("says what a connected server can see", async () => {
+    const { section } = await openSettings([connection({})]);
+    expect(section).toHaveTextContent(
+      "A connected server can see your account name, what you have watched and where you stopped, the titles you plan to watch and your favourites, but not your scores, notes, tags or other lists.",
+    );
+  });
 });
