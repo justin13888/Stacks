@@ -4,6 +4,8 @@
 
 #[path = "streaming/anime.rs"]
 mod anime;
+#[path = "streaming/availability.rs"]
+mod availability;
 #[path = "streaming/choices.rs"]
 mod choices;
 mod common;
@@ -27,10 +29,11 @@ mod two_rows;
 #[path = "streaming/up_next.rs"]
 mod up_next;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use availability::Shelved;
 use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait};
@@ -42,8 +45,8 @@ use stacks_core::media::provider::RetrySettings;
 use stacks_core::media::{CameoProvider, ProviderSettings};
 use stacks_core::peers::Peers;
 use stacks_core::streaming::{
-    Change, ReceiveError, Receiver, Sender, ServiceError, ServiceFuture, ServiceLink,
-    StreamingService, Title, TitleIds, WatchChange, WatchedState, watched_states,
+    Change, Playable, ReceiveError, Receiver, Sender, ServiceError, ServiceFuture, ServiceLink,
+    StreamingService, Title, TitleIds, Wanted, WatchChange, WatchedState, watched_states,
 };
 use uuid::Uuid;
 
@@ -62,6 +65,13 @@ struct Behaviour {
     refuses: Option<i32>,
     /// How many requests they had.
     requests: usize,
+    /// What the account behind each link can play.
+    shelves: HashMap<Uuid, Vec<Shelved>>,
+    /// The servers that take this long to say what can be played.
+    slow: HashMap<String, Duration>,
+    /// What they were asked for: the link, the titles, and whether with
+    /// their episodes.
+    asked: Vec<(Uuid, Vec<Wanted>, bool)>,
 }
 
 /// The Beam servers of the test, all behind one service.
@@ -118,6 +128,15 @@ impl StreamingService for Beams {
                 Ok(())
             })
         })
+    }
+
+    fn availability<'a>(
+        &'a self,
+        link: &'a ServiceLink,
+        titles: &'a [Wanted],
+        episodes: bool,
+    ) -> ServiceFuture<'a, Vec<Playable>> {
+        Box::pin(self.play(link, titles, episodes))
     }
 
     fn end<'a>(&'a self, _: &'a ServiceLink) -> ServiceFuture<'a, ()> {
