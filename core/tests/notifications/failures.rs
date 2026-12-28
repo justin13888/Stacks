@@ -161,6 +161,14 @@ async fn the_job_runner_checks_the_channels_and_then_delivers() {
     let ada = s.ada().await;
     s.raise(ada, 1).await;
     until("a delivery", &|| hs.messages().len() == 1).await;
+    // The homeserver has the message before the runner records that it was
+    // sent, and a runner stopped in between keeps it to send again.
+    for _ in 0..400 {
+        if s.waiting(ChannelType::Matrix).await == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     shutdown.cancel();
     tokio::time::timeout(Duration::from_secs(5), running)
         .await
