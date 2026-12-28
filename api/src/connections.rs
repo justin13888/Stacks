@@ -1,5 +1,6 @@
 //! Linking the caller's account to accounts on the Beam servers the
-//! administrator connected, and ending those links.
+//! administrator connected, ending those links, and saying what the titles
+//! are that came over one and matched nothing exactly.
 //!
 //! What the Beam servers themselves call is in [`peers`](crate::peers).
 
@@ -9,23 +10,26 @@ use kynos::prelude::*;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use stacks_core::entity::beam_link;
-use stacks_core::entity::enums::LinkState;
+use stacks_core::entity::enums::{HeldReason, LinkState};
 use stacks_core::links::pairing::PairingError;
 use stacks_core::links::{EndError, Links};
+use stacks_core::media::{MediaError, MediaService, MetadataProvider};
 use stacks_core::peers::Peers;
+use stacks_core::streaming::{self, ChoiceError, Receiver};
 use stacks_link::Token;
 use uuid::Uuid;
 
 use crate::app::App;
+use crate::ids::TitleRef;
 use crate::page::{self, InvalidCursor, Page, PageParams};
-use crate::problem::Internal;
+use crate::problem::{Internal, TitleNotFound};
 use crate::security::SignedIn;
 
 /// The caller's links with Beam servers.
 #[derive(Tag)]
 #[tag(
     name = "connections",
-    description = "The caller's links with accounts on the Beam servers the administrator connected."
+    description = "The caller's links with accounts on the Beam servers the administrator connected, and what came over them that matches no title exactly."
 )]
 pub struct Connections;
 
@@ -109,7 +113,102 @@ pub struct ApprovedPairing {
     pub continue_url: String,
 }
 
-/// What listing the links can fail with.
+/// Why a title matched nothing exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnmatchedReason {
+    /// No title fits.
+    NoMatch,
+    /// More than one title fits, such as a remake with the same name.
+    SeveralMatches,
+    /// The title is known, and numbers or counts its episodes in another way.
+    Numbering,
+    /// The episode has no air date to tell its season by.
+    NoAirDate,
+}
+
+impl From<HeldReason> for UnmatchedReason {
+    fn from(reason: HeldReason) -> Self {
+        match reason {
+            // What waits for a provider is never listed.
+            HeldReason::NoMatch | HeldReason::Waiting => Self::NoMatch,
+            HeldReason::SeveralMatches => Self::SeveralMatches,
+            HeldReason::Numbering => Self::Numbering,
+            HeldReason::NoAirDate => Self::NoAirDate,
+        }
+    }
+}
+
+/// The ids a Beam server knows a title by.
+#[derive(Clone, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+pub struct BeamTitleIds {
+    pub tmdb: Option<i32>,
+    pub anilist: Option<i32>,
+    pub imdb: Option<String>,
+    pub tvdb: Option<u64>,
+}
+
+/// A movie, or episodes of one season of a show, that a Beam server says the
+/// caller watched and that match no title exactly.
+#[derive(Clone, Debug, PartialEq, Schema, Serialize, Deserialize)]
+pub struct UnmatchedTitle {
+    pub id: Uuid,
+    /// The title's name, when one of its ids is known here.
+    pub name: Option<String>,
+    pub ids: BeamTitleIds,
+    /// The season as the Beam server numbers it; `null` for a movie.
+    pub season: Option<i32>,
+    /// The episodes, in order; empty for a movie.
+    pub episodes: Vec<i32>,
+    /// The administrator's names for the Beam servers it came from.
+    pub servers: Vec<String>,
+    pub reason: UnmatchedReason,
+    /// When the oldest of it was watched.
+    pub since: jiff::Timestamp,
+}
+
+impl From<streaming::Unmatched> for UnmatchedTitle {
+    fn from(u: streaming::Unmatched) -> Self {
+        Self {
+            id: u.id,
+            name: u.name,
+            ids: BeamTitleIds {
+                tmdb: u.ids.tmdb,
+                anilist: u.ids.anilist,
+                imdb: u.ids.imdb,
+                tvdb: u.ids.tvdb,
+            },
+            season: u.season,
+            episodes: u.episodes,
+            servers: u.servers,
+            reason: u.reason.into(),
+            since: crate::temporal::timestamp(u.since),
+        }
+    }
+}
+
+/// What `/connections/unmatched/{id}` captures.
+#[derive(Debug, Schema, PathParams)]
+pub struct UnmatchedPath {
+    pub id: Uuid,
+}
+
+/// The title an unmatched one is.
+#[derive(Debug, Schema, Serialize, Deserialize)]
+pub struct TitleChoice {
+    #[serde(rename = "ref")]
+    pub reference: TitleRef,
+    /// The season the first unmatched episode is in there (default 1). An
+    /// AniList title has only season 1. Ignored for a movie.
+    #[schema(minimum = 0)]
+    pub season: Option<i32>,
+    /// The number the first unmatched episode has there (default 1). Ignored
+    /// for a movie.
+    #[schema(minimum = 0)]
+    pub episode: Option<i32>,
+}
+
+/// What listing the links, or the unmatched titles, can fail with.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum ListConnectionsError {
     #[error(transparent)]
@@ -128,6 +227,54 @@ pub enum DeleteConnectionError {
     #[error("no connection of yours has that id")]
     #[problem(status = 404, title = "Connection not found")]
     ConnectionNotFound,
+    #[error(transparent)]
+    #[problem(transparent)]
+    Internal(#[from] Internal),
+}
+
+/// What choosing a title for an unmatched one can fail with.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = crate::problem::BASE)]
+pub enum MatchTitleError {
+    /// The caller has no unmatched title with that id.
+    #[error("nothing unmatched of yours has that id; it may have been matched since")]
+    #[problem(status = 404, title = "Unmatched title not found")]
+    UnmatchedNotFound,
+    #[error(transparent)]
+    #[problem(transparent)]
+    TitleNotFound(#[from] TitleNotFound),
+    /// The chosen title has no such episode.
+    #[error("the title has no such episode")]
+    #[problem(status = 404, title = "Episode not found")]
+    EpisodeNotFound,
+    /// A movie was chosen for a show, or a show for a movie.
+    #[error("a movie cannot be matched to a show, nor a show to a movie")]
+    #[problem(status = 422, title = "Wrong title kind")]
+    WrongTitleKind,
+    #[error(transparent)]
+    #[problem(transparent)]
+    Internal(#[from] Internal),
+}
+
+impl From<ChoiceError> for MatchTitleError {
+    fn from(e: ChoiceError) -> Self {
+        match e {
+            ChoiceError::NotFound => Self::UnmatchedNotFound,
+            ChoiceError::WrongKind => Self::WrongTitleKind,
+            ChoiceError::NoSuchEpisode => Self::EpisodeNotFound,
+            ChoiceError::Receive(e) => Internal::log(e).into(),
+        }
+    }
+}
+
+/// What dismissing an unmatched title can fail with.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = crate::problem::BASE)]
+pub enum DismissUnmatchedError {
+    /// The caller has no unmatched title with that id.
+    #[error("nothing unmatched of yours has that id; it may have been matched since")]
+    #[problem(status = 404, title = "Unmatched title not found")]
+    UnmatchedNotFound,
     #[error(transparent)]
     #[problem(transparent)]
     Internal(#[from] Internal),
@@ -249,10 +396,78 @@ async fn approve_pairing(
     Ok(Json(ApprovedPairing { continue_url }))
 }
 
+/// List what the caller watched in Beam that matches no title exactly.
+///
+/// One item for each season, and for each movie. A title whose providers have
+/// yet to answer is not listed: it is matched by itself, or appears here.
+#[kynos::get("/connections/unmatched", operation_id = "listUnmatched")]
+async fn list_unmatched(
+    Auth(caller): SignedIn,
+    Query(params): Query<PageParams>,
+    Inject(db): Inject<DatabaseConnection>,
+) -> Result<Json<Page<UnmatchedTitle>>, ListConnectionsError> {
+    let unmatched = streaming::unmatched(&db, caller.id())
+        .await
+        .map_err(Internal::log)?;
+    let page = page::by_id_desc(unmatched, |u| u.id, &params)?;
+    Ok(Json(page.map(UnmatchedTitle::from)))
+}
+
+/// Say which title an unmatched one is.
+///
+/// Its first episode is the given one, and the later ones of the season
+/// follow, those that wait now and those still to come, up to the last one
+/// the title has. The choice is the caller's alone. A title Stacks has not
+/// stored yet is fetched from its provider; when the provider is down it is
+/// stored as a placeholder and filled in later.
+#[kynos::post("/connections/unmatched/{id}/match", operation_id = "matchTitle")]
+async fn match_title(
+    Auth(caller): SignedIn,
+    Path(path): Path<UnmatchedPath>,
+    Inject(db): Inject<DatabaseConnection>,
+    Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
+    Json(choice): Json<TitleChoice>,
+) -> Result<NoContent, MatchTitleError> {
+    let title = MediaService::new(db.clone(), metadata.clone())
+        .ensure_in_catalog(choice.reference.media_id())
+        .await
+        .map_err(|e| match e {
+            MediaError::NotFound(what) => MatchTitleError::from(TitleNotFound(what)),
+            MediaError::Db(e) => Internal::from(e).into(),
+            other => Internal::log(other).into(),
+        })?;
+    let at = (choice.season.unwrap_or(1), choice.episode.unwrap_or(1));
+    Receiver::new(db, metadata)
+        .choose(caller.id(), path.id, &title, Some(at))
+        .await?;
+    Ok(NoContent)
+}
+
+/// Leave an unmatched title out, with the later episodes of its season.
+#[kynos::delete("/connections/unmatched/{id}", operation_id = "dismissUnmatched")]
+async fn dismiss_unmatched(
+    Auth(caller): SignedIn,
+    Path(path): Path<UnmatchedPath>,
+    Inject(db): Inject<DatabaseConnection>,
+    Inject(metadata): Inject<Arc<dyn MetadataProvider>>,
+) -> Result<NoContent, DismissUnmatchedError> {
+    Receiver::new(db, metadata)
+        .dismiss(caller.id(), path.id)
+        .await
+        .map_err(|e| match e {
+            ChoiceError::NotFound => DismissUnmatchedError::UnmatchedNotFound,
+            e => Internal::log(e).into(),
+        })?;
+    Ok(NoContent)
+}
+
 pub(crate) fn group() -> Group<App> {
     Group::new("/").tag::<Connections>().mount(kynos::routes![
         list_connections,
         delete_connection,
+        list_unmatched,
+        match_title,
+        dismiss_unmatched,
         look_up_pairing,
         approve_pairing
     ])

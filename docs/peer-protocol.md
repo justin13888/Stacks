@@ -206,7 +206,9 @@ A title is its kind and every external id the sender knows:
 
 An episode carries its show's ids, not its own. Season 0 holds the specials.
 The receiver matches by exact id. It never guesses from a name, which is why a
-title has none.
+title has none. Stacks tells the parts AniList splits a season into apart by the
+`air_date`, and sends an episode of one under its show's TMDB id, season and
+number when it knows them.
 
 ### Ending a link
 

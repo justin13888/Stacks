@@ -428,8 +428,16 @@ From then on, what a user finishes or marks in one shows in the other within
 seconds, and so does undoing it. A new link first shares what each side already
 has as watched, one play per title. Undoing a title in Beam takes back only the
 plays that came from that Beam server, and they can be restored from the
-history. A play whose title Stacks cannot match by an exact id is kept, but not
-shown yet.
+history.
+
+Beam has an anime as TMDB does, one show with several seasons, while AniList has
+an entry for each season or part. A play goes to whichever of the two is in the
+user's library, and otherwise to the AniList entry that was airing on the
+episode's date. Stacks looks that up while it runs; when TMDB or AniList is
+down, the play waits and lands once they are back. What still matches nothing
+exactly is listed under Settings → Connections as "Unmatched", with the reason.
+The user picks the title and episode once, and the rest of the season follows,
+or dismisses it.
 
 Each server proves itself with a key of its own, and each administrator gives
 the other one the key's **fingerprint**, over a channel you both trust.
