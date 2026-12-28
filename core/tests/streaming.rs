@@ -22,6 +22,8 @@ mod sending;
 #[path = "common/anime.rs"]
 #[allow(dead_code)]
 mod titles;
+#[path = "streaming/two_rows.rs"]
+mod two_rows;
 #[path = "streaming/up_next.rs"]
 mod up_next;
 

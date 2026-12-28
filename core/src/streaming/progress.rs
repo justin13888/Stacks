@@ -6,20 +6,30 @@ use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter}
 use uuid::Uuid;
 
 use super::outbox::{self, Queued, To};
+use super::states;
 use crate::entity::enums::WatchChangeKind;
 use crate::entity::{beam_event, beam_link};
-use crate::library::positions::{self, Moved};
+use crate::library::positions::{self, Moved, Place};
 
 /// Store the position of the event `event_id`, unless a newer change was here
-/// first. Returns whether it was stored.
+/// first. `others` are the other rows the catalog has for the title, and what
+/// is known of it there counts too. Returns whether it was stored.
 pub(super) async fn store(
     txn: &DatabaseTransaction,
     link: &beam_link::Model,
     event_id: Uuid,
     moved: &Moved,
+    others: &[Place],
 ) -> Result<bool, DbErr> {
     outbox::lock_links(txn, link.user_id).await?;
-    let stored = positions::store(txn, link.user_id, moved).await?;
+    carry_over(txn, link, moved, others).await?;
+    let mut watched = None;
+    for (media_id, episode_id) in others {
+        let there = states::last_change(txn, link.user_id, *media_id, *episode_id).await?;
+        watched = watched.max(there);
+    }
+    let stored = watched.is_none_or(|at| at < moved.at)
+        && positions::store(txn, link.user_id, moved).await?;
     if stored {
         pass_on(txn, link, moved).await?;
     }
@@ -32,16 +42,33 @@ pub(super) async fn store(
 
 /// The title was finished or unwatched, which clears its position. What was
 /// passed on of that cleared it already; a play that was here before, or a
-/// title that is still watched, is not passed on.
+/// title that is still watched, is not passed on. `others` are as in [`store`].
 pub(super) async fn ended(
     txn: &DatabaseTransaction,
     link: &beam_link::Model,
     cleared: &Moved,
+    others: &[Place],
 ) -> Result<(), DbErr> {
     outbox::lock_links(txn, link.user_id).await?;
+    carry_over(txn, link, cleared, others).await?;
     let title = [(cleared.media_id, cleared.episode_id, cleared.at)];
     if positions::watched(txn, link.user_id, &title, Some(link.id)).await? {
         pass_on(txn, link, cleared).await?;
+    }
+    Ok(())
+}
+
+/// Bring the title's position from the `others`: the user may have added the
+/// row of `moved` to their library since it was stored.
+async fn carry_over(
+    txn: &DatabaseTransaction,
+    link: &beam_link::Model,
+    moved: &Moved,
+    others: &[Place],
+) -> Result<(), DbErr> {
+    let to = (moved.media_id, moved.episode_id);
+    for from in others {
+        positions::carry_over(txn, link.user_id, *from, to).await?;
     }
     Ok(())
 }

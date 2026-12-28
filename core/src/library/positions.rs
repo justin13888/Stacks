@@ -41,6 +41,9 @@ impl Model {
     }
 }
 
+/// A movie or, with its show, an episode of the catalog.
+pub(crate) type Place = (Uuid, Option<Uuid>);
+
 /// A change of where to resume a title.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Moved {
@@ -130,6 +133,30 @@ pub(crate) async fn store(
         ))
         .await?;
     Ok(stored.rows_affected() > 0)
+}
+
+/// Have the position at `from`, cleared or not, count for `to`, which is the
+/// same title in another row of the catalog. The newest change to either
+/// stands, as in [`store`]. The caller holds the user's links.
+pub(crate) async fn carry_over(
+    txn: &DatabaseTransaction,
+    user_id: Uuid,
+    from: Place,
+    to: Place,
+) -> Result<(), DbErr> {
+    let Some(old) = find(txn, user_id, from.0, from.1).await? else {
+        return Ok(());
+    };
+    Entity::delete_by_id(old.id).exec(txn).await?;
+    let moved = Moved {
+        media_id: to.0,
+        episode_id: to.1,
+        to: old.point(),
+        at: old.changed_at,
+        link_id: old.link_id,
+    };
+    store(txn, user_id, &moved).await?;
+    Ok(())
 }
 
 /// Clear the positions of the titles that `changes` say were watched or

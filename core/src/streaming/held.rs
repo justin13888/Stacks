@@ -279,7 +279,7 @@ impl Receiver {
             .one(&txn)
             .await?
             .ok_or(ChoiceError::NotFound)?;
-        let mut change = read(&event).ok_or(ChoiceError::NotFound)?;
+        let change = read(&event).ok_or(ChoiceError::NotFound)?;
         // A movie has no episode, whatever was asked for.
         let target = target.map(|(media, at)| match media.kind {
             MediaKind::Movie => (media, None),
@@ -301,8 +301,7 @@ impl Receiver {
             // The server gave it no id, so it is this event's alone.
             match target {
                 Some((media, at)) => {
-                    change.title.renumber(at);
-                    receive::apply(&txn, &link, event.id, &change, media).await?;
+                    receive::apply(&txn, &link, event.id, &change, media, at).await?;
                 }
                 None => receive::ignore(&txn, event.id).await?,
             }

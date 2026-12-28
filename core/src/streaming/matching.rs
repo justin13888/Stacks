@@ -13,6 +13,7 @@ use super::choices::{self, Decided};
 use super::{Title, TitleIds};
 use crate::entity::enums::{Category, HeldReason, MediaKind};
 use crate::entity::{library_entry, media, media_ref};
+use crate::library::positions::Place;
 use crate::library::repo;
 use crate::media::anime_match::SAME_AIR_DATE;
 use crate::media::anime_match::store::{self, Known};
@@ -110,6 +111,61 @@ pub(super) async fn find<C: ConnectionTrait>(
         Candidate::Row(row) => Match::Title(row.clone(), None),
         Candidate::Unseen(id) => Match::Unseen(id.clone()),
     })
+}
+
+/// Where else the catalog has what `wanted` names, besides the title `found`:
+/// under TMDB's title or AniList's, as [`find`] went to whichever of them was
+/// in the library at the time. Only episodes the catalog holds are listed.
+pub(super) async fn others<C: ConnectionTrait>(
+    db: &C,
+    wanted: &Title,
+    found: Uuid,
+) -> Result<Vec<Place>, DbErr> {
+    let (kind, ids) = wanted.kind_and_ids();
+    let Ok((tmdb, anilist)) = candidates(&named(db, kind, ids).await?, kind, ids) else {
+        return Ok(Vec::new());
+    };
+    let Title::Episode { season, number, .. } = wanted else {
+        let rows = [tmdb, anilist].into_iter().flatten();
+        return Ok(rows
+            .filter_map(|c| match c {
+                Candidate::Row(m) if m.id != found => Some((m.id, None)),
+                _ => None,
+            })
+            .collect());
+    };
+    let mut numbered = Vec::new();
+    // The numbers of an anime's show are not those of its entries.
+    let mut entry_alike = true;
+    if let Some(Candidate::Row(show)) = &tmdb {
+        entry_alike = show.fetched_at.is_some() && show.category != Category::Anime;
+        if numbered_alike(db, &Candidate::Row(show.clone()), false, wanted).await? {
+            numbered.push((show.id, *season, *number));
+            let known = store::season(db, show.id, *season, ids.anilist).await?;
+            if let Some(Known::Entry { entry, number }) =
+                known.map(|known| store::locate(&known, *number))
+            {
+                let id = MediaId::new(Provider::AniList, MediaKind::Show, entry);
+                let entry = catalog::find_by_ref(db, &id).await?;
+                numbered.extend(entry.map(|entry| (entry.id, 1, number)));
+            }
+        }
+    }
+    if let Some(Candidate::Row(entry)) = &anilist
+        && entry_alike
+        && numbered_alike(db, &Candidate::Row(entry.clone()), true, wanted).await?
+    {
+        numbered.push((entry.id, *season, *number));
+    }
+    let mut places = Vec::new();
+    for (media_id, season, number) in numbered {
+        if media_id != found
+            && let Some(episode) = catalog::find_episode(db, media_id, season, number).await?
+        {
+            places.push((media_id, Some(episode.id)));
+        }
+    }
+    Ok(places)
 }
 
 /// Where episode `number` of the TMDB `show` goes when the user does not track

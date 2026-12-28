@@ -18,7 +18,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::matching::{self, Match, Season};
+use super::matching::{self, Match, Renumbered, Season};
 use super::progress::{self, of_episode};
 use super::{Change, Title, WatchChange, outbox};
 use crate::entity::enums::{BeamEventOutcome, HeldReason, PlaySource, WatchChangeKind};
@@ -201,7 +201,7 @@ pub(super) async fn settle(
     txn: &DatabaseTransaction,
     link: &beam_link::Model,
     event_id: Uuid,
-    mut change: WatchChange,
+    change: WatchChange,
     missing: &HashSet<MediaId>,
 ) -> Result<(), ReceiveError> {
     let mut found = matching::find(txn, link.user_id, &change.title).await?;
@@ -215,10 +215,7 @@ pub(super) async fn settle(
         found = matching::find(txn, link.user_id, &change.title).await?;
     }
     match found {
-        Match::Title(media, at) => {
-            change.title.renumber(at);
-            apply(txn, link, event_id, &change, &media).await
-        }
+        Match::Title(media, at) => apply(txn, link, event_id, &change, &media, at).await,
         Match::Waiting(Season {
             media_id,
             season,
@@ -281,15 +278,20 @@ async fn hold(
     Ok(())
 }
 
-/// Apply the event `event_id` to the title it was matched to.
+/// Apply the event `event_id` to the title it was matched to, where its
+/// episode is `at`.
 pub(super) async fn apply(
     txn: &DatabaseTransaction,
     link: &beam_link::Model,
     event_id: Uuid,
     change: &WatchChange,
     media: &media::Model,
+    at: Renumbered,
 ) -> Result<(), ReceiveError> {
-    let (episode_id, batch) = match &change.title {
+    let others = matching::others(txn, &change.title, media.id).await?;
+    let mut title = change.title.clone();
+    title.renumber(at);
+    let (episode_id, batch) = match &title {
         Title::Movie { .. } => (None, PlayBatch::Movie),
         Title::Episode { season, number, .. } => {
             let episode = catalog::ensure_episode(txn, media.id, *season, *number).await?;
@@ -309,7 +311,7 @@ pub(super) async fn apply(
         // Where to resume a title has nothing to do with the library.
         (Change::Progress { position }, _) => {
             let moved = moved(*position);
-            progress::store(txn, link, event_id, &moved).await?
+            progress::store(txn, link, event_id, &moved, &others).await?
         }
         // What the user deleted stays as they left it.
         (_, Some(entry)) if entry.deleted_at.is_some() => false,
@@ -343,7 +345,7 @@ pub(super) async fn apply(
         }
     };
     if change.change.kind() != WatchChangeKind::Progress {
-        progress::ended(txn, link, &moved(None)).await?;
+        progress::ended(txn, link, &moved(None), &others).await?;
     }
     beam_event::ActiveModel {
         id: Unchanged(event_id),

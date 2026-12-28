@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::Title;
 use super::matching::{self, Match};
 use crate::entity::enums::{PlaySource, WatchChangeKind};
-use crate::entity::{beam_event, beam_link};
+use crate::entity::{beam_event, beam_link, resume_position};
 use crate::library::{ResumePoint, plays, positions, repo};
 use crate::media::catalog;
 
@@ -61,22 +61,37 @@ async fn state<C: ConnectionTrait>(
     let Match::Title(media, at) = matching::find(db, user_id, title).await? else {
         return Ok(None);
     };
-    let episode_id = match title {
-        Title::Movie { .. } => None,
+    // `None` for an episode the catalog has yet to hold.
+    let place = match title {
+        Title::Movie { .. } => Some((media.id, None)),
         Title::Episode { season, number, .. } => {
             let (season, number) = at.unwrap_or((*season, *number));
-            match catalog::find_episode(db, media.id, season, number).await? {
-                Some(episode) => Some(episode.id),
-                None => return Ok(None),
-            }
+            let episode = catalog::find_episode(db, media.id, season, number).await?;
+            episode.map(|e| (media.id, Some(e.id)))
         }
     };
     let entry = repo::find_entry(db, user_id, media.id).await?;
-    let watched = match entry.filter(|e| e.deleted_at.is_none()) {
-        Some(entry) => watched(db, entry.id, episode_id).await?,
+    let watched = match entry.filter(|e| e.deleted_at.is_none()).zip(place) {
+        Some((entry, (_, episode_id))) => watched(db, entry.id, episode_id).await?,
         None => None,
     };
-    let position = positions::find(db, user_id, media.id, episode_id).await?;
+    // It may have been stored before this row of the title was in the library.
+    let mut position: Option<resume_position::Model> = None;
+    let others = matching::others(db, title, media.id).await?;
+    for (media_id, episode_id) in place.into_iter().chain(others) {
+        let there = positions::find(db, user_id, media_id, episode_id).await?;
+        let ended = |p: &resume_position::Model| {
+            let mut watched = watched.iter();
+            p.position_ms.is_some() && watched.any(|w| w.changed_at >= p.changed_at)
+        };
+        if let Some(there) = there.filter(|p| !ended(p))
+            && position
+                .as_ref()
+                .is_none_or(|p| p.changed_at < there.changed_at)
+        {
+            position = Some(there);
+        }
+    }
     if watched.is_none() && position.is_none() {
         return Ok(None);
     }
