@@ -1,5 +1,5 @@
 [workspace]
-members = ["api", "api/tests/support", "core", "core/migration", "tests/e2e"]
+members = ["api", "api/tests/support", "core", "core/migration", "link", "tests/e2e"]
 resolver = "2"
 
 # One version for the whole product. release-please bumps it (see
@@ -77,6 +77,17 @@ hex = "0.4"
 # the implementation openidconnect already verifies EdDSA id_tokens with.
 ed25519-dalek = { version = "3", features = ["pem"] }
 rand = "0.10"
+
+# The Stacks and Beam link (link/, docs/adr/0015): the hybrid Ed25519 and
+# ML-DSA-65 keys, SHA-256 and random bytes, through the one AWS-LC build rustls
+# already links. ML-DSA is stable from 1.18.
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "alloc"] }
+# Parses the `Signature`, `Signature-Input` and `Content-Digest` headers
+# (RFC 9651 structured fields).
+sfv = "0.17"
+zeroize = "1"
+http = "1"
+url = "2"
 
 # Testing
 proptest = "1"

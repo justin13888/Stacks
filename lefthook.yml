@@ -18,6 +18,11 @@ pre-commit:
       glob: "core/**/*.rs"
       stage_fixed: true
       run: mise run format:core
+    format-fix-link:
+      priority: 1
+      glob: "link/**/*.rs"
+      stage_fixed: true
+      run: mise run format:link
     format-fix-web:
       priority: 1
       glob: "web/**/*.{ts,tsx,js,jsx}"
@@ -35,6 +40,11 @@ pre-commit:
       glob: "core/**/*.rs"
       stage_fixed: true
       run: mise run lint-fix:core
+    lint-fix-link:
+      priority: 2
+      glob: "link/**/*.rs"
+      stage_fixed: true
+      run: mise run lint-fix:link
     lint-fix-web:
       priority: 2
       glob: "web/**/*.{ts,tsx,js,jsx}"
@@ -58,6 +68,8 @@ pre-push:
       run: mise run format-check:api
     format-check-core:
       run: mise run format-check:core
+    format-check-link:
+      run: mise run format-check:link
     format-check-e2e:
       run: mise run format-check:e2e
     format-check-web:
@@ -68,6 +80,8 @@ pre-push:
       run: mise run lint:api
     lint-core:
       run: mise run lint:core
+    lint-link:
+      run: mise run lint:link
     lint-e2e:
       run: mise run lint:e2e
     lint-web:
@@ -86,6 +100,8 @@ pre-push:
       run: mise run test:api
     test-core:
       run: mise run test:core
+    test-link:
+      run: mise run test:link
     test-e2e:
       run: mise run test:e2e
     contract:

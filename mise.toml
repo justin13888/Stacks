@@ -56,20 +56,20 @@ stack_compose = "scripts/with-dotenv scripts/compose -f compose.yaml -f compose.
 # --- Aggregates ---
 
 [tasks.format]
-description = "Apply formatter fixes across api, core, the e2e crate, web and the browser suite"
-depends = ["format:api", "format:core", "format:e2e", "format:web", "format:browser"]
+description = "Apply formatter fixes across api, core, link, the e2e crate, web and the browser suite"
+depends = ["format:api", "format:core", "format:link", "format:e2e", "format:web", "format:browser"]
 
 [tasks.format-check]
 description = "Read-only formatter check"
-depends = ["format-check:api", "format-check:core", "format-check:e2e", "format-check:web", "format-check:browser"]
+depends = ["format-check:api", "format-check:core", "format-check:link", "format-check:e2e", "format-check:web", "format-check:browser"]
 
 [tasks.lint]
 description = "Read-only lint check"
-depends = ["lint:api", "lint:core", "lint:e2e", "lint:web", "lint:browser"]
+depends = ["lint:api", "lint:core", "lint:link", "lint:e2e", "lint:web", "lint:browser"]
 
 [tasks.lint-fix]
 description = "Apply lint autofixes"
-depends = ["lint-fix:api", "lint-fix:core", "lint-fix:e2e", "lint-fix:web", "lint-fix:browser"]
+depends = ["lint-fix:api", "lint-fix:core", "lint-fix:link", "lint-fix:e2e", "lint-fix:web", "lint-fix:browser"]
 
 [tasks.typecheck]
 description = "TypeScript type checks (Rust crates are checked as part of `lint`)"
@@ -77,16 +77,16 @@ depends = ["typecheck:web", "typecheck:browser"]
 
 [tasks.test]
 description = "Run the full test suite"
-depends = ["test:api", "test:core", "test:e2e", "test:web"]
+depends = ["test:api", "test:core", "test:link", "test:e2e", "test:web"]
 
-# Coverage gate: 80% line coverage on api and core, measured with the
+# Coverage gate: 80% line coverage on api, core and link, measured with the
 # DB-backed tests running (set DATABASE_URL to a PostgreSQL 18 server; without
 # it those tests skip and their code goes unmeasured). One after the other, not
 # `depends`: both keep their profiles in target/llvm-cov-target, so in parallel
 # api's tests would count towards core.
 [tasks.coverage]
-description = "Coverage gate: 80% line coverage on api and core"
-run = [{ task = "coverage:api" }, { task = "coverage:core" }]
+description = "Coverage gate: 80% line coverage on api, core and link"
+run = [{ task = "coverage:api" }, { task = "coverage:core" }, { task = "coverage:link" }]
 
 [tasks.check]
 description = "Full pre-push gate; mirrors what CI runs"
@@ -166,6 +166,29 @@ run = [
 [tasks.mutants]
 description = "Mutation-test stacks-core with cargo-mutants (extra args pass through)"
 run = "scripts/with-dotenv cargo mutants --package stacks-core"
+
+# --- link (stacks-link, the protocol shared with Beam: docs/peer-protocol.md) ---
+#
+# `--all-features` compiles the `schema` feature, which no other crate enables
+# yet. The tests need no database.
+
+[tasks."format:link"]
+run = "cargo fmt --manifest-path link/Cargo.toml"
+
+[tasks."format-check:link"]
+run = "cargo fmt --manifest-path link/Cargo.toml --check"
+
+[tasks."lint:link"]
+run = "cargo clippy --manifest-path link/Cargo.toml --all-targets --all-features -- -D warnings"
+
+[tasks."lint-fix:link"]
+run = "cargo clippy --fix --manifest-path link/Cargo.toml --all-features --allow-dirty --allow-staged"
+
+[tasks."test:link"]
+run = "cargo test --manifest-path link/Cargo.toml --all-features"
+
+[tasks."coverage:link"]
+run = "cargo llvm-cov --manifest-path link/Cargo.toml --all-features --fail-under-lines 80"
 
 # --- e2e (tests/e2e: a spargen client of web/openapi.json driving a real server) ---
 
@@ -311,7 +334,7 @@ run = "scripts/check-env-docs"
 [tasks."check:compose"]
 run = "scripts/check-compose"
 
-# Fail when a tracked file in api/, core/ or web/ is longer than its
+# Fail when a tracked file in api/, core/, link/ or web/ is longer than its
 # package's threshold and not allow-listed, or an allow-listed file grew
 # (scripts/check-file-length, scripts/file-length-allowlist.txt). With a BASE
 # argument, also fail when the allow-list gained an entry or a raised number

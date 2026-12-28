@@ -1,0 +1,40 @@
+[package]
+name = "stacks-link"
+version.workspace = true
+edition = "2024"
+license = "AGPL-3.0-only"
+# Beam uses it as a git dependency pinned by `rev`; it is not on crates.io.
+publish = false
+rust-version = "1.100"
+description = "The protocol a Stacks server and a Beam server speak: keys, signed requests, wire types and client (docs/peer-protocol.md)."
+
+[dependencies]
+aws-lc-rs = { workspace = true }
+base64 = { workspace = true }
+hex = { workspace = true }
+http = { workspace = true }
+jiff = { workspace = true }
+kynos = { workspace = true, optional = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sfv = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+zeroize = { workspace = true }
+
+[features]
+# Derives kynos's `Schema` on the wire types, for a server that describes its
+# peer operations in its OpenAPI document.
+schema = ["dep:kynos"]
+
+[dev-dependencies]
+proptest = { workspace = true }
+tokio = { workspace = true }
+wiremock = { workspace = true }
+
+[lints.clippy]
+# Both servers run this on input a stranger can send: it never panics.
+unwrap_used = "deny"
+expect_used = "deny"
