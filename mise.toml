@@ -84,11 +84,7 @@ depends = ["test:api", "test:core", "test:e2e", "test:web"]
 # it those tests skip and their code goes unmeasured).
 [tasks.coverage]
 description = "Coverage gate: 80% line coverage on api and core"
-depends = ["coverage:api", "coverage:core"]
-
-[tasks.coverage-lcov]
-description = "The coverage gate, also writing the lcov files CI uploads"
-depends = ["coverage-lcov:api", "coverage-lcov:core"]
+run = [{ task = "coverage:api" }, { task = "coverage:core" }]
 
 [tasks.check]
 description = "Full pre-push gate; mirrors what CI runs"
