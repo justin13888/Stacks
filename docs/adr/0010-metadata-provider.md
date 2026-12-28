@@ -100,6 +100,9 @@ provider was down.
   unmatched: the likeliest is never picked. The result is stored per season
   (`anime_seasons`) and checked again whenever the title is refreshed. A
   provider that fails leaves what was known, or leaves the season waiting.
+  An episode TMDB does not list yet waits for another check, except within an
+  hour of the last one, when it counts as unplaced. The links are followed for
+  at most 20 rounds; a show that goes on past that is never matched.
 - **Base URLs are configurable** (`WW_TMDB_BASE_URL`, `WW_ANILIST_BASE_URL`)
   so the composed e2e suite can serve fixtures and break the upstreams on
   purpose.
