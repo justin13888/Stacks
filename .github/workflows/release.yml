@@ -231,11 +231,13 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           flavor: latest=false
-          # vX.Y.Z, X.Y and latest.
+          # vX.Y.Z, X.Y and latest; a release candidate gets only its own
+          # vX.Y.Z-rc.N. For a pre-release, metadata-action replaces every
+          # pattern but {{raw}} with {{version}}, dropping a literal `v`.
           tags: |
-            type=semver,pattern=v{{version}},value=${{ env.TAG }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
-            type=raw,value=latest
+            type=semver,pattern={{raw}},value=${{ env.TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }},enable=${{ !contains(env.TAG, '-') }}
+            type=raw,value=latest,enable=${{ !contains(env.TAG, '-') }}
       # The per-platform indexes carry their SBOM and provenance manifests,
       # which the joined index keeps.
       - name: Create the multi-arch index

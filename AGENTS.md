@@ -277,6 +277,16 @@ and on every push to `master` CI runs it on each pushed commit
   A GitHub App opens the release PR (the `RELEASE_APP_CLIENT_ID` variable
   and the `RELEASE_APP_PRIVATE_KEY` secret), so CI runs on it like on any
   other PR: merge it once `ci-ok` passes.
+- **Release candidates.** While `prerelease` is `true` in
+  `release-please-config.json`, the release PR proposes `X.Y.Z-rc.1`, and
+  changes merged after that candidate is released propose `-rc.2`, and so on.
+  A candidate is a GitHub pre-release whose images carry only their own
+  `vX.Y.Z-rc.N` tag: `latest` and `X.Y` stay on the last stable release. To go
+  stable, set `prerelease` to `false`: the next release PR drops the suffix
+  (`0.2.0-rc.3` becomes `0.2.0`). Give that PR a type the changelog shows
+  (`ci: …`), because hidden types alone open no release PR. The stable
+  changelog entry lists only what landed since the last candidate. Set
+  `prerelease` back to `true` for the next round of candidates.
 - **Signing.** No personal GPG/SSH signing keys, PATs or signing secrets are
   used anywhere. GitHub signs the squash commits on `master`, and the
   release workflow (`GITHUB_TOKEN` only) attests every image and release

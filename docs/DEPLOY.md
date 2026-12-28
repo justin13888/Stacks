@@ -90,6 +90,11 @@ gh attestation verify oci://ghcr.io/justin13888/stacks-web:v0.1.0 -R justin13888
 The release tag points at a commit GitHub signed; the tag itself is not
 signed, and the attestations bind each artifact to that commit.
 
+A release candidate (`vX.Y.Z-rc.N`, a pre-release on GitHub) is published only
+under its own tag; `latest` and `X.Y` stay on the last stable release. To try
+one, pin it: `STACKS_VERSION=v0.2.0-rc.1`. Take a dump first, because going back
+across a migration means restoring it ([Upgrades](#6-upgrades)).
+
 ## 2. Register Stacks with your identity provider
 
 Stacks has no local accounts: everyone signs in through OpenID Connect. The
