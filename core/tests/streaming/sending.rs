@@ -1,7 +1,11 @@
 //! What goes to the linked servers.
 
-use stacks_core::entity::beam_link_sync;
-use stacks_core::entity::enums::LinkState;
+use chrono::NaiveDate;
+use stacks_core::entity::enums::{DatePrecision, ImportOutcome, ImportSource, LinkState};
+use stacks_core::entity::{beam_link_sync, import_item};
+use stacks_core::import_export::ImportEntry;
+use stacks_core::import_export::import::pipeline::{self, AdoptError};
+use stacks_core::import_export::models::ImportDate;
 use stacks_core::user::UserService;
 
 use super::*;
@@ -57,6 +61,88 @@ async fn a_change_made_here_goes_to_every_linked_server_in_order() {
     assert_eq!(there.len(), sent.len());
     assert!(there.iter().zip(&sent).all(|(a, b)| a.id != b.id));
     assert_eq!(common::count(db, "beam_outbox").await, 0);
+}
+
+/// Adopting an import writes its plays past `LibraryService`, and queues them
+/// all the same.
+#[tokio::test]
+async fn imported_plays_go_to_every_linked_server() {
+    let w = world!();
+    let (den, attic) = (w.linked("Den").await, w.linked("Attic").await);
+    let db = &w.t.db;
+    let (dune, show) = (common::movie(db, 1).await, common::show(db, 7).await);
+    let planned = common::movie(db, 2).await;
+    let row = |status: &str| ImportEntry {
+        source: "tmdb".into(),
+        status: Some(status.to_owned()),
+        ..Default::default()
+    };
+    let day = NaiveDate::from_ymd_opt(2024, 3, 2).unwrap();
+    let completed = Some(ImportDate {
+        date: day,
+        precision: DatePrecision::Day,
+    });
+    let file = br#"[{"tmdb_id": 1, "title": "Dune", "media_type": "movie"}]"#.to_vec();
+    let import = pipeline::submit(db, w.ada.id, ImportSource::TmdbJson, None, file, 1 << 20)
+        .await
+        .unwrap()
+        .id;
+    let rows = [
+        (
+            &dune,
+            ImportEntry {
+                completed,
+                ..row("completed")
+            },
+        ),
+        (
+            &show,
+            ImportEntry {
+                progress: Some(2),
+                ..row("watching")
+            },
+        ),
+        (&planned, row("planning")),
+    ];
+    for (number, (title, entry)) in (1..).zip(rows) {
+        import_item::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            import_id: Set(import),
+            row_number: Set(number),
+            raw: Set(serde_json::to_value(entry).unwrap()),
+            outcome: Set(ImportOutcome::Matched),
+            matched_media_id: Set(Some(title.id)),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+    }
+    w.sql("UPDATE imports SET status = 'planned'").await;
+    // The first try only works the plans out.
+    let unseen = pipeline::adopt(db, import).await;
+    assert!(matches!(unseen, Err(AdoptError::Outdated(_))));
+    assert_eq!(common::count(db, "beam_outbox").await, 0);
+    pipeline::adopt(db, import).await.unwrap();
+
+    assert_eq!(w.send().await, 6);
+    let play = |watched_at| Change::Play {
+        watched_at,
+        by_hand: true,
+        count: None,
+    };
+    let midnight = day.and_hms_opt(0, 0, 0).unwrap().and_utc();
+    for link in [&den, &attic] {
+        let sent = w.beams.take(link).into_iter();
+        assert_eq!(
+            sent.map(|c| (c.title, c.change)).collect::<Vec<_>>(),
+            [
+                (movie(1), play(Some(midnight))),
+                (episode(tmdb(7), 1, 1), play(None)),
+                (episode(tmdb(7), 1, 2), play(None)),
+            ]
+        );
+    }
 }
 
 /// The change and what is to be sent of it are one transaction.
@@ -121,6 +207,26 @@ async fn nothing_echoes_between_two_servers() {
     w.send().await;
     assert_eq!(w.beams.take(&attic), []);
     assert_eq!(w.tally(&dune).await, (1, 2));
+}
+
+/// A play that arrives after its unwatching is passed on with it, whether or
+/// not the title had a run.
+#[tokio::test]
+async fn a_play_that_comes_undone_is_passed_on_undone() {
+    let w = world!();
+    let (den, attic) = (w.linked("Den").await, w.linked("Attic").await);
+    common::movie(&w.t.db, 1).await;
+    for hours in [60, 30] {
+        let undone = unwatched(movie(1), ago(hours - 10));
+        let play = finished(movie(1), ago(hours));
+        w.receive(&den, std::slice::from_ref(&undone)).await;
+        w.receive(&den, std::slice::from_ref(&play)).await;
+        w.send().await;
+        assert_eq!(w.beams.take(&den), []);
+        let told: Vec<_> = w.beams.take(&attic);
+        let told: Vec<_> = told.into_iter().map(|c| (c.at, c.change)).collect();
+        assert_eq!(told, [(play.at, play.change), (undone.at, undone.change)]);
+    }
 }
 
 #[tokio::test]
