@@ -87,7 +87,9 @@ async fn main() -> Result<()> {
     tokio::spawn(cancel_on_signal(stop_jobs.clone()));
     let runner = tokio::spawn(
         JobRunner::new(
-            JobContext::new(db.clone(), metadata.clone()).with_channels(channels.clone()),
+            JobContext::new(db.clone(), metadata.clone())
+                .with_channels(channels.clone())
+                .with_peers(peers.clone()),
         )
         .with_retention(config.jobs)
         .run(Duration::from_secs(10), stop_jobs.clone()),

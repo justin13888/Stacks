@@ -9,6 +9,7 @@ pub mod admin;
 pub mod app;
 pub mod blocklist;
 pub mod catalog;
+pub mod connections;
 pub mod exports;
 pub mod ids;
 pub mod imports;

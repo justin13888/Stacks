@@ -156,6 +156,7 @@ pub fn router(
         .group(crate::exports::group())
         .group(crate::stats::group())
         .group(crate::notifications::group())
+        .group(crate::connections::group())
         .group(crate::admin::group());
 
     // Beam servers call beside the browsers' router, not through it: their

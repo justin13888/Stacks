@@ -219,7 +219,13 @@ text_enum! {
     JobType {
         Import = "import",
         MetadataRefresh = "metadata_refresh",
+        LinkEnd = "link_end",
     }
+}
+
+text_enum! {
+    /// Whether a link with a Beam server is in use.
+    LinkState { Active = "active", Ended = "ended" }
 }
 
 text_enum! {

@@ -420,8 +420,10 @@ drops the repeat by itself.
 
 A [Beam](https://github.com/justin13888/Beam) server can exchange what users
 watched with Stacks. You name the servers Stacks trusts; no other can connect,
-and a user cannot add one. This release checks the servers and recognises their
-requests. Linking an account to one is not possible yet.
+and a user cannot add one. Once you have, users link their own accounts: they
+choose to connect Stacks in Beam, and approve it here. Settings lists their
+connections and ends them. This release makes and ends links; it does not yet
+exchange anything over one.
 
 Each server proves itself with a key of its own, and each administrator gives
 the other one the key's **fingerprint**, over a channel you both trust.
@@ -484,7 +486,8 @@ right: when one is more than 30 seconds ahead of the other, the server that is
 behind refuses the requests of the one that is ahead.
 
 **To remove a server**, delete its entry and restart. From then on its requests
-are refused. What was already synced stays.
+are refused. What was already synced stays, and so do the links, unused: they
+work again if you add the server back under the same name.
 
 **To replace a key**, make a new one, restart with it, and have the other
 administrator configure the new fingerprint. Neither server accepts the other

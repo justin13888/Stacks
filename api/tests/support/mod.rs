@@ -21,6 +21,7 @@ pub mod db;
 pub mod example;
 pub mod idp;
 pub mod metadata;
+pub mod pairing;
 pub mod peers;
 pub mod sweep;
 

@@ -164,7 +164,8 @@ async fn list_users(
 /// Change an account's role, or deactivate or reactivate it.
 ///
 /// Deactivating ends every session of the account at once, and it cannot
-/// sign in while it stays deactivated. An administrator cannot
+/// sign in while it stays deactivated. Its links with Beam servers are
+/// suspended for as long. An administrator cannot
 /// demote or deactivate their own account.
 #[kynos::patch("/admin/users/{id}", operation_id = "updateUser")]
 async fn update_user(
@@ -200,8 +201,9 @@ async fn update_user(
 /// The account must already be deactivated, and `confirm` must repeat its
 /// id. Its library, history, lists, tags, blocklist, imports, notification
 /// settings, queued jobs and sessions are all removed in one
-/// transaction; the shared catalog stays. This cannot be undone, and an
-/// administrator cannot purge their own account.
+/// transaction; the shared catalog stays. Its links with Beam servers end, and
+/// those servers are told. This cannot be undone, and an administrator cannot
+/// purge their own account.
 #[kynos::delete("/admin/users/{id}", operation_id = "purgeUser")]
 async fn purge_user(
     Auth(caller): Administrator,
@@ -235,6 +237,8 @@ pub enum JobType {
     Import,
     /// Refreshes stale catalog snapshots from the providers.
     MetadataRefresh,
+    /// Tells a Beam server that a link was ended here.
+    LinkEnd,
 }
 
 impl From<CoreJobType> for JobType {
@@ -242,6 +246,7 @@ impl From<CoreJobType> for JobType {
         match t {
             CoreJobType::Import => Self::Import,
             CoreJobType::MetadataRefresh => Self::MetadataRefresh,
+            CoreJobType::LinkEnd => Self::LinkEnd,
         }
     }
 }
@@ -251,6 +256,7 @@ impl From<JobType> for CoreJobType {
         match t {
             JobType::Import => Self::Import,
             JobType::MetadataRefresh => Self::MetadataRefresh,
+            JobType::LinkEnd => Self::LinkEnd,
         }
     }
 }
