@@ -274,7 +274,9 @@ server {
 ```
 
 The built-in rate limit (`WW_RATE_LIMIT_PER_MINUTE` per client on `/api/v1`)
-keeps its counters in memory, which suits one API process.
+keeps its counters in memory, which suits one API process. What Beam servers
+call, `/api/v1/peer/*`, has an allowance of its own: 300 requests a minute per
+address.
 
 ### Notifications
 
@@ -414,6 +416,79 @@ mail server took an email and before Stacks noted it, the email goes out
 again, with the same `Message-ID`. Most mail programs show both. Matrix
 drops the repeat by itself.
 
+### Beam servers
+
+A [Beam](https://github.com/justin13888/Beam) server can exchange what users
+watched with Stacks. You name the servers Stacks trusts; no other can connect,
+and a user cannot add one. This release checks the servers and recognises their
+requests. Linking an account to one is not possible yet.
+
+Each server proves itself with a key of its own, and each administrator gives
+the other one the key's **fingerprint**, over a channel you both trust.
+
+1. **Make this server's key.** This prints a secret and its fingerprint, and
+   stores neither:
+
+   ```bash
+   docker compose run --rm --no-deps stacks-api generate-link-key
+   ```
+
+   Put the secret in `.env` and keep it like a password. Give the fingerprint
+   to the administrator of the Beam server, and get theirs. The Admin page's
+   Beam servers tab shows this server's fingerprint again, never the secret.
+
+2. **Name the Beam server**, and restart Stacks:
+
+   ```sh
+   WW_LINK_KEY=stacks-link-sk1_...
+   WW_BEAM_SERVERS='[{"name": "Den", "address": "https://beam.example.org", "fingerprint": "sha256:..."}]'
+   ```
+
+   Or in the configuration file (`WW_CONFIG_FILE`), whose list is used only
+   when `WW_BEAM_SERVERS` is unset:
+
+   ```toml
+   [link]
+   key = "stacks-link-sk1_..."
+
+   [[link.beam_servers]]
+   name = "Den"
+   address = "https://beam.example.org"
+   server_address = "http://10.8.0.2:8096"
+   allow_http = true
+   fingerprint = "sha256:..."
+   ```
+
+| Member | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | What the server is called. It also ties the server's links to it: a new name is a new server. |
+| `address` | yes | The address its users open: scheme, host and port, without a path. |
+| `server_address` | no | The address Stacks calls, when that is another one. |
+| `fingerprint` | yes | The fingerprint of the server's key, `sha256:` and 64 hexadecimal digits. |
+| `allow_http` | no | `true` lets this server's addresses be `http://`. |
+
+Stacks does not start with an entry that is incomplete, invalid or a duplicate,
+and says which one it is.
+
+**Use a private network or a tunnel** between the two servers, such as
+WireGuard or Tailscale, and put its address in `server_address`. The signatures
+show who sent a request and that nobody changed it, but they hide nothing: over
+plain `http://`, whoever is on the way reads what your users watch. Set
+`allow_http` only when the network between the servers encrypts by itself.
+
+**When a server is down**, or shows another key than the one you configured,
+Stacks starts and serves as usual. It checks every server once a minute, and
+the Beam servers tab says which are reachable, when each was last heard from,
+how far its clock is off, and why the last check failed. Keep both clocks
+right: a request signed by a clock more than 30 seconds off is refused.
+
+**To remove a server**, delete its entry and restart. From then on its requests
+are refused. What was already synced stays.
+
+**To replace a key**, make a new one, restart with it, and have the other
+administrator configure the new fingerprint. Neither server accepts the other
+until both have the new one.
+
 ## 4. Observability
 
 - **Logs.** JSON on stdout. Filter with `WW_LOG_LEVEL` (any
@@ -440,7 +515,13 @@ drops the repeat by itself.
   `stacks_notification_channel_up` (0 or 1), `stacks_notifications_waiting`,
   `stacks_notifications_delivered_total` and
   `stacks_notification_failures_total` (with a `reason`). Alert on the first
-  of those being 0. See [ADR 0005](https://github.com/justin13888/Stacks/blob/v0.1.0/docs/adr/0005-observability.md).
+  of those being 0. By `peer`, the name of a [Beam server](#beam-servers):
+  `stacks_peer_up` (0 or 1), `stacks_peer_last_contact_timestamp_seconds`,
+  `stacks_peer_clock_difference_seconds` (positive when its clock is ahead),
+  `stacks_peer_check_failures_total` (with a `reason`) and
+  `stacks_peer_requests_accepted_total`. `stacks_peer_requests_refused_total`
+  has only a `reason`, because a refused request does not show who sent it.
+  See [ADR 0005](https://github.com/justin13888/Stacks/blob/v0.1.0/docs/adr/0005-observability.md).
 
   When a server takes the credentials but then refuses to send a message for
   want of them, `stacks_notification_channel_up` stays 0, and the Admin page
@@ -618,6 +699,8 @@ them with `WW_BIND` / `WW_METRICS_BIND` rather than the config file
 | `WW_SMTP_USERNAME` | no | — | The account to sign in with; needs the password too. Unset sends without signing in. |
 | `WW_SMTP_PASSWORD` | no | — | That account's password. |
 | `WW_SMTP_FROM` | no | — | The sender, `stacks@example.com` or `Stacks <stacks@example.com>`. |
+| `WW_LINK_KEY` | no | — | This server's secret key for links with Beam servers, from `stacks-api generate-link-key`; see [Beam servers](#beam-servers). |
+| `WW_BEAM_SERVERS` | no | — | The Beam servers this server trusts, as a JSON list; see [Beam servers](#beam-servers). Needs `WW_LINK_KEY`. |
 | `WW_JOB_RETENTION_DAYS` | no | `30` | Days a completed background job is kept; the job runner prunes older ones at start and daily. `0` keeps them forever. |
 | `WW_FAILED_JOB_RETENTION_DAYS` | no | `90` | Days a failed background job is kept, so its error stays readable and retryable from the admin jobs view; `0` keeps them forever. Pending and running jobs are never pruned. |
 | `WW_METADATA_CONNECT_TIMEOUT_SECS` | no | `3` | Connect timeout per TMDB / AniList attempt. |
