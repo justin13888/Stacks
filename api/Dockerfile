@@ -31,9 +31,9 @@ RUN apt-get update \
 COPY Cargo.toml Cargo.lock ./
 COPY api ./api
 COPY core ./core
-# Workspace members; only their manifests and sources are needed to resolve
-# the workspace, and the stacks-api build never compiles them.
 COPY link ./link
+# A workspace member; only its manifest and sources are needed to resolve the
+# workspace, and the stacks-api build never compiles it.
 COPY tests/e2e ./tests/e2e
 RUN cargo build --release --locked --bin stacks-api \
  && strip target/release/stacks-api
