@@ -4,14 +4,10 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
-import type {
-  Import,
-  ImportDetail,
-  ImportSource,
-  RestoreReport,
-} from "@/api/schemas";
+import type { Import, ImportDetail, ImportSource } from "@/api/schemas";
 import { expectNoSeriousA11yViolations } from "@/test/axe";
 import { READY } from "@/test/plan-server";
+import { report } from "@/test/restore-report";
 import {
   json,
   makeSession,
@@ -21,35 +17,6 @@ import {
 } from "@/test/utils";
 
 const IMPORT_ID = "0190a8e0-0000-7000-8000-0000000000i1";
-
-const NO_TALLY = { inserted: 0, updated: 0, unchanged: 0, skipped: 0 };
-
-function report(dryRun: boolean): RestoreReport {
-  return {
-    read_version: 1,
-    mode: "merge",
-    dry_run: dryRun,
-    settings_changed: false,
-    titles: { matched: 3, created: 1 },
-    entries: { inserted: 2, updated: 1, unchanged: 1, skipped: 0 },
-    runs: NO_TALLY,
-    plays: { inserted: 12, updated: 0, unchanged: 0, skipped: 0 },
-    events: NO_TALLY,
-    entry_tags: NO_TALLY,
-    lists: NO_TALLY,
-    list_items: NO_TALLY,
-    tags: NO_TALLY,
-    blocklist: NO_TALLY,
-    notifications: NO_TALLY,
-    left_out_channels: [{ name: "Home hook", type: "webhook" }],
-    changes: [
-      { title: "tmdb:movie:550", action: "inserted" },
-      { title: "anilist:show:21", action: "updated" },
-      { title: "tmdb:movie:603", action: "unchanged" },
-    ],
-    warnings: ["A smart list filter was dropped."],
-  };
-}
 
 function importOf(
   source: ImportSource,

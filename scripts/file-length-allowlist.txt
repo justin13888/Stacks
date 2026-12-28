@@ -33,7 +33,7 @@ core/tests/metadata_fault_injection.rs 1242
 
 web/src/components/search/command-palette.tsx 385
 web/src/features/calendar/calendar-page.tsx 342
-web/src/features/import/import.test.tsx 357
+web/src/features/import/import.test.tsx 324
 web/src/features/library/library-page.test.tsx 402
 web/src/features/library/library-page.tsx 382
 web/src/features/lists/list-page.tsx 407

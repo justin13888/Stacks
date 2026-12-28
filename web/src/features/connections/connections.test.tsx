@@ -244,6 +244,8 @@ async function openSettings(items: Connection[], refuse = false) {
         return json(makeSession());
       case "GET /api/v1/connections":
         return json({ items, next_cursor: null });
+      case "GET /api/v1/connections/unmatched":
+        return json({ items: [], next_cursor: null });
       case `DELETE /api/v1/connections/${items[0]?.id}`:
         if (refuse) return problem(500, "internal");
         items[0] = connection({
