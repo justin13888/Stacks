@@ -17,6 +17,7 @@ async fn serve(env: &support::Env) -> String {
     let app = api::app::App {
         auth: Arc::new(env.auth(&db)),
         channels: env.channels.clone(),
+        peers: Arc::default(),
         db,
         metadata: Arc::new(env.metadata.clone()),
         settings: Arc::new(settings.clone()),

@@ -31,9 +31,15 @@ use sea_orm::DatabaseConnection;
 use stacks_core::auth::AuthService;
 use stacks_core::media::MetadataProvider;
 use stacks_core::notifications::Channels;
+use stacks_core::peers::Peers;
 
 use crate::limits::MemoryCounters;
 use crate::observe::Metrics;
+
+/// What one address may ask of the peer operations in a minute. A strange
+/// server costs a signature check per request; a busy Beam server batches its
+/// events and stays far below this.
+const PEER_RATE_LIMIT_PER_MINUTE: u64 = 300;
 
 /// Everything about a deployment the handlers read, fixed at startup.
 #[derive(Clone, Debug)]
@@ -47,6 +53,9 @@ pub struct Settings {
     pub cors_allowed_origins: Vec<String>,
     /// Requests one client may make per minute.
     pub rate_limit_per_minute: u64,
+    /// Requests one client may make to the peer operations per minute, counted
+    /// apart from `rate_limit_per_minute`.
+    pub peer_rate_limit_per_minute: u64,
     /// Reverse proxies trusted to report the client address.
     pub trusted_proxy_hops: usize,
 }
@@ -59,6 +68,7 @@ impl Settings {
             import_max_bytes: config.imports.max_file_bytes,
             cors_allowed_origins: config.server.cors_allowed_origins.clone(),
             rate_limit_per_minute: config.server.rate_limit_per_minute,
+            peer_rate_limit_per_minute: PEER_RATE_LIMIT_PER_MINUTE,
             trusted_proxy_hops: usize::try_from(config.server.trusted_proxy_hops)
                 .unwrap_or(usize::MAX),
         }
@@ -74,6 +84,7 @@ impl Default for Settings {
             import_max_bytes: 10 * 1024 * 1024,
             cors_allowed_origins: Vec::new(),
             rate_limit_per_minute: 600,
+            peer_rate_limit_per_minute: PEER_RATE_LIMIT_PER_MINUTE,
             trusted_proxy_hops: 1,
         }
     }
@@ -86,6 +97,7 @@ pub struct App {
     pub metadata: Arc<dyn MetadataProvider>,
     pub auth: Arc<AuthService>,
     pub channels: Arc<Channels>,
+    pub peers: Arc<Peers>,
     pub settings: Arc<Settings>,
 }
 
@@ -100,6 +112,17 @@ fn info() -> Info {
         ),
         ..Info::new("Stacks", env!("CARGO_PKG_VERSION"))
     }
+}
+
+/// At most `limit` requests a minute from one address.
+fn per_client(limit: u64) -> RateLimit<Quotas<ByClientAddress, MemoryCounters>> {
+    RateLimit::new(
+        Quotas::new(ByClientAddress, MemoryCounters::default()).quota(Quota::new(
+            "per-client",
+            limit.max(1),
+            Duration::from_secs(60),
+        )),
+    )
 }
 
 /// The public API: `/api/v1`, the probes, and the reference at `/api/docs`.
@@ -121,13 +144,7 @@ pub fn router(
                     csrf.trusting_origin(origin.clone())
                 }),
         )
-        .intercept(RateLimit::new(
-            Quotas::new(ByClientAddress, MemoryCounters::default()).quota(Quota::new(
-                "per-client",
-                settings.rate_limit_per_minute.max(1),
-                Duration::from_secs(60),
-            )),
-        ))
+        .intercept(per_client(settings.rate_limit_per_minute))
         .group(crate::sessions::group())
         .group(crate::account::group())
         .group(crate::catalog::group())
@@ -140,6 +157,13 @@ pub fn router(
         .group(crate::stats::group())
         .group(crate::notifications::group())
         .group(crate::admin::group());
+
+    // Beam servers call beside the browsers' router, not through it: their
+    // limit is their own, and `Csrf` protects a cookie they do not have.
+    let peers = Router::<App>::new()
+        .intercept(per_client(settings.peer_rate_limit_per_minute))
+        .group(crate::peers::key_group())
+        .group(crate::peers::group());
 
     Router::<App>::new()
         .info(info())
@@ -167,6 +191,7 @@ pub fn router(
             settings.trusted_proxy_hops,
         ))
         .nest("/api/v1", v1)
+        .nest("/api/v1", peers)
         .group(crate::ops::group())
         .docs(
             Docs::scalar()

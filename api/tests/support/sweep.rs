@@ -14,7 +14,11 @@
 //! | 413 | a declared length past the body limit |
 //! | 415 | a body in a media type the operation does not read |
 //! | 422 | a JSON body that is not the schema's shape |
+//! | 503 | a signed request, on the same database, where its nonce cannot be kept |
 //! | 500 | a database that refuses everything but authenticating a session |
+//!
+//! An operation Beam servers call has no session: its requests are signed by
+//! [`Env::beam`], over the very bytes that are to be refused.
 //!
 //! Each request is otherwise valid, built from the document's own schemas
 //! by [`Examples`], so the status is the one being exercised and not an
@@ -46,6 +50,8 @@ struct Operation {
     multipart: bool,
     session: bool,
     admin: bool,
+    /// Whether a Beam server calls it, and signs the request.
+    signed: bool,
 }
 
 impl Operation {
@@ -139,6 +145,7 @@ fn operations(env: &Env, tag: &str) -> (Vec<Operation>, Value) {
                     .as_array()
                     .is_some_and(|s| s.iter().any(|v| v == "admin"))
             });
+            let signed = security.iter().any(|r| r.get("PeerSignature").is_some());
             let responses = op["responses"]
                 .as_object()
                 .map(|r| r.keys().cloned().collect())
@@ -155,6 +162,7 @@ fn operations(env: &Env, tag: &str) -> (Vec<Operation>, Value) {
                 multipart,
                 session,
                 admin,
+                signed,
             });
         }
     }
@@ -195,34 +203,38 @@ impl Cast {
     }
 }
 
-/// `request`, carrying `who`'s session when `op` takes one.
+/// Who a sweep calls an operation as.
+struct Caller<'a> {
+    env: &'a Env,
+    user: TestUser,
+}
+
+/// `request`, whose body is `body`, with the credential `op` takes.
 fn as_caller<'c>(
     request: TestRequest<'c, App>,
     op: &Operation,
-    who: &TestUser,
+    who: &Caller<'_>,
+    body: &[u8],
 ) -> TestRequest<'c, App> {
     if op.session {
-        request.session(who)
+        request.session(&who.user)
+    } else if op.signed {
+        let target = format!("{}{}", op.path(false), op.query(&[], false));
+        who.env
+            .sign(request, op.http_method().as_str(), &target, body)
     } else {
         request
     }
 }
 
-/// A request for `op` that passes every extractor, as `who` when given.
-fn valid<'c>(
-    client: &'c TestClient<App>,
-    op: &Operation,
-    who: Option<&TestUser>,
-) -> TestRequest<'c, App> {
+/// A request for `op` that passes every extractor, without a credential.
+fn anonymous<'c>(client: &'c TestClient<App>, op: &Operation) -> TestRequest<'c, App> {
     let mut request = client.method(
         op.http_method(),
         &format!("{}{}", op.path(false), op.query(&[], false)),
     );
-    if let (true, Some(who)) = (op.session, who) {
-        request = request.session(who);
-    }
     if let Some(body) = &op.json_body {
-        request = request.json(body);
+        request = request.body("application/json", body.to_string());
         if op.reads_login
             && let Some(state) = body["state"].as_str()
         {
@@ -230,6 +242,21 @@ fn valid<'c>(
         }
     }
     request
+}
+
+/// A request for `op` that passes every extractor, as `who`.
+fn valid<'c>(
+    client: &'c TestClient<App>,
+    op: &Operation,
+    who: &Caller<'_>,
+) -> TestRequest<'c, App> {
+    let body = op.json_body.as_ref().map(Value::to_string);
+    as_caller(
+        anonymous(client, op),
+        op,
+        who,
+        body.unwrap_or_default().as_bytes(),
+    )
 }
 
 /// Asserts that `op` is refused by `limited`, a client allowed one request a
@@ -242,10 +269,16 @@ fn valid<'c>(
 /// sweep, and spent again if a boundary passed between the two: a refused
 /// request consumes nothing, and a second boundary cannot pass within one
 /// minute.
-async fn assert_limited(limited: &TestClient<App>, op: &Operation, who: &TestUser) {
+async fn assert_limited(limited: &TestClient<App>, op: &Operation, who: &Caller<'_>) {
     for _ in 0..2 {
-        limited.get("/api/v1/me").send().await;
-        if valid(limited, op, Some(who)).send().await.status() == StatusCode::TOO_MANY_REQUESTS {
+        // The operations Beam servers call have an allowance of their own.
+        let spend = if op.template.starts_with("/api/v1/peer/") {
+            "/api/v1/peer/key"
+        } else {
+            "/api/v1/me"
+        };
+        limited.get(spend).send().await;
+        if valid(limited, op, who).send().await.status() == StatusCode::TOO_MANY_REQUESTS {
             return;
         }
     }
@@ -267,20 +300,26 @@ pub async fn sweep(env: &Env, tag: &str) {
 
     for op in &ops {
         let declares = |status: &str| op.responses.iter().any(|s| s == status);
-        let caller = Cast::caller(env, op).await;
+        let caller = Caller {
+            env,
+            user: Cast::caller(env, op).await,
+        };
         let who = &caller;
 
         if declares("401") {
-            valid(&client, op, None)
+            anonymous(&client, op)
                 .send()
                 .await
                 .assert_status(StatusCode::UNAUTHORIZED);
         }
         if declares("403") {
             let response = if op.session {
-                valid(&client, op, Some(cast.refused(op))).send().await
+                anonymous(&client, op)
+                    .session(cast.refused(op))
+                    .send()
+                    .await
             } else {
-                valid(&client, op, None)
+                anonymous(&client, op)
                     .header("sec-fetch-site", "cross-site")
                     .send()
                     .await
@@ -288,7 +327,7 @@ pub async fn sweep(env: &Env, tag: &str) {
             response.assert_status(StatusCode::FORBIDDEN);
         }
         if declares("406") {
-            valid(&client, op, Some(who))
+            valid(&client, op, who)
                 .header("accept-encoding", "identity;q=0, *;q=0")
                 .send()
                 .await
@@ -304,7 +343,7 @@ pub async fn sweep(env: &Env, tag: &str) {
                     &format!("{}{}", op.path(true), op.query(&[], false)),
                 );
                 if op.session {
-                    r = r.session(who);
+                    r = r.session(&who.user);
                 }
                 if let Some(body) = &op.json_body {
                     r = r.json(body);
@@ -316,7 +355,7 @@ pub async fn sweep(env: &Env, tag: &str) {
                     &format!("{}{}", op.path(false), op.query(&[("limit", "0")], false)),
                 );
                 if op.session {
-                    r = r.session(who);
+                    r = r.session(&who.user);
                 }
                 Some(r)
             } else if op.json_body.is_some() {
@@ -326,9 +365,7 @@ pub async fn sweep(env: &Env, tag: &str) {
                         &format!("{}{}", op.path(false), op.query(&[], false)),
                     )
                     .body("application/json", "{");
-                if op.session {
-                    r = r.session(who);
-                }
+                r = as_caller(r, op, who, b"{");
                 Some(r)
             } else if !op.required_query.is_empty() {
                 let mut r = client.method(
@@ -336,7 +373,7 @@ pub async fn sweep(env: &Env, tag: &str) {
                     &format!("{}{}", op.path(false), op.query(&[], true)),
                 );
                 if op.session {
-                    r = r.session(who);
+                    r = r.session(&who.user);
                 }
                 Some(r)
             } else {
@@ -361,6 +398,7 @@ pub async fn sweep(env: &Env, tag: &str) {
                     .body_stream(media_type, stalled),
                 op,
                 who,
+                b"{",
             )
             .send()
             .await
@@ -368,12 +406,13 @@ pub async fn sweep(env: &Env, tag: &str) {
         }
         if op.json_body.is_some() {
             let target = format!("{}{}", op.path(false), op.query(&[], false));
-            let with = |r| as_caller(r, op, who);
+            let with = |r, body| as_caller(r, op, who, body);
             if declares("413") {
                 with(
                     client
                         .method(op.http_method(), &target)
                         .body("application/json", "{}"),
+                    b"{}",
                 )
                 .content_length(3 * 1024 * 1024)
                 .send()
@@ -385,6 +424,7 @@ pub async fn sweep(env: &Env, tag: &str) {
                     client
                         .method(op.http_method(), &target)
                         .body("text/plain", "x"),
+                    b"x",
                 )
                 .send()
                 .await
@@ -395,6 +435,7 @@ pub async fn sweep(env: &Env, tag: &str) {
                     client
                         .method(op.http_method(), &target)
                         .body("application/json", "[]"),
+                    b"[]",
                 )
                 .send()
                 .await
@@ -405,11 +446,19 @@ pub async fn sweep(env: &Env, tag: &str) {
             // Not asserted here: the generic request may be answered before
             // it needs the database. `assert_covered` misses a 500 that no
             // request reached.
-            valid(&degraded, op, Some(who)).send().await;
+            valid(&degraded, op, who).send().await;
+        }
+        if op.signed && declares("503") {
+            // A nonce that cannot be written down is a request that may be
+            // replayed, so none is accepted.
+            valid(&degraded, op, who)
+                .send()
+                .await
+                .assert_status(StatusCode::SERVICE_UNAVAILABLE);
         }
         // Last, since it may spend the caller's credential: whatever a valid
         // request yields (often a 404 for an invented id) counts too.
-        valid(&client, op, Some(who)).send().await;
+        valid(&client, op, who).send().await;
     }
     client.assert_conformance();
     limited.assert_conformance();
