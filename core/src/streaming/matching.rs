@@ -65,6 +65,11 @@ pub(super) async fn find<C: ConnectionTrait>(
         Ok(found) => found,
         Err(reason) => return Ok(Match::Held(reason, None)),
     };
+    // Only the show's own seasons say which AniList entry has an episode, so the
+    // show is stored before the library is asked.
+    if let (Some(Candidate::Unseen(show)), Title::Episode { .. }) = (&tmdb, wanted) {
+        return Ok(Match::Unseen(show.clone()));
+    }
     let in_library = library_entry::Entity::find()
         .filter(library_entry::Column::UserId.eq(user_id))
         .filter(library_entry::Column::MediaId.is_in(named.iter().map(|(m, _)| m.id)))
@@ -148,6 +153,8 @@ async fn anime<C: ConnectionTrait>(
                 None => false,
             };
             match entry {
+                // One title of the catalog has both ids, numbered as TMDB does.
+                Some(entry) if entry.id == show.id => Match::Title(Box::new(entry), None),
                 // The show the user deleted stays deleted under any name.
                 _ if deleted && !tracked => Match::Title(Box::new(show.clone()), None),
                 Some(entry) => Match::Title(Box::new(entry), Some((1, number))),

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use stacks_core::entity::enums::{Category, MediaFormat};
@@ -101,6 +102,8 @@ pub struct Titles {
     pub shows: BTreeMap<i32, Show>,
     pub entries: Vec<AnimeEntry>,
     pub down: Option<Provider>,
+    /// The provider that refuses, and for how long it says to wait.
+    pub limited: Option<(Provider, Duration)>,
     /// How often each provider was asked.
     pub asked: BTreeMap<&'static str, usize>,
 }
@@ -133,14 +136,18 @@ impl Providers {
     fn ask(&self, provider: Provider, op: Operation) -> Result<(), MetadataError> {
         self.with(|t| {
             *t.asked.entry(provider.as_str()).or_default() += 1;
-            match t.down {
-                Some(down) if down == provider => Err(MetadataError::new(
-                    provider,
-                    op,
-                    MetadataErrorKind::Unavailable(UnavailableCause::Status(503)),
-                )),
-                _ => Ok(()),
-            }
+            let kind = match (t.down, t.limited) {
+                (Some(down), _) if down == provider => {
+                    MetadataErrorKind::Unavailable(UnavailableCause::Status(503))
+                }
+                (_, Some((limited, wait))) if limited == provider => {
+                    MetadataErrorKind::RateLimited {
+                        retry_after: Some(wait),
+                    }
+                }
+                _ => return Ok(()),
+            };
+            Err(MetadataError::new(provider, op, kind))
         })
     }
 

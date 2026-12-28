@@ -7,6 +7,8 @@ mod anime;
 #[path = "streaming/choices.rs"]
 mod choices;
 mod common;
+#[path = "streaming/limited.rs"]
+mod limited;
 #[path = "streaming/matching.rs"]
 mod matching;
 #[path = "streaming/merging.rs"]

@@ -2,7 +2,7 @@
 //! made here is sent.
 
 use chrono::NaiveDate;
-use stacks_core::entity::enums::{BeamEventOutcome, HeldReason};
+use stacks_core::entity::enums::{BeamEventOutcome, HeldReason, MediaFormat};
 use stacks_core::media::anilist::AnimeEntry;
 use stacks_core::media::{MediaId, Provider, catalog};
 use stacks_core::streaming::unmatched;
@@ -185,6 +185,70 @@ async fn the_title_in_the_library_gets_the_play() {
     assert_eq!(w.episodes_of(&part).await, [(1, 1), (1, 3)]);
 }
 
+/// Both ids, and only the AniList entry in the catalog and the library.
+#[tokio::test]
+async fn both_ids_lead_through_the_show_and_not_to_the_entry_alone() {
+    let w = world!();
+    split_in_two(&w);
+    let den = w.linked("Den").await;
+    let part = w.fetch(Provider::AniList, PART_1).await;
+    w.log(&part, PlayBatch::Episodes(vec![(1, 2)]), None).await;
+    let both = |show| TitleIds {
+        anilist: Some(PART_1),
+        ..tmdb(show)
+    };
+    w.receive(
+        &den,
+        &[
+            finished(episode(both(SHOW), 3, 13), ago(9)),
+            finished(episode(both(SHOW), 3, 3), ago(8)),
+            finished(episode(both(SHOW), 1, 1), ago(7)),
+            // TMDB has no such show, and its id is not passed over.
+            finished(episode(both(404), 1, 5), ago(6)),
+        ],
+    )
+    .await;
+    assert_eq!(w.reasons().await, [HeldReason::Waiting; 4]);
+    w.run_jobs().await;
+    assert_eq!(w.reasons().await, [HeldReason::NoMatch]);
+    assert_eq!(w.episodes_of(&part).await, [(1, 2), (1, 3)]);
+    for (entry, of) in [(PART_2, (1, 1)), (16498, (1, 1))] {
+        let title = w.title(Provider::AniList, entry).await.unwrap();
+        assert_eq!(w.episodes_of(&title).await, [of], "{entry}");
+    }
+    assert_eq!(w.tally_of(Provider::Tmdb, SHOW).await, (0, 0));
+}
+
+/// The catalog's own AniList id of a show decides between it and a remake.
+#[tokio::test]
+async fn an_anilist_id_the_catalog_links_to_the_show_decides() {
+    let w = world!();
+    split_in_two(&w);
+    w.providers
+        .add_entries(vec![entry(1, TITLE, ("2001-04-07", "2001-09-29"), 25)]);
+    let den = w.linked("Den").await;
+    let show = w.fetch(Provider::Tmdb, SHOW).await;
+    w.sql(&format!(
+        "INSERT INTO media_refs (media_id, provider, kind, external_id) \
+         VALUES ('{}', 'anilist', 'show', '{PART_1}')",
+        show.id
+    ))
+    .await;
+    w.receive(
+        &den,
+        &[
+            finished(episode(tmdb(SHOW), 3, 13), ago(9)),
+            finished(episode(tmdb(SHOW), 3, 12), ago(8)),
+        ],
+    )
+    .await;
+    w.run_jobs().await;
+    let second = w.title(Provider::AniList, PART_2).await.unwrap();
+    assert_eq!(w.episodes_of(&second).await, [(1, 1)]);
+    // The linked entry is the show itself here, and keeps the show's numbers.
+    assert_eq!(w.episodes_of(&show).await, [(3, 12)]);
+}
+
 #[tokio::test]
 async fn an_outage_delays_a_match_and_never_makes_it_unmatched() {
     let w = world!();
@@ -357,6 +421,41 @@ async fn an_entrys_episodes_are_sent_as_the_seasons_of_the_show() {
     w.log(&part, PlayBatch::Episodes(vec![(1, 2)]), None).await;
     assert_eq!(w.send().await, 1);
     assert_eq!(w.providers.with(|t| t.asked.clone()), asked);
+}
+
+/// Even one that came out while a season aired.
+#[tokio::test]
+async fn a_special_and_an_ova_are_sent_as_the_shows_specials() {
+    let w = world!();
+    let extra = |id, format, on| AnimeEntry {
+        format: Some(format),
+        ..entry(id, "Attack on Titan Extra", (on, on), 1)
+    };
+    w.providers.add_entries(chain(vec![
+        entry(16498, TITLE, ("2013-04-07", "2013-09-29"), 25),
+        extra(1, MediaFormat::Special, "2013-06-01"),
+        extra(2, MediaFormat::Ova, "2013-12-09"),
+    ]));
+    let on = |number, date| titles::episode(number, Some(day(date)));
+    let specials = vec![on(1, "2013-06-01"), on(2, "2013-12-09")];
+    let seasons = vec![(0, specials), (1, weekly(1, 25, "2013-04-07"))];
+    w.providers.add_show(SHOW, TITLE, seasons);
+    let den = w.linked("Den").await;
+    for id in [1, 2] {
+        let title = w.fetch(Provider::AniList, id).await;
+        w.log(&title, PlayBatch::Episodes(vec![(1, 1)]), None).await;
+    }
+    w.send().await;
+    w.run_jobs().await;
+    w.send().await;
+    let sent: Vec<_> = w.beams.take(&den).into_iter().map(|c| c.title).collect();
+    assert_eq!(
+        sent,
+        [
+            aired(tmdb(SHOW), 0, 1, "2013-06-01"),
+            aired(tmdb(SHOW), 0, 2, "2013-12-09"),
+        ]
+    );
 }
 
 #[tokio::test]
