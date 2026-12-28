@@ -217,6 +217,7 @@ pub(super) async fn list_library(
             .filter(|q| !q.is_empty())
             .map(str::to_owned),
         deleted: params.deleted.unwrap_or(false),
+        unblocked: false,
     };
     let sort: LibrarySort = params.sort.map(Into::into).unwrap_or_default();
     let paging = PageParams {

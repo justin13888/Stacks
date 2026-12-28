@@ -18,6 +18,7 @@
 //!   TMDB season, which the services number by.
 //! - [`states`] answers what the user has watched of some titles.
 //! - [`availability`] asks the services which titles the user can play.
+//! - [`lists`] is the planned titles and favourites that a service may show.
 //!
 //! The newest change to a title wins. A play is added whenever it arrives, and
 //! an unwatching undoes the older plays of its own link only. Either clears an
@@ -27,6 +28,7 @@ pub mod availability;
 pub mod beam;
 mod choices;
 pub mod held;
+pub mod lists;
 mod matching;
 pub mod merge;
 mod numbering;

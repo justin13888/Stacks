@@ -11,6 +11,8 @@ mod choices;
 mod common;
 #[path = "streaming/limited.rs"]
 mod limited;
+#[path = "streaming/lists.rs"]
+mod lists;
 #[path = "streaming/matching.rs"]
 mod matching;
 #[path = "streaming/merging.rs"]
