@@ -15,7 +15,7 @@ Router/Query stack with an orval-generated typed client.
   0.6 (`openapi31`, never `openapi32`): typed guards, typed state, RFC 9457
   problems, and the document derived from the handlers' types
   ([ADR 0003](docs/adr/0003-kynos-http-api.md)). Instants and dates cross
-  the API edge as jiff (`time-jiff02`); core and SeaORM keep chrono, and
+  the API edge as jiff (`time-jiff1`); core and SeaORM keep chrono, and
   `api/src/temporal.rs` converts. Async via `tokio` (full).
   Logs via `tracing` + `tracing-subscriber` (JSON); metrics via `metrics` +
   `metrics-exporter-prometheus`, labelled by operation id

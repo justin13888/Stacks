@@ -43,7 +43,7 @@ sea-orm-migration = { version = "2.0", features = ["sqlx-postgres", "runtime-tok
 # HTTP server. The OpenAPI 3.1 description is derived from the router itself
 # and never post-processed (docs/adr/0002, docs/adr/0003). `openapi32` stays
 # off, so a construct only OpenAPI 3.2 can describe does not compile.
-kynos = { version = "0.6.1", default-features = false, features = [
+kynos = { version = "0.6.2", default-features = false, features = [
     "openapi31",
     "macros",
     "server",
@@ -55,7 +55,7 @@ kynos = { version = "0.6.1", default-features = false, features = [
     "compression",
     "trace",
     "uuid1",
-    "time-jiff02",
+    "time-jiff1",
     "docs",
 ] }
 

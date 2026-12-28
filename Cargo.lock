@@ -2501,7 +2501,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "jiff 0.2.46",
+ "jiff 1.0.1",
  "jsonschema 0.61.2",
  "kynos-macros",
  "kynos-openapi",
