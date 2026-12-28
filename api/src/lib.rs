@@ -7,6 +7,7 @@
 pub mod account;
 pub mod admin;
 pub mod app;
+pub mod availability;
 pub mod blocklist;
 pub mod catalog;
 pub mod connections;

@@ -26614,6 +26614,383 @@
         ]
       }
     },
+    "/api/v1/availability": {
+      "post": {
+        "tags": [
+          "availability"
+        ],
+        "summary": "Ask the caller's Beam servers which of some titles the caller can play.",
+        "description": "Each server answers with what the caller's account there may see, and may\nhave been asked up to a minute ago. One that is slow or down is named in\n`unanswered`, and holds up the others for a few seconds at most.",
+        "operationId": "findAvailability",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvailabilityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ApiKey"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden; the request came from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        },
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "pointer": {
+                                "type": "string",
+                                "format": "json-pointer"
+                              },
+                              "detail": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ]
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                }
+              },
+              "Referrer-Policy": {
+                "description": "A request this response causes carries no `Referer`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "no-referrer"
+                    }
+                  }
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "nosniff"
+                    }
+                  }
+                }
+              },
+              "X-Frame-Options": {
+                "description": "The response is not to be rendered in a frame",
+                "required": true,
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string",
+                      "const": "DENY"
+                    }
+                  }
+                }
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailabilityAnswer"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#internal"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "no representation has a content coding the request accepts",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "the client has exceeded its request rate",
+            "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit": {
+                "description": "Requests permitted per window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Seconds until the current window resets",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "about:blank"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/users": {
       "get": {
         "tags": [
@@ -36241,6 +36618,127 @@
         ],
         "description": "An approved pairing. There is no link before the browser has been back at\nthe Beam server."
       },
+      "AvailabilityRequest": {
+        "properties": {
+          "titles": {
+            "items": {
+              "$ref": "#/components/schemas/TitleRef"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1
+          },
+          "episodes": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Also list the playable episodes of each show (default `false`)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "titles"
+        ],
+        "description": "The titles to ask the caller's Beam servers about."
+      },
+      "PlayableEpisode": {
+        "properties": {
+          "season": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32"
+          },
+          "episode": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "format": "int32"
+          },
+          "url": {
+            "type": "string",
+            "description": "Its page in the Beam web app."
+          }
+        },
+        "type": "object",
+        "required": [
+          "season",
+          "episode",
+          "url"
+        ],
+        "description": "An episode the caller can play."
+      },
+      "PlayableOn": {
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "The administrator's name for the Beam server."
+          },
+          "url": {
+            "type": "string",
+            "description": "The title's page in the Beam web app. It is always under the address\nthe administrator gave for the server."
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/PlayableEpisode"
+            },
+            "type": "array",
+            "description": "The episodes that can be played, numbered as the title's own; empty\nfor a movie, or when they were not asked for."
+          }
+        },
+        "type": "object",
+        "required": [
+          "server",
+          "url",
+          "episodes"
+        ],
+        "description": "A Beam server a title can be played on."
+      },
+      "AvailableTitle": {
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/TitleRef"
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/PlayableOn"
+            },
+            "type": "array",
+            "description": "The servers it can be played on, at least one."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ref",
+          "servers"
+        ],
+        "description": "A title the caller can play."
+      },
+      "AvailabilityAnswer": {
+        "properties": {
+          "titles": {
+            "items": {
+              "$ref": "#/components/schemas/AvailableTitle"
+            },
+            "type": "array",
+            "description": "The titles that can be played. The others are absent, whatever the\nreason."
+          },
+          "unanswered": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "The administrator's names for the caller's Beam servers that did not\nanswer, so what they have is not known."
+          }
+        },
+        "type": "object",
+        "required": [
+          "titles",
+          "unanswered"
+        ],
+        "description": "What the caller's Beam servers said."
+      },
       "AdminUser": {
         "properties": {
           "id": {
@@ -37195,6 +37693,10 @@
     {
       "name": "connections",
       "description": "The caller's links with accounts on the Beam servers the administrator connected, and what came over them that matches no title exactly."
+    },
+    {
+      "name": "availability",
+      "description": "Which titles the caller can play on the Beam servers they linked, with links to them."
     },
     {
       "name": "admin",
