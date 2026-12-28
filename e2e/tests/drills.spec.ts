@@ -146,10 +146,20 @@ test("database restart mid-session: readiness flips back and no data is lost", a
   };
   expect(entriesAfter).toEqual(entriesBefore);
 
-  // And it still writes.
+  // And it still writes. The journey already watched the film, so "Watched"
+  // shows either way: the play the server answers with is the proof.
   await page.goto(`/titles/${encodeURIComponent(titles.movie.ref)}`);
+  const logged = page.waitForResponse(
+    (res) =>
+      res.request().method() === "POST" &&
+      /^\/api\/v1\/library\/[^/]+\/plays$/.test(new URL(res.url()).pathname),
+  );
   await page
     .getByRole("button", { name: "Watched again", exact: true })
     .click();
+  const answer = await logged;
+  expect(answer.ok(), "the play was saved").toBe(true);
+  const { plays } = (await answer.json()) as { plays: unknown[] };
+  expect(plays).toHaveLength(1);
   await expect(page.getByText("Watched", { exact: true })).toBeVisible();
 });
