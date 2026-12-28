@@ -119,6 +119,8 @@ async fn credentials_and_ops(db: &sea_orm::DatabaseConnection, user_id: uuid::Uu
          WHERE l.user_id = '{user_id}';
          INSERT INTO beam_pairings (user_id, peer, code_hash, expires_at) \
          VALUES ('{user_id}', 'Den', '{hash}', now());
+         INSERT INTO anime_choices (user_id, provider, kind, external_id) \
+         VALUES ('{user_id}', 'tmdb', 'movie', '1');
          INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) \
          VALUES ('{user_id}', '@bot:x', '@u:x');
          WITH b AS (INSERT INTO notification_batches \

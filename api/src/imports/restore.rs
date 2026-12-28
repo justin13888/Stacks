@@ -146,6 +146,8 @@ pub struct RestoreReport {
     pub blocklist: RestoreTally,
     /// Which events the caller hears about.
     pub notifications: RestoreTally,
+    /// What the caller decided about titles from Beam servers.
+    pub choices: RestoreTally,
     /// Each library entry in the backup, in its order.
     pub changes: Vec<RestoredEntry>,
     /// The notification channels an older backup held. None is restored:
@@ -176,6 +178,7 @@ impl From<backup::RestoreReport> for RestoreReport {
             tags: r.tags.into(),
             blocklist: r.blocklist.into(),
             notifications: r.notifications.into(),
+            choices: r.choices.into(),
             changes: r
                 .changes
                 .into_iter()

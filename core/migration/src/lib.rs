@@ -11,6 +11,7 @@ mod m20261231_000001_drop_api_tokens;
 mod m20270101_000001_peers;
 mod m20270102_000001_beam_links;
 mod m20270103_000001_beam_sync;
+mod m20270104_000001_anime_matches;
 
 pub struct Migrator;
 
@@ -27,6 +28,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270101_000001_peers::Migration),
             Box::new(m20270102_000001_beam_links::Migration),
             Box::new(m20270103_000001_beam_sync::Migration),
+            Box::new(m20270104_000001_anime_matches::Migration),
         ]
     }
 }

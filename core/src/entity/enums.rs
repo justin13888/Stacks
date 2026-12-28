@@ -255,6 +255,10 @@ text_enum! {
         SeveralMatches = "several_matches",
         /// The title is known, but numbers its episodes in another way.
         Numbering = "numbering",
+        /// Nobody says when the episode aired, which alone could tell.
+        NoAirDate = "no_air_date",
+        /// Its season has yet to be looked up.
+        Waiting = "waiting",
     }
 }
 

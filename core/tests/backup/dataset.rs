@@ -4,11 +4,16 @@
 
 use chrono::NaiveDate;
 use proptest::prelude::*;
+use sea_orm::ActiveValue::Set;
+use sea_orm::EntityTrait;
+use sea_orm::sea_query::OnConflict;
 use serde_json::json;
 use stacks_core::Patch;
 use stacks_core::blocklist::BlocklistService;
-use stacks_core::entity::enums::{DatePrecision, EntryStatus, NotificationEventType, PlaySource};
-use stacks_core::entity::media;
+use stacks_core::entity::enums::{
+    DatePrecision, EntryStatus, MediaKind, NotificationEventType, PlaySource, RefProvider,
+};
+use stacks_core::entity::{anime_choice, media};
 use stacks_core::library::{EntryPatch, LibraryService, PlayBatch, RunDate, RunPatch};
 use stacks_core::lists::ListService;
 use stacks_core::lists::service::CreateListRequest;
@@ -79,6 +84,12 @@ pub enum Op {
     Block(usize),
     /// Switch new-episode notifications on or off.
     Hear(bool),
+    /// Say what a title from a Beam server is, or that it is to be left out.
+    Choose {
+        title: usize,
+        episode: i32,
+        dismiss: bool,
+    },
     Settings(&'static str),
 }
 
@@ -135,6 +146,8 @@ pub fn op() -> impl Strategy<Value = Op> {
         2 => (0usize..4, title.clone()).prop_map(|(tag, title)| Op::Assign { tag, title }),
         1 => title.clone().prop_map(Op::Block),
         1 => any::<bool>().prop_map(Op::Hear),
+        1 => (title.clone(), 1i32..=4, any::<bool>())
+            .prop_map(|(title, episode, dismiss)| Op::Choose { title, episode, dismiss }),
         1 => prop_oneof![Just("point_10"), Just("point_5"), Just("point_100")].prop_map(Op::Settings),
     ]
 }
@@ -336,6 +349,11 @@ pub async fn apply(
                     .await
                     .expect("switch an event");
             }
+            Op::Choose {
+                title,
+                episode,
+                dismiss,
+            } => choose(db, user, &titles[*title], *episode, *dismiss).await,
             Op::Settings(format) => {
                 let _ = UserService::new(db.clone())
                     .update_settings(user, json!({ "score_format": format }))
@@ -343,4 +361,35 @@ pub async fn apply(
             }
         }
     }
+}
+
+/// A choice about a title nobody else has, as the sync with Beam stores one.
+pub async fn choose(
+    db: &sea_orm::DatabaseConnection,
+    user: Uuid,
+    title: &media::Model,
+    episode: i32,
+    dismiss: bool,
+) {
+    let of_show = |n: i32| (title.kind == MediaKind::Show).then_some(n);
+    let target = |n: i32| of_show(n).filter(|_| !dismiss);
+    let row = anime_choice::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        user_id: Set(user),
+        provider: Set(RefProvider::Tvdb),
+        kind: Set(title.kind),
+        external_id: Set("4242".into()),
+        season: Set(of_show(1)),
+        from_episode: Set(of_show(episode)),
+        media_id: Set((!dismiss).then_some(title.id)),
+        target_season: Set(target(2)),
+        target_episode: Set(target(episode + 1)),
+        ..Default::default()
+    };
+    // One choice for each first episode: a second leaves it as it is.
+    anime_choice::Entity::insert(row)
+        .on_conflict(OnConflict::new().do_nothing().to_owned())
+        .exec_without_returning(db)
+        .await
+        .expect("store a choice");
 }

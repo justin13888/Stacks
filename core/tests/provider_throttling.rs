@@ -252,7 +252,7 @@ async fn a_refresh_stopped_by_a_rate_limit_is_deferred() {
     );
     let payload = MetadataRefreshPayload {
         media_ids: vec![title.id],
-        batch_size: None,
+        ..Default::default()
     };
     let err = metadata_refresh::handle(&ctx, payload)
         .await

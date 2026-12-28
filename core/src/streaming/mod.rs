@@ -10,14 +10,21 @@
 //!   and [`sender`] delivers it.
 //! - [`merge`] queues what was watched before the link was made.
 //! - [`matching`] finds the title a service means, by exact id.
+//! - [`held`] is what matched nothing exactly, and `choices` what its user
+//!   said it is.
+//! - [`numbering`] turns the episodes of an AniList entry into the ones of a
+//!   TMDB season, which the services number by.
 //! - [`states`] answers what the user has watched of some titles.
 //!
 //! The newest change to a title wins. A play is added whenever it arrives, and
 //! an unwatching undoes the older plays of its own link only.
 
 pub mod beam;
+mod choices;
+pub mod held;
 mod matching;
 pub mod merge;
+mod numbering;
 pub mod outbox;
 pub mod receive;
 pub mod sender;
@@ -28,9 +35,12 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use held::{ChoiceError, Unmatched, unmatched};
 pub use receive::{ReceiveError, Receiver};
 pub use sender::Sender;
 pub use states::{WatchedState, watched_states};
+
+use crate::entity::enums::{MediaKind, RefProvider};
 
 /// A user's link with a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +60,21 @@ pub struct TitleIds {
     pub tvdb: Option<u64>,
 }
 
+impl TitleIds {
+    /// The ids there are, as `media_refs` has them.
+    pub(crate) fn refs(&self) -> Vec<(RefProvider, String)> {
+        let refs = [
+            (RefProvider::Tmdb, self.tmdb.map(|id| id.to_string())),
+            (RefProvider::Anilist, self.anilist.map(|id| id.to_string())),
+            (RefProvider::Imdb, self.imdb.clone()),
+            (RefProvider::Tvdb, self.tvdb.map(|id| id.to_string())),
+        ];
+        refs.into_iter()
+            .filter_map(|(provider, id)| Some((provider, id?)))
+            .collect()
+    }
+}
+
 /// What can be watched.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -65,6 +90,23 @@ pub enum Title {
         /// Tells apart two numberings of a season.
         air_date: Option<NaiveDate>,
     },
+}
+
+impl Title {
+    /// The ids of the movie, or of the episode's show.
+    pub(crate) fn kind_and_ids(&self) -> (MediaKind, &TitleIds) {
+        match self {
+            Self::Movie { ids } => (MediaKind::Movie, ids),
+            Self::Episode { show, .. } => (MediaKind::Show, show),
+        }
+    }
+
+    /// Number an episode as the title it was matched to does.
+    fn renumber(&mut self, at: matching::Renumbered) {
+        if let (Self::Episode { season, number, .. }, Some(at)) = (self, at) {
+            (*season, *number) = at;
+        }
+    }
 }
 
 /// A change to a user's watch history.

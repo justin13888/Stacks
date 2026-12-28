@@ -161,6 +161,9 @@ macro_rules! world {
     };
 }
 
+#[path = "connections/unmatched.rs"]
+mod unmatched;
+
 #[tokio::test]
 async fn an_account_is_linked_used_and_disconnected_while_beam_is_down() {
     let w = world!();
@@ -417,6 +420,8 @@ async fn every_declared_response_is_sent() {
     for step in ["lookup", "approve"] {
         w.pairing(&client, step, &ada, &code).await;
     }
+    w.every_unmatched_response(&client, &ada, confirm.link)
+        .await;
     w.sql("UPDATE users SET deactivated_at = now()").await;
     w.confirm(&client, &confirm).await;
     w.sql("UPDATE users SET deactivated_at = NULL").await;

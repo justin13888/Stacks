@@ -19,13 +19,13 @@ api/src/lists.rs 848
 api/tests/library.rs 1304
 
 core/migration/src/m20261101_000001_baseline.rs 579
-core/src/import_export/backup/restore.rs 1114
+core/src/import_export/backup/restore.rs 1079
 core/src/library/service.rs 637
 core/src/media/catalog.rs 632
 core/src/media/mapping.rs 573
-core/src/media/provider.rs 897
+core/src/media/provider.rs 863
 core/src/stats/service.rs 555
-core/tests/backup.rs 865
+core/tests/backup.rs 844
 core/tests/imports.rs 1188
 core/tests/library.rs 1298
 core/tests/metadata_fallback.rs 682
@@ -33,7 +33,7 @@ core/tests/metadata_fault_injection.rs 1242
 
 web/src/components/search/command-palette.tsx 385
 web/src/features/calendar/calendar-page.tsx 342
-web/src/features/import/import.test.tsx 357
+web/src/features/import/import.test.tsx 324
 web/src/features/library/library-page.test.tsx 402
 web/src/features/library/library-page.tsx 382
 web/src/features/lists/list-page.tsx 407

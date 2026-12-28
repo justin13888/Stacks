@@ -1,4 +1,4 @@
-//! The Stacks backup document, format version 4.
+//! The Stacks backup document, format version 5.
 //!
 //! These types are the format's definition: `docs/backup-format.schema.json`
 //! is generated from them (`mise run gen:backup-schema`) and a test fails when
@@ -8,9 +8,11 @@
 //! A backup is lossless for everything a user owns: every library entry
 //! (soft-deleted ones included), every watch run, every play (voided ones
 //! included), the whole event log, lists with their order, tags and their
-//! assignments, the blocklist, the notification switches, and the user's
-//! settings. Every row keeps its id and its timestamps. Catalog snapshots are not included: each title carries its
-//! external references, which are enough to find or re-fetch it.
+//! assignments, the blocklist, the notification switches, what the user
+//! decided about titles from Beam servers, and the user's settings. Every row
+//! keeps its id and its timestamps. Catalog snapshots are not included: each
+//! title carries its external references, which are enough to find or re-fetch
+//! it.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use schemars::JsonSchema;
@@ -28,7 +30,7 @@ use crate::media::filter::FilterQuery;
 pub const FORMAT: &str = "stacks-backup";
 
 /// The format version this release writes, and the newest it reads.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// A whole-account backup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -37,7 +39,7 @@ pub struct Backup {
     /// Always `stacks-backup`.
     #[schemars(extend("const" = FORMAT))]
     pub format: String,
-    /// The format version; this document describes version 4. A reader
+    /// The format version; this document describes version 5. A reader
     /// refuses a newer version and upgrades an older one.
     #[schemars(extend("const" = FORMAT_VERSION))]
     pub format_version: u32,
@@ -49,7 +51,7 @@ pub struct Backup {
     pub user: Option<Profile>,
     /// The user's preferences, as stored (`users.settings`).
     pub settings: serde_json::Map<String, serde_json::Value>,
-    /// Every title any entry, list item or blocklist row refers to.
+    /// Every title any entry, list item, blocklist row or choice refers to.
     pub titles: Vec<Title>,
     /// Library entries, soft-deleted ones included.
     pub entries: Vec<Entry>,
@@ -60,6 +62,9 @@ pub struct Backup {
     /// Which events the user wants to hear about. Where they are reached is
     /// not theirs to say, so it is not in here.
     pub notifications: Vec<NotificationSwitch>,
+    /// What the user decided about titles from Beam servers that matched
+    /// nothing exactly.
+    pub choices: Vec<Choice>,
 }
 
 /// Who the backup belongs to. Informational: a restore applies the backup to
@@ -243,6 +248,40 @@ pub struct NotificationSwitch {
     pub enabled: bool,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+}
+
+/// What a title from a Beam server is to this user. A choice for an episode
+/// covers the later ones of its season too, up to where another one begins.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Choice {
+    pub id: Uuid,
+    /// The id the server gave the title.
+    pub provider: RefProvider,
+    pub kind: MediaKind,
+    pub external_id: String,
+    /// The first episode it is about; absent for a movie.
+    pub from: Option<EpisodeNumber>,
+    /// What it is; absent when the user dismissed it.
+    pub target: Option<ChoiceTarget>,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ChoiceTarget {
+    /// The [`Title::id`] chosen.
+    pub title_id: Uuid,
+    /// The episode there that the first one is; absent for a movie.
+    pub episode: Option<EpisodeNumber>,
+}
+
+/// An episode's numbers, whether or not a catalog has it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EpisodeNumber {
+    #[schemars(range(min = 0))]
+    pub season: i32,
+    #[schemars(range(min = 0))]
+    pub number: i32,
 }
 
 /// The JSON Schema of the current format, as committed in

@@ -342,6 +342,16 @@ or done.
 
 404. The caller has no link with a Beam server under that id.
 
+### unmatched-not-found
+
+404. The caller has nothing unmatched from a Beam server under that id. It may
+have been matched or dismissed since it was listed.
+
+### wrong-title-kind
+
+422. A movie from a Beam server cannot be matched to a show, nor a show to a
+movie. An episode the chosen show does not have is an `episode-not-found`.
+
 ### beam-server-not-found
 
 404. The administrator connected no Beam server whose key has that

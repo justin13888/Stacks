@@ -3,6 +3,9 @@
 //! The schema itself lives in the migrations (`core/migration/src/`); these
 //! types mirror it.
 
+pub mod anime_choice;
+pub mod anime_lookup;
+pub mod anime_season;
 pub mod beam_event;
 pub mod beam_link;
 pub mod beam_link_sync;

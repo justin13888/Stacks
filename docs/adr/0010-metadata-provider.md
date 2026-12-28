@@ -87,6 +87,22 @@ provider was down.
   the MAL id, in the same request) on a detail call, and for an AniList
   show's episode count. Each such gap is tracked as an issue in the cameo
   repository and named where it is worked around.
+- **Anime seasons are matched from live data** (added for #223;
+  [`core/src/media/anime_match.rs`](../../core/src/media/anime_match.rs)).
+  TMDB has an anime as one show with seasons, AniList as one entry per season
+  or part, and no mapping file is bundled or fetched. The show's entries are
+  listed from an AniList id linked to it, or from a search under exactly its
+  title, and then along AniList's sequel and prequel links, with Stacks' own
+  query. An episode is in the entry whose run holds its air date, give or take
+  a day for time zones, and only when that is the one entry that fits and the
+  entry has as many episodes as fall in it. Two shows under one title, two
+  entries airing on one date, a missing date or a count that differs leave it
+  unmatched: the likeliest is never picked. The result is stored per season
+  (`anime_seasons`) and checked again whenever the title is refreshed. A
+  provider that fails leaves what was known, or leaves the season waiting.
+  An episode TMDB does not list yet waits for another check, except within an
+  hour of the last one, when it counts as unplaced. The links are followed for
+  at most 20 rounds; a show that goes on past that is never matched.
 - **Base URLs are configurable** (`WW_TMDB_BASE_URL`, `WW_ANILIST_BASE_URL`)
   so the composed e2e suite can serve fixtures and break the upstreams on
   purpose.

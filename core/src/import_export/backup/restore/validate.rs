@@ -5,13 +5,13 @@ use std::collections::HashSet;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::entity::enums::PlaySource;
+use crate::entity::enums::{MediaKind, PlaySource, RefProvider};
 use crate::lists::filter::check_filter;
 use crate::lists::fractional_index;
 use crate::media::Provider;
 use crate::user::UserSettings;
 
-use super::super::format::Backup;
+use super::super::format::{Backup, Choice, EpisodeNumber};
 use super::RestoreError;
 
 /// Check every reference inside the document, and every rule the schema
@@ -122,7 +122,37 @@ pub(super) fn validate(b: &Backup) -> Result<(), RestoreError> {
             b.id
         ));
     }
+    for c in &b.choices {
+        if let Some(why) = wrong_choice(b, c) {
+            return invalid(format!("choice {} {why}", c.id));
+        }
+    }
     UserSettings::from_json(&Value::Object(b.settings.clone()))
         .map_err(|e| RestoreError::Invalid(format!("settings: {e}")))?;
     Ok(())
+}
+
+/// What is wrong with a choice, if anything.
+fn wrong_choice(b: &Backup, c: &Choice) -> Option<&'static str> {
+    if c.provider == RefProvider::Mal || c.external_id.is_empty() {
+        return Some("is about an id no Beam server gives");
+    }
+    let show = c.kind == MediaKind::Show;
+    let episode = c.target.as_ref().map(|t| &t.episode);
+    if c.from.is_some() != show || episode.is_some_and(|e| e.is_some() != show) {
+        return Some("lacks an episode, or gives a movie one");
+    }
+    let negative = |e: &EpisodeNumber| e.season < 0 || e.number < 0;
+    let mut episodes = c.from.iter().chain(episode.into_iter().flatten());
+    if episodes.any(negative) {
+        return Some("names a negative episode number");
+    }
+    let title_id = c.target.as_ref()?.title_id;
+    match b.titles.iter().find(|t| t.id == title_id) {
+        None => Some("names a title the backup lacks"),
+        Some(title) if title.kind != c.kind => {
+            Some("takes a movie for a show, or a show for a movie")
+        }
+        Some(_) => None,
+    }
 }

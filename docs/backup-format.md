@@ -26,7 +26,7 @@ on another server, connect the accounts again, from Beam.
 ```jsonc
 {
   "format": "stacks-backup",        // always this
-  "format_version": 4,              // this page describes version 4
+  "format_version": 5,              // this page describes version 5
   "exported_at": "2026-10-20T18:00:00Z",
   "generator": "stacks 0.1.0",
   "user": { "id": "…", "display_name": "Ada", "email": "…",
@@ -37,13 +37,14 @@ on another server, connect the accounts again, from Beam.
   "lists": [ … ],
   "tags": [ … ],
   "blocklist": [ … ],
-  "notifications": [ … ]
+  "notifications": [ … ],
+  "choices": [ … ]
 }
 ```
 
 | Member | What it holds |
 | --- | --- |
-| `titles` | Every title an entry, list item or blocklist row refers to. A title has its catalog `id` from the server the backup came from, its `name` and `kind`, and every external id it is known by in `refs`. Exactly one ref is `primary`: the public id (`tmdb:movie:550`, `anilist:show:21`). The others link the same title across providers (`mal`, `imdb`, `tvdb`). |
+| `titles` | Every title an entry, list item, blocklist row or choice refers to. A title has its catalog `id` from the server the backup came from, its `name` and `kind`, and every external id it is known by in `refs`. Exactly one ref is `primary`: the public id (`tmdb:movie:550`, `anilist:show:21`). The others link the same title across providers (`mal`, `imdb`, `tvdb`). |
 | `entries` | Every library entry. Soft-deleted ones are included, with `deleted_at` set. An entry has its `runs`, its `events` and its `tags`. |
 | `entries[].runs` | Each watch-through, with its dates and their precision (`day`, `month` or `year`). Run 1 is the first watch. A run has every `play`, and voided plays are included with `voided_at` set. A play names its episode by `season` and `number`. A movie play has no episode. |
 | `entries[].events` | The entry's append-only event log, oldest first. `before` and `after` are the rows as they were stored, so they keep the members that the release which wrote them had. |
@@ -51,6 +52,7 @@ on another server, connect the accounts again, from Beam.
 | `tags`, `entries[].tags` | Tags, and the entries each one is assigned to. |
 | `blocklist` | The titles the user never wants suggested. |
 | `notifications` | One switch per event the user has ever switched (`new_episode`, `import_completed`), with whether it is `enabled`. Where they are sent is not the user's to keep: the administrator configures the channels and the identity provider names the addresses. |
+| `choices` | What the user decided about titles from Beam servers that matched nothing exactly. Each names the title by the id the server gave it (`provider`, `kind`, `external_id`) and, for a show, the episode it starts with (`from`). `target` is the title it is, with the episode there that `from` is; no `target` means the user dismissed it. Later episodes of the season follow the choice, up to where another one begins. |
 
 The catalog's metadata is not included: no overviews, posters, seasons or
 episode titles. The refs are enough to find each title again, and a restore
@@ -95,8 +97,8 @@ row and adds nothing.
 `mode` says what happens to rows the account already has. A row is the
 same row when it has the same id. Ids are also matched by their natural
 key: an entry by its title, a run by its number, a tag by its name, a
-list item by its title, a blocklist row by its title, and a notification
-switch by its event.
+list item by its title, a blocklist row by its title, a notification switch
+by its event, and a choice by the title and episode it starts with.
 
 | Mode | An existing row | Plays, events, tag assignments |
 | --- | --- | --- |
@@ -140,7 +142,8 @@ with a 422 `unsupported-backup-version`. Restore it with a newer Stacks.
 | 1 | development builds before Stacks 0.1.0 | A smart list's `filter` is any object. Upgrades to version 2 keeping the members version 1 defined (`media_type`, `genre`, `year_min`, `year_max`, `status`, `score_min`, `score_max`, `sort`) and dropping the rest, which never narrowed a list. A filter that is not an object is unreadable. |
 | 2 | Stacks 0.1.0 | The filter is typed, and gains `category`, `tag`, `user_score_min`, `user_score_max` and the `library` source. Has `notification_channels`, each with its subscriptions, and `secrets_included`. Upgrades to version 3 with a switch on for each event an enabled channel was subscribed to; the channels are left out and reported. |
 | 3 | Stacks 0.2.0 candidates | `notifications` replaces `notification_channels`, and nothing in the document is a secret. Upgrades to version 4 unchanged. |
-| 4 | Later versions | This page. A play's `source` may be `beam`. |
+| 4 | development builds after Stacks 0.2.0-rc.2 | A play's `source` may be `beam`. Upgrades to version 5 with no `choices`. |
+| 5 | Later versions | This page. `choices` is new. |
 
 ### Refusals
 

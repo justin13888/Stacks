@@ -43,7 +43,7 @@ async fn new_episodes_are_stored_and_announced_to_watchers() {
     }
     let payload = MetadataRefreshPayload {
         media_ids: vec![row.id],
-        batch_size: None,
+        ..Default::default()
     };
 
     // The first scan is the baseline: season 1's two episodes are stored,
@@ -157,7 +157,7 @@ async fn watched(
         &ctx(db, mock),
         MetadataRefreshPayload {
             media_ids: vec![row.id],
-            batch_size: None,
+            ..Default::default()
         },
     )
     .await
@@ -206,7 +206,7 @@ async fn a_failed_season_fetch_is_announced_by_the_next_refresh() {
     let (id, row, watcher) = watched_show(db, &mock, 1401).await;
     let payload = MetadataRefreshPayload {
         media_ids: vec![row.id],
-        batch_size: None,
+        ..Default::default()
     };
 
     // Episode 3 airs, but the season fetch fails: the new count is stored
@@ -248,8 +248,8 @@ async fn deferred_refresh(
     batch: u64,
 ) -> (bool, Duration) {
     let payload = MetadataRefreshPayload {
-        media_ids: Vec::new(),
         batch_size: Some(batch),
+        ..Default::default()
     };
     match metadata_refresh::run(&ctx(db, mock), payload).await {
         Err(JobError::Deferred {
@@ -371,7 +371,7 @@ async fn a_baseline_without_season_fetches_falls_back_to_the_listed_count() {
         &ctx(db, &mock),
         MetadataRefreshPayload {
             media_ids: vec![row.id],
-            batch_size: None,
+            ..Default::default()
         },
     )
     .await
@@ -388,7 +388,7 @@ async fn refresh(
 ) -> metadata_refresh::RefreshReport {
     let payload = MetadataRefreshPayload {
         media_ids: vec![row.id],
-        batch_size: None,
+        ..Default::default()
     };
     metadata_refresh::run(&ctx(db, mock), payload)
         .await

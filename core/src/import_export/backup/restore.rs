@@ -16,7 +16,7 @@
 //!   on both sides keeps the local value. Plays, events and tag assignments
 //!   are unioned by id, and a play the backup has voided is voided here too,
 //!   unless this account restored it after that void.
-//! - **skip**: an existing entry, list, tag or switch is left untouched,
+//! - **skip**: an existing entry, list, tag, switch or choice is left untouched,
 //!   with everything under it; only what is missing is added.
 //! - **overwrite**: the incoming values replace the local ones. Nothing is
 //!   ever deleted or un-voided: plays and events are still unioned.
@@ -38,8 +38,8 @@ use uuid::Uuid;
 
 use crate::entity::enums::{EntryEventKind, RefProvider};
 use crate::entity::{
-    blocklist, entry_event, entry_tag, import, library_entry, list, list_item, media_ref,
-    notification_preference, play, tag, user, watch_run,
+    blocklist, entry_event, entry_tag, import, library_entry, list, list_item, media_ref, play,
+    tag, user, watch_run,
 };
 use crate::library::{events, plays};
 use crate::lists::fractional_index;
@@ -50,6 +50,7 @@ use crate::streaming::outbox;
 use super::format::{self, Backup};
 use super::upgrade::{self, LeftOutChannel, ReadError};
 
+mod account;
 mod event_log;
 mod filter;
 mod validate;
@@ -136,6 +137,7 @@ pub struct RestoreReport {
     pub tags: Tally,
     pub blocklist: Tally,
     pub notifications: Tally,
+    pub choices: Tally,
     /// Notification channels an older backup held. The administrator
     /// configures those now, so none was restored.
     pub left_out_channels: Vec<LeftOutChannel>,
@@ -288,6 +290,9 @@ impl Restorer<'_> {
         }
         for s in &b.notifications {
             self.switch(s).await?;
+        }
+        for c in &b.choices {
+            self.choice(c).await?;
         }
         Ok(())
     }
@@ -1012,46 +1017,6 @@ impl Restorer<'_> {
         .insert(self.txn)
         .await?;
         self.report.blocklist.inserted += 1;
-        Ok(())
-    }
-
-    async fn switch(&mut self, s: &format::NotificationSwitch) -> Result<(), RestoreError> {
-        let local = notification_preference::Entity::find()
-            .filter(notification_preference::Column::UserId.eq(self.user_id))
-            .filter(notification_preference::Column::EventType.eq(s.event_type))
-            .one(self.txn)
-            .await?;
-        let Some(local) = local else {
-            let id = free_id::<notification_preference::Entity>(self.txn, s.id).await?;
-            notification_preference::ActiveModel {
-                id: Set(id),
-                user_id: Set(self.user_id),
-                event_type: Set(s.event_type),
-                enabled: Set(s.enabled),
-                created_at: Set(s.created_at),
-                updated_at: Set(s.updated_at),
-            }
-            .insert(self.txn)
-            .await?;
-            self.report.notifications.inserted += 1;
-            return Ok(());
-        };
-        match self.mode {
-            RestoreMode::Skip => self.report.notifications.skipped += 1,
-            RestoreMode::Overwrite if s.enabled != local.enabled => {
-                notification_preference::ActiveModel {
-                    id: Unchanged(local.id),
-                    enabled: Set(s.enabled),
-                    ..Default::default()
-                }
-                .update(self.txn)
-                .await?;
-                self.report.notifications.updated += 1;
-            }
-            RestoreMode::Merge | RestoreMode::Overwrite => {
-                self.report.notifications.unchanged += 1;
-            }
-        }
         Ok(())
     }
 }

@@ -354,7 +354,7 @@ async fn race() -> Option<Race> {
     let ctx = JobContext::new(db.clone(), Arc::new(mock.clone())).with_channels(common::channels());
     let payload = MetadataRefreshPayload {
         media_ids: vec![show.id],
-        batch_size: None,
+        ..Default::default()
     };
     let baseline = metadata_refresh::run(&ctx, payload.clone()).await.unwrap();
     assert_eq!(baseline.notifications, 0, "the first scan is the baseline");

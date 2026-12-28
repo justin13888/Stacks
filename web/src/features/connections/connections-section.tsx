@@ -15,6 +15,7 @@ import { toast } from "@/components/ui/toast";
 import { Meta, SettingsSection } from "@/features/settings/section";
 import { cn } from "@/lib/cn";
 import { formatInstant } from "@/lib/format";
+import { UnmatchedList } from "./unmatched-list";
 
 const STATE: Record<ConnectionState, [label: string, tone: string]> = {
   active: ["Connected", "text-success"],
@@ -49,6 +50,7 @@ export function ConnectionsSection() {
           ))}
         </ul>
       )}
+      <UnmatchedList />
     </SettingsSection>
   );
 }

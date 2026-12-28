@@ -28,6 +28,88 @@
       ],
       "type": "object"
     },
+    "Choice": {
+      "description": "What a title from a Beam server is to this user. A choice for an episode\ncovers the later ones of its season too, up to where another one begins.",
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "external_id": {
+          "type": "string"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EpisodeNumber"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first episode it is about; absent for a movie."
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MediaKind"
+        },
+        "provider": {
+          "$ref": "#/$defs/RefProvider",
+          "description": "The id the server gave the title."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChoiceTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it is; absent when the user dismissed it."
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "kind",
+        "external_id",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "ChoiceTarget": {
+      "properties": {
+        "episode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EpisodeNumber"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The episode there that the first one is; absent for a movie."
+        },
+        "title_id": {
+          "description": "The [`Title::id`] chosen.",
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title_id"
+      ],
+      "type": "object"
+    },
     "DatePrecision": {
       "description": "How precisely a run's start or completion date is known.",
       "enum": [
@@ -174,6 +256,26 @@
         "tag_id",
         "created_at",
         "updated_at"
+      ],
+      "type": "object"
+    },
+    "EpisodeNumber": {
+      "description": "An episode's numbers, whether or not a catalog has it.",
+      "properties": {
+        "number": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "season": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "season",
+        "number"
       ],
       "type": "object"
     },
@@ -774,6 +876,13 @@
       },
       "type": "array"
     },
+    "choices": {
+      "description": "What the user decided about titles from Beam servers that matched\nnothing exactly.",
+      "items": {
+        "$ref": "#/$defs/Choice"
+      },
+      "type": "array"
+    },
     "entries": {
       "description": "Library entries, soft-deleted ones included.",
       "items": {
@@ -791,8 +900,8 @@
       "type": "string"
     },
     "format_version": {
-      "const": 4,
-      "description": "The format version; this document describes version 4. A reader\nrefuses a newer version and upgrades an older one.",
+      "const": 5,
+      "description": "The format version; this document describes version 5. A reader\nrefuses a newer version and upgrades an older one.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
@@ -827,7 +936,7 @@
       "type": "array"
     },
     "titles": {
-      "description": "Every title any entry, list item or blocklist row refers to.",
+      "description": "Every title any entry, list item, blocklist row or choice refers to.",
       "items": {
         "$ref": "#/$defs/Title"
       },
@@ -856,7 +965,8 @@
     "lists",
     "tags",
     "blocklist",
-    "notifications"
+    "notifications",
+    "choices"
   ],
   "title": "Stacks backup",
   "type": "object"

@@ -3,9 +3,13 @@
 
 #[path = "backup/bursts.rs"]
 mod bursts;
+#[path = "backup/choices.rs"]
+mod choices;
 mod common;
 #[path = "backup/dataset.rs"]
 mod dataset;
+#[path = "backup/tables.rs"]
+mod tables;
 
 use std::collections::HashMap;
 
@@ -23,37 +27,12 @@ use uuid::Uuid;
 
 use bursts::event_log;
 use dataset::{Op, apply, op, titles};
+use tables::counts;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/import_export");
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{FIXTURES}/{name}")).expect("fixture exists")
-}
-
-/// Every table a restore can write, for "nothing changed" checks.
-const TABLES: &[&str] = &[
-    "media",
-    "media_refs",
-    "seasons",
-    "episodes",
-    "library_entries",
-    "watch_runs",
-    "plays",
-    "entry_events",
-    "lists",
-    "list_items",
-    "tags",
-    "entry_tags",
-    "blocklist",
-    "notification_preferences",
-];
-
-async fn counts(db: &sea_orm::DatabaseConnection) -> Vec<i64> {
-    let mut out = Vec::new();
-    for t in TABLES {
-        out.push(common::count(db, t).await);
-    }
-    out
 }
 
 async fn export(db: &sea_orm::DatabaseConnection, user: Uuid) -> Backup {

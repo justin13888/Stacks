@@ -13,7 +13,9 @@ use sea_orm::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::{Change, ServiceError, ServiceLink, StreamingService, Title, TitleIds, WatchChange};
+use super::{
+    Change, ServiceError, ServiceLink, StreamingService, Title, TitleIds, WatchChange, numbering,
+};
 use crate::entity::enums::{JobType, RefProvider, WatchChangeKind};
 use crate::entity::{beam_outbox, episode, media_ref};
 use crate::jobs::handlers::link_merge::{LinkMergePayload, MAX_ATTEMPTS};
@@ -184,7 +186,8 @@ impl Sender {
     }
 
     /// Deliver a claimed link's changes until none is left or one has to
-    /// wait. Returns how many were delivered.
+    /// wait. Those of an anime whose season has yet to be found stay behind.
+    /// Returns how many were delivered.
     async fn serve(&self, link: &Claimed) -> Result<usize, DbErr> {
         let to = ServiceLink {
             id: link.link_id,
@@ -193,8 +196,10 @@ impl Sender {
         let mut attempts = link.attempts;
         let mut delivered = 0;
         for _ in 0..REQUESTS {
+            numbering::look_up(&self.db, to.id).await?;
             let rows = beam_outbox::Entity::find()
                 .filter(beam_outbox::Column::LinkId.eq(to.id))
+                .filter(beam_outbox::Column::MediaId.not_in_subquery(numbering::waiting()))
                 .order_by_asc(beam_outbox::Column::Seq)
                 .limit(BATCH)
                 .all(&self.db)
@@ -279,7 +284,8 @@ impl Sender {
 }
 
 /// The queued rows as a service is told of them, with every id their titles
-/// have.
+/// have. The episodes of an AniList entry that one TMDB season holds go as
+/// that season's.
 async fn changes<C: ConnectionTrait>(
     db: &C,
     rows: &[beam_outbox::Model],
@@ -299,6 +305,7 @@ async fn changes<C: ConnectionTrait>(
             RefProvider::Mal => {}
         }
     }
+    let seasons = numbering::seasons_of(db, &titles).await?;
     let episodes: Vec<Uuid> = rows.iter().filter_map(|r| r.episode_id).collect();
     let numbers = catalog::episode_numbers(db, &episodes).await?;
     let aired: HashMap<Uuid, _> = episode::Entity::find()
@@ -318,11 +325,27 @@ async fn changes<C: ConnectionTrait>(
                     .get(&id)
                     .copied()
                     .ok_or_else(|| DbErr::RecordNotFound(format!("episode {id}")))?;
-                Title::Episode {
-                    show: ids,
-                    season,
-                    number,
-                    air_date: aired.get(&id).copied().flatten(),
+                let held = seasons.get(&row.media_id).and_then(|(held, show)| {
+                    let at = held.number_of(number).filter(|_| season == 1)?;
+                    Some((held, show.clone(), at))
+                });
+                match held {
+                    Some((held, show, number)) => {
+                        let there =
+                            catalog::find_episode(db, held.media_id, held.season, number).await?;
+                        Title::Episode {
+                            show,
+                            season: held.season,
+                            number,
+                            air_date: there.and_then(|e| e.air_date),
+                        }
+                    }
+                    None => Title::Episode {
+                        show: ids,
+                        season,
+                        number,
+                        air_date: aired.get(&id).copied().flatten(),
+                    },
                 }
             }
         };

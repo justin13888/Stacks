@@ -12,8 +12,12 @@
 //! air, dated from its broadcast time when AniList has one. What has aired
 //! is read from that next episode, not from dates (see [`aired`]).
 
+mod entries;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
+
+pub use entries::{AniListEntry, AnimeEntry, ENTRIES_QUERY, MAX_ENTRIES, PageData};
 
 use super::models::{EpisodeInfo, SeasonInfo};
 use super::provider::SeasonDetails;
@@ -62,6 +66,14 @@ impl NextAiring {
     /// When the episode airs, when AniList gives a usable time.
     pub fn time(&self) -> Option<DateTime<Utc>> {
         DateTime::from_timestamp(self.airing_at?, 0)
+    }
+
+    /// The first episode that has not aired by `now`: the one named, or the
+    /// one after it once its broadcast time has come.
+    pub fn next_after(&self, now: DateTime<Utc>) -> Option<u32> {
+        let number = u32::try_from(self.episode?).ok()?;
+        let on_air = self.time().is_some_and(|t| t <= now);
+        Some(number.saturating_add(u32::from(on_air)))
     }
 
     /// The UTC date the episode airs, when AniList gives a usable time.
@@ -116,15 +128,7 @@ impl AniListEpisodes {
 /// has aired. Only when no usable next episode is named has every listed
 /// episode aired.
 pub fn aired(season: &SeasonDetails, now: DateTime<Utc>) -> Vec<u32> {
-    let bound = season.next_airing.and_then(|next| {
-        let number = u32::try_from(next.episode?).ok()?;
-        let on_air = next.time().is_some_and(|t| t <= now);
-        Some(if on_air {
-            number.saturating_add(1)
-        } else {
-            number
-        })
-    });
+    let bound = season.next_airing.and_then(|next| next.next_after(now));
     season
         .episodes
         .iter()
