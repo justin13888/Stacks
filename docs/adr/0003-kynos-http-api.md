@@ -75,8 +75,8 @@ operations it covers:
 | `Cors` | everything | the configured origins only, with credentials; none by default, since the web app reaches the API through its own origin |
 | `RequestId` | everything | an `X-Request-Id` per response, correlated in the trace |
 | `Compression` | everything | gzip/brotli/zstd by `Accept-Encoding`; declares the 406 a client refusing every coding gets |
-| `Csrf` | `/api/v1` | refuses a cross-site unsafe request by Fetch Metadata, before it reaches the session cookie |
-| `RateLimit` | `/api/v1` | per client address (behind `WW_TRUSTED_PROXY_HOPS` proxies), `WW_RATE_LIMIT_PER_MINUTE`; counters in memory, since Stacks is one process |
+| `Csrf` | `/api/v1`, except `/api/v1/peer/*` | refuses a cross-site unsafe request by Fetch Metadata, before it reaches the session cookie; peer operations take a signature and no cookie |
+| `RateLimit` | `/api/v1`, with separate counters for `/api/v1/peer/*` | per client address (behind `WW_TRUSTED_PROXY_HOPS` proxies): `WW_RATE_LIMIT_PER_MINUTE`, and a fixed 300 a minute for peer operations; counters in memory, since Stacks is one process |
 | `BodySize` | `createImport` only | uploads may exceed kynos's 2 MiB default; every other body keeps it |
 
 Not mounted, deliberately:
