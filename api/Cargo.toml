@@ -22,6 +22,8 @@ path = "src/bin/gen_openapi.rs"
 
 [dependencies]
 stacks-core = { path = "../core" }
+# The protocol spoken with Beam servers; its wire types describe themselves.
+stacks-link = { path = "../link", features = ["schema"] }
 migration = { path = "../core/migration" }
 kynos = { workspace = true }
 sea-orm = { workspace = true }

@@ -10,6 +10,38 @@ pub struct Config {
     pub jobs: JobsConfig,
     pub oidc: OidcConfig,
     pub notifications: NotificationsConfig,
+    pub link: LinkConfig,
+}
+
+/// This server's side of its links to Beam servers. Every member is usable:
+/// [`build`](super::env::build) checks it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkConfig {
+    /// This server's secret link key, as `stacks-api generate-link-key`
+    /// prints it. Without one there are no peers.
+    pub key: Option<String>,
+    /// The only servers that may call this one.
+    pub beam_servers: Vec<BeamServerConfig>,
+}
+
+/// A Beam server the administrator trusts. A member that was left out is
+/// empty until [`Peers::new`](crate::peers::Peers::new) refuses it by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BeamServerConfig {
+    /// What users see it called, and what ties its links to it: another name
+    /// is another server.
+    pub name: String,
+    /// The address its users open.
+    pub address: String,
+    /// The address this server calls, when it is another one: on a private
+    /// network or tunnel.
+    pub server_address: Option<String>,
+    /// Lets the addresses be `http://`: only for a network that encrypts by
+    /// itself.
+    pub allow_http: bool,
+    /// The fingerprint of its link key.
+    pub fingerprint: String,
 }
 
 /// The channels notifications go through: either, both or neither. Every

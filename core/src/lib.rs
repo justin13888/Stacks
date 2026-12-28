@@ -11,6 +11,7 @@ pub mod media;
 pub mod notifications;
 pub mod pagination;
 pub mod patch;
+pub mod peers;
 pub mod stats;
 pub mod tags;
 pub mod user;
