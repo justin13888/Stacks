@@ -2,9 +2,9 @@ import { Link } from "@tanstack/react-router";
 import { ArrowDown } from "lucide-react";
 import type { LibraryEntry, Sort } from "@/api/schemas";
 import { CATEGORY_NAMES } from "@/components/search/categories";
-import { Poster } from "@/components/ui/poster";
 import { Rating } from "@/components/ui/rating";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { TitlePoster } from "@/features/availability/title-poster";
 import { TagList } from "@/features/tags/tag-chip";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
 import { cn } from "@/lib/cn";
@@ -162,11 +162,7 @@ export function ListView({
                     params={{ ref: entry.title.ref }}
                     className="flex items-center gap-3 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
                   >
-                    <Poster
-                      src={entry.title.poster_url}
-                      title={name}
-                      size="xs"
-                    />
+                    <TitlePoster of={entry.title} name={name} size="xs" />
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate font-medium text-fg">
                         {name}

@@ -1,5 +1,5 @@
 import { Clapperboard } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { cn } from "@/lib/cn";
 
 export type PosterSize = "xs" | "sm" | "md" | "lg";
@@ -20,6 +20,8 @@ export interface PosterProps {
   className?: string;
   /** Load eagerly (above the fold) instead of lazily. */
   priority?: boolean;
+  /** Shown over the image, which it positions itself on. */
+  badge?: ReactNode;
 }
 
 /** Shades derived from the title, so each fallback poster looks distinct. */
@@ -40,6 +42,7 @@ export function Poster({
   size = "md",
   className,
   priority = false,
+  badge,
 }: PosterProps) {
   const [state, setState] = useState<"loading" | "loaded" | "failed">(
     "loading",
@@ -103,6 +106,7 @@ export function Poster({
           />
         </>
       )}
+      {badge}
     </div>
   );
 }

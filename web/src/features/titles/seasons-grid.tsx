@@ -14,6 +14,10 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  EpisodeLinks,
+  useEpisodeLinks,
+} from "@/features/availability/play-links";
 import { cn } from "@/lib/cn";
 import { formatDay, today } from "@/lib/format";
 import {
@@ -107,6 +111,7 @@ function SeasonEpisodes({
   const detail = useGetSeason(titleRef, season.number);
   const log = useLogPlays(titleRef);
   const unwatch = useUnwatchEpisode(titleRef);
+  const beam = useEpisodeLinks(titleRef, season.number);
   const watched = watchedKeys(entry?.watched ?? []);
   const busy = log.isPending || unwatch.isPending;
 
@@ -230,6 +235,7 @@ function SeasonEpisodes({
                 </span>
               </span>
             </button>
+            <EpisodeLinks links={beam.get(episode.number)} />
             <IconButton
               label={`Mark up to ${label} watched`}
               size="sm"

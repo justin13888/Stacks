@@ -28,9 +28,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ErrorState } from "@/components/ui/error-state";
 import { LoadMore } from "@/components/ui/load-more";
-import { Poster } from "@/components/ui/poster";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STATUS_LABELS } from "@/components/ui/status-badge";
+import { TitlePoster } from "@/features/availability/title-poster";
 import { STATUSES } from "@/features/titles/library-controls";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
 import { cn } from "@/lib/cn";
@@ -274,7 +274,7 @@ function CardBody({
   return (
     <div className="flex items-center gap-2 rounded-lg border border-line bg-surface p-2 shadow-raised">
       {handle}
-      <Poster src={entry.title.poster_url} title={name} size="xs" />
+      <TitlePoster of={entry.title} name={name} size="xs" />
       <Link
         to="/titles/$ref"
         params={{ ref: entry.title.ref }}

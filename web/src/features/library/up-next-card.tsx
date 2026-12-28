@@ -5,8 +5,8 @@ import { voidPlay } from "@/api/library/library";
 import type { UpNextItem } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
 import { reportFailure } from "@/components/ui/error-state";
-import { Poster } from "@/components/ui/poster";
 import { toast } from "@/components/ui/toast";
+import { TitlePoster } from "@/features/availability/title-poster";
 import type { EpisodeRef } from "@/features/titles/episodes";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
 import {
@@ -67,12 +67,7 @@ export function UpNextCard({ item }: { item: UpNextItem }) {
         params={{ ref: item.title.ref }}
         className="shrink-0 rounded-poster focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <Poster
-          src={item.title.poster_url}
-          title={name}
-          size="xs"
-          className="w-16"
-        />
+        <TitlePoster of={item.title} name={name} size="xs" className="w-16" />
       </Link>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <Link
