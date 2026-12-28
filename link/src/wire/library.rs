@@ -71,12 +71,16 @@ pub struct WatchState {
     pub index: u32,
     /// How many plays count; 0 for a title that is not watched.
     pub plays: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_watched_at: Option<Timestamp>,
     /// When it was last watched or unwatched, to compare with the caller's
     /// own change. Absent when only the position is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<LinkPosition>,
     /// When the position was last set or cleared.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub position_changed_at: Option<Timestamp>,
 }
 
@@ -108,6 +112,7 @@ pub struct LinkListQuery {
 pub struct LinkListPage {
     pub items: Vec<LinkListItem>,
     /// Pass as `cursor` to fetch the next page; absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }
 
@@ -119,6 +124,7 @@ pub struct LinkListItem {
     pub title: LinkTitle,
     /// Shown to the user, as text.
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub year: Option<i32>,
     /// Its page in the Stacks web app. Not to be used unless it is under the
     /// address configured for Stacks.

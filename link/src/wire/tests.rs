@@ -1,5 +1,6 @@
 use jiff::Timestamp;
-use serde_json::json;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::*;
@@ -17,28 +18,56 @@ fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
 
-/// The examples of docs/peer-protocol.md, read and written unchanged.
+/// Every JSON example of the document is read and written unchanged.
 #[test]
-fn each_event_has_its_documented_form() {
+fn the_documented_examples_are_what_the_crate_writes() {
+    fn round_trip<T: Serialize + DeserializeOwned>(example: &Value) -> Value {
+        serde_json::to_value(serde_json::from_value::<T>(example.clone()).unwrap()).unwrap()
+    }
+
+    let document = include_str!("../../../docs/peer-protocol.md");
+    let mut examples = 0;
+    for block in document.split("```json\n").skip(1) {
+        let block = block.split("```").next().unwrap();
+        for example in serde_json::Deserializer::from_str(block).into_iter::<Value>() {
+            let example = example.unwrap();
+            let written = if example.get("events").is_some() {
+                round_trip::<LinkEventBatch>(&example)
+            } else if example.get("kind").is_some() {
+                round_trip::<LinkTitle>(&example)
+            } else {
+                round_trip::<crate::PublicKeyDocument>(&example)
+            };
+            assert_eq!(written, example);
+            examples += 1;
+        }
+    }
+    assert_eq!(examples, 5);
+}
+
+/// Each kind of event, read and written unchanged.
+#[test]
+fn each_event_keeps_its_form() {
     let movie = json!({
         "kind": "movie",
-        "ids": { "tmdb": 550, "imdb": "tt0137523", "tvdb": null, "anilist": null },
+        "ids": { "tmdb": 550, "imdb": "tt0137523" },
     });
     let episode = json!({
         "kind": "episode",
-        "show": { "tmdb": 1429, "imdb": null, "tvdb": 267440, "anilist": 99147 },
+        "show": { "tmdb": 1429, "tvdb": 267440, "anilist": 99147 },
         "season": 3,
         "number": 1,
         "air_date": "2018-07-23",
     });
     let events = [
         json!({ "id": ID, "at": "2027-01-01T20:00:00Z", "play": {
-            "title": episode, "watched_at": "2027-01-01T20:00:00Z", "by_hand": false, "count": null,
+            "title": episode, "watched_at": "2027-01-01T20:00:00Z", "by_hand": true, "count": 3,
         }}),
         json!({ "id": ID, "at": "2027-01-01T20:00:00Z", "unwatched": { "title": movie } }),
         json!({ "id": ID, "at": "2027-01-01T20:00:00Z", "progress": {
             "title": movie, "position": { "position_ms": 90_000, "duration_ms": 8_340_000 },
         }}),
+        json!({ "id": ID, "at": "2027-01-01T20:00:00Z", "progress": { "title": movie } }),
     ];
     for event in events {
         let read: LinkEvent = serde_json::from_value(event.clone()).unwrap();
@@ -46,6 +75,33 @@ fn each_event_has_its_documented_form() {
         let change = read.clone().into_change().unwrap();
         assert_eq!(LinkEvent::new(read.id, read.at, change), read);
     }
+}
+
+#[test]
+fn null_reads_like_an_absent_member_and_is_never_written() {
+    let cleared: LinkEvent = serde_json::from_value(json!({
+        "id": ID,
+        "at": "2027-01-01T20:00:00Z",
+        "play": null,
+        "progress": {
+            "title": { "kind": "movie", "ids": { "tmdb": 550, "imdb": null } },
+            "position": null,
+        },
+    }))
+    .unwrap();
+    let written = json!({
+        "id": ID,
+        "at": "2027-01-01T20:00:00Z",
+        "progress": { "title": { "kind": "movie", "ids": { "tmdb": 550 } } },
+    });
+    assert_eq!(serde_json::to_value(cleared).unwrap(), written);
+
+    let state = json!({ "index": 0, "plays": 0 });
+    let read: WatchState = serde_json::from_value(state.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), state);
+    let page = json!({ "items": [] });
+    let read: LinkListPage = serde_json::from_value(page.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), page);
 }
 
 #[test]

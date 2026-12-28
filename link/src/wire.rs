@@ -4,6 +4,8 @@
 //! ignored everywhere, so either server may start sending one first. Every
 //! type is named for this protocol, because a server's OpenAPI document holds
 //! these next to its own.
+//!
+//! An optional member without a value is left out, and `null` reads the same.
 
 pub mod event;
 pub mod library;

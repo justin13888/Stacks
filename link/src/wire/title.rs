@@ -19,6 +19,7 @@ pub enum LinkTitle {
         season: u32,
         number: u32,
         /// When it first aired, which tells apart two numberings of a season.
+        #[serde(skip_serializing_if = "Option::is_none")]
         air_date: Option<Date>,
     },
 }
@@ -28,10 +29,14 @@ pub enum LinkTitle {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(kynos::Schema))]
 pub struct LinkTitleIds {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tmdb: Option<u64>,
     /// With its prefix, e.g. `tt0137523`.
     #[cfg_attr(feature = "schema", schema(max_length = 16))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub imdb: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tvdb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub anilist: Option<u64>,
 }

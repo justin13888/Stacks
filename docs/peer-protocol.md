@@ -173,7 +173,8 @@ be `https://` unless the network itself encrypts. The client:
 
 `{prefix}` is `/api/v1/peer` on Stacks and `/v1/peer` on Beam. Bodies are JSON.
 The types are in [`link/src/wire`](../link/src/wire), which documents every
-field.
+field. An optional member without a value is left out; a receiver reads `null`
+in its place the same way. A yes-or-no member that is left out means no.
 
 | Receiver | Operation | Request | Success |
 | --- | --- | --- | --- |

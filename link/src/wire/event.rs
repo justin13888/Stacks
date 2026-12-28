@@ -80,12 +80,14 @@ impl LinkEvent {
 pub struct LinkPlay {
     pub title: LinkTitle,
     /// When it was watched; absent when the user marked it without saying.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub watched_at: Option<Timestamp>,
     /// Marked watched by hand, rather than played to the end.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_hand: bool,
     /// How many plays this stands for, when a first merge sends a total.
     /// Absent for a single play.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
 }
 
@@ -102,6 +104,7 @@ pub struct LinkUnwatched {
 pub struct LinkProgress {
     pub title: LinkTitle,
     /// Absent when the user cleared it.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<LinkPosition>,
 }
 
@@ -111,5 +114,6 @@ pub struct LinkProgress {
 pub struct LinkPosition {
     pub position_ms: u64,
     /// The length of that file. Another cut of the title has another length.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
 }
