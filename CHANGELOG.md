@@ -1,5 +1,62 @@
 # Changelog
 
+## [0.2.0-rc.1](https://github.com/justin13888/Stacks/compare/v0.1.0...v0.2.0-rc.1) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove API tokens ([#208](https://github.com/justin13888/Stacks/issues/208))
+* adopt an import as a plan instead of applying it ([#201](https://github.com/justin13888/Stacks/issues/201))
+* notify only through admin-configured channels ([#198](https://github.com/justin13888/Stacks/issues/198))
+* account for every part of an imported file ([#196](https://github.com/justin13888/Stacks/issues/196))
+* sign in to FAPI 2.0 providers with a client key ([#194](https://github.com/justin13888/Stacks/issues/194))
+* **deps:** bump all outdated dependencies ([#147](https://github.com/justin13888/Stacks/issues/147))
+
+### Features
+
+* account for every part of an imported file ([#196](https://github.com/justin13888/Stacks/issues/196)) ([a7e9c27](https://github.com/justin13888/Stacks/commit/a7e9c270b9d6a4023b3d71f017dc3785cf7b26e9))
+* adopt an import as a plan instead of applying it ([#201](https://github.com/justin13888/Stacks/issues/201)) ([d7bbfb1](https://github.com/justin13888/Stacks/commit/d7bbfb1ecbe924548728d497bd8a13d0977cc2e4))
+* **core:** adopt cameo 0.5 and drop its upstream-gap workarounds ([#151](https://github.com/justin13888/Stacks/issues/151)) ([53951b9](https://github.com/justin13888/Stacks/commit/53951b9cd4479f3edfc970c8edf65d80b310e409))
+* **core:** share one adaptive limiter per metadata provider ([#192](https://github.com/justin13888/Stacks/issues/192)) ([7f6aaf4](https://github.com/justin13888/Stacks/commit/7f6aaf438bae9ad671372db89b3fc8800c99ebb8))
+* import a pasted MyDramaList list ([#207](https://github.com/justin13888/Stacks/issues/207)) ([21c516c](https://github.com/justin13888/Stacks/commit/21c516cf8e1edba0f2b61b69fa07b49bdfd1fd1b))
+* notify only through admin-configured channels ([#198](https://github.com/justin13888/Stacks/issues/198)) ([a743d3f](https://github.com/justin13888/Stacks/commit/a743d3f8acc160f25394e0e217864e6dc954b113))
+* remove API tokens ([#208](https://github.com/justin13888/Stacks/issues/208)) ([baffc78](https://github.com/justin13888/Stacks/commit/baffc784e495f2b0afc2e25ba827c89f37a91b95))
+* sign in to FAPI 2.0 providers with a client key ([#194](https://github.com/justin13888/Stacks/issues/194)) ([e90d772](https://github.com/justin13888/Stacks/commit/e90d772e3db9be17f1129cfa3c88875ead007f04))
+
+
+### Bug Fixes
+
+* **ci:** read e2e:down's profiles from mise.toml, not its display ([#195](https://github.com/justin13888/Stacks/issues/195)) ([56cd950](https://github.com/justin13888/Stacks/commit/56cd950c963110977d300477cbc753f38866e968))
+* **ci:** run codegen once in the pre-push hook ([#206](https://github.com/justin13888/Stacks/issues/206)) ([762f6cd](https://github.com/justin13888/Stacks/commit/762f6cdeb8cac8ddbd57fc377ea7e62605d3e27e))
+* **core:** report imported tag names over 100 characters ([#203](https://github.com/justin13888/Stacks/issues/203)) ([78d89ab](https://github.com/justin13888/Stacks/commit/78d89abdcd483604dcffe195a4903d4758c02cad))
+* drop stale variables from .env.example ([#132](https://github.com/justin13888/Stacks/issues/132)) ([d0f45fa](https://github.com/justin13888/Stacks/commit/d0f45fa4dc59878a811ea0dde7862a56f121aeb0))
+* **web:** hide chart captions and fill empty stats cards ([#191](https://github.com/justin13888/Stacks/issues/191)) ([139f5de](https://github.com/justin13888/Stacks/commit/139f5de04bfa73a93cdd73c928e1366c95ac8277))
+
+
+### Documentation
+
+* explain a channel kept down by a refused send ([#204](https://github.com/justin13888/Stacks/issues/204)) ([28bdaf0](https://github.com/justin13888/Stacks/commit/28bdaf051580117242f3d211a32e2bd5002c52ed))
+
+
+### Build System
+
+* **deps:** bump all outdated dependencies ([#147](https://github.com/justin13888/Stacks/issues/147)) ([afec640](https://github.com/justin13888/Stacks/commit/afec6409909bfda4c5923615d1471a3250048a7f))
+* **deps:** fix the advisories failing the audit ([#185](https://github.com/justin13888/Stacks/issues/185)) ([fd941f4](https://github.com/justin13888/Stacks/commit/fd941f4200a761d141e8ad0182128801ed5c169b))
+* **deps:** ignore the unmaintained chrono advisory ([#149](https://github.com/justin13888/Stacks/issues/149)) ([d256a01](https://github.com/justin13888/Stacks/commit/d256a01fdfa15df31e1483fac21990ea6fccbbce))
+* float the Rust toolchain on latest stable ([#158](https://github.com/justin13888/Stacks/issues/158)) ([3a5ee76](https://github.com/justin13888/Stacks/commit/3a5ee762d374ac6899a5e323626a020139e742d0))
+* keep line tables only in dev builds ([#131](https://github.com/justin13888/Stacks/issues/131)) ([3e361c4](https://github.com/justin13888/Stacks/commit/3e361c4f9a0eb77906f0614e9b0b3b9fabed74f7))
+* replace the justfile with mise tasks ([#133](https://github.com/justin13888/Stacks/issues/133)) ([2b17e01](https://github.com/justin13888/Stacks/commit/2b17e01ec1aa6aec7e08ab1e25f9970341566904))
+
+
+### Continuous Integration
+
+* cut release candidates from release-please ([#211](https://github.com/justin13888/Stacks/issues/211)) ([715050e](https://github.com/justin13888/Stacks/commit/715050e9849a171c2d64e4f0bee7b194460122d1))
+* drop the 0.1.0 release-as pin ([#129](https://github.com/justin13888/Stacks/issues/129)) ([639122a](https://github.com/justin13888/Stacks/commit/639122a2b6519658814ca604c8ecf92116f96072))
+* move the checks vibe-check covers under ci-ok ([#193](https://github.com/justin13888/Stacks/issues/193)) ([8b63f27](https://github.com/justin13888/Stacks/commit/8b63f271938be5bdf218b00693bf1c9e4887f1f1))
+* move the remaining checks into the vibe-check job ([#213](https://github.com/justin13888/Stacks/issues/213)) ([c7eb1fb](https://github.com/justin13888/Stacks/commit/c7eb1fbba8220d4dc92aa3e3f8ef8933570710af))
+* open release pull requests as a GitHub App ([#209](https://github.com/justin13888/Stacks/issues/209)) ([15079ae](https://github.com/justin13888/Stacks/commit/15079ae68c1e582965bbc5beb69e0c8c468bc4e8))
+* trial vibe-check side by side ([#167](https://github.com/justin13888/Stacks/issues/167)) ([aac3f08](https://github.com/justin13888/Stacks/commit/aac3f08cd6883b5ce6b52947d3cab2583131ee28))
+
 ## 0.1.0 (2026-10-29)
 
 
