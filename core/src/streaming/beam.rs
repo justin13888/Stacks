@@ -6,11 +6,13 @@ use std::sync::Arc;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use stacks_link::ClientError;
 use stacks_link::wire::{
-    AvailabilityQuery, AvailableTitle, EndLink, LinkChange, LinkEvent, LinkEventBatch, LinkPlay,
-    LinkPosition, LinkProgress, LinkTitle, LinkTitleIds, LinkUnwatched, MAX_EVENTS, WatchState,
+    AvailabilityQuery, AvailableTitle, EndLink, LinkChange, LinkEvent, LinkEventBatch,
+    LinkListItem, LinkPlay, LinkPosition, LinkProgress, LinkTitle, LinkTitleIds, LinkUnwatched,
+    MAX_EVENTS, WatchState,
 };
 
 use super::availability::{Offer, Playable, PlayableEpisode, Wanted};
+use super::lists::ListedTitle;
 use super::{
     Change, ServiceError, ServiceFuture, ServiceLink, StreamingService, Title, TitleIds,
     WatchChange, WatchedState,
@@ -172,10 +174,26 @@ fn wire_ids(ids: &TitleIds) -> LinkTitleIds {
 }
 
 fn wire_wanted(wanted: &Wanted) -> LinkTitle {
-    let ids = wire_ids(&wanted.ids);
-    match wanted.kind {
+    wire_whole(wanted.kind, &wanted.ids)
+}
+
+/// A movie or a show, rather than an episode.
+fn wire_whole(kind: MediaKind, ids: &TitleIds) -> LinkTitle {
+    let ids = wire_ids(ids);
+    match kind {
         MediaKind::Movie => LinkTitle::Movie { ids },
         MediaKind::Show => LinkTitle::Show { ids },
+    }
+}
+
+/// A title of a user's list, as Beam reads it, with the address `url` of its
+/// Stacks page.
+pub fn wire_item(title: ListedTitle, url: String) -> LinkListItem {
+    LinkListItem {
+        title: wire_whole(title.id.kind, &title.ids),
+        name: title.name,
+        year: title.year,
+        url,
     }
 }
 

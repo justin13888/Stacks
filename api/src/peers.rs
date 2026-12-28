@@ -10,6 +10,8 @@
 //! 2. the extractor reads the body, up to [`MAX_BODY`], holds it to the signed
 //!    digest and spends the nonce. Only then is there a peer to act for.
 //!
+//! An operation without a body takes [`SignedBy`] in its place.
+//!
 //! The types of the bodies are `stacks_link::wire`'s.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -167,6 +169,66 @@ impl Responses for SignedRejection {
     }
 }
 
+/// The peer that sent a request without a body, received for the first time.
+pub struct SignedBy {
+    /// The administrator's name for the Beam server.
+    pub peer: String,
+}
+
+/// Why a request without a body was not accepted. Its 401 and 503 are the
+/// guard's, which declares them.
+pub struct SignedByRejection(AuthRejection);
+
+impl IntoResponse for SignedByRejection {
+    fn into_response(self) -> Response {
+        SignedRejection::Signature(self.0).into_response()
+    }
+}
+
+impl Responses for SignedByRejection {
+    fn responses(_: &mut Registry) -> kynos::openapi::Responses {
+        kynos::openapi::Responses::default()
+    }
+}
+
+impl Describe for SignedBy {
+    fn describe(_: &mut OperationCx<'_>) {}
+}
+
+impl FromRequest<App> for SignedBy {
+    type Rejection = SignedByRejection;
+
+    async fn from_request(
+        parts: &mut Parts,
+        body: Body,
+        context: &App,
+    ) -> Result<Self, SignedByRejection> {
+        let refused = || SignedByRejection(AuthRejection::unauthenticated());
+        let (exchange, pending) = verified(parts).ok_or_else(refused)?;
+        // One frame is enough to know that something came along.
+        let Capped::Whole(nothing) = collect_capped(body, 0).await else {
+            exchange.refused("the request has a body, and this operation takes none".to_owned());
+            return Err(refused());
+        };
+        let peer = context
+            .peers
+            .accept(&context.db, pending, &nothing)
+            .await
+            .map_err(|refusal| SignedByRejection(refuse(&refusal, &exchange)))?;
+        Ok(Self {
+            peer: peer.name().to_owned(),
+        })
+    }
+}
+
+/// The request whose head the guard verified. Without the guard there is
+/// none, and nothing says whose request it is.
+fn verified(parts: &Parts) -> Option<(Exchange, PendingRequest)> {
+    let exchange = parts.extensions.get::<Exchange>()?.clone();
+    let pending = exchange.with(|state| state.pending.take())?;
+    Some((exchange, pending))
+}
+
 impl<B: RequestContent> Describe for Signed<B> {
     fn describe(operation: &mut OperationCx<'_>) {
         B::describe(operation);
@@ -181,16 +243,7 @@ impl<B: FromRequest<App, Rejection = BodyRejection>> FromRequest<App> for Signed
         body: Body,
         context: &App,
     ) -> Result<Self, SignedRejection> {
-        // Without the guard, nothing says whose request this is.
-        let verified = parts
-            .extensions
-            .get::<Exchange>()
-            .cloned()
-            .and_then(|exchange| {
-                let pending = exchange.with(|state| state.pending.take())?;
-                Some((exchange, pending))
-            });
-        let Some((exchange, pending)) = verified else {
+        let Some((exchange, pending)) = verified(parts) else {
             return Err(SignedRejection::Signature(AuthRejection::unauthenticated()));
         };
         let too_large = || SignedRejection::Body(BodyRejection::TooLarge { limit: MAX_BODY });

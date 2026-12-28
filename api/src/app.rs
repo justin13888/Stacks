@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kynos::http::forwarded::{ProxyHeader, TrustedProxies};
-use kynos::http::{Request, Response};
+use kynos::http::{Request, Response, Uri};
 use kynos::middleware::Observer;
 use kynos::middleware::catch_panic::PanicPolicy;
 use kynos::middleware::compression::Compression;
@@ -42,12 +42,25 @@ use crate::observe::Metrics;
 /// events and stays far below this.
 const PEER_RATE_LIMIT_PER_MINUTE: u64 = 300;
 
+/// The scheme, host and port of `address`. Empty for one that has none, which
+/// nobody can sign in with either.
+fn origin(address: &str) -> String {
+    let uri: Uri = address.parse().unwrap_or_default();
+    match (uri.scheme_str(), uri.authority()) {
+        (Some(scheme), Some(host)) => format!("{scheme}://{host}"),
+        _ => String::new(),
+    }
+}
+
 /// Everything about a deployment the handlers read, fixed at startup.
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// Whether the session cookie is `Secure`: true whenever the web app is
     /// served over HTTPS (read from the OIDC redirect URI's scheme).
     pub secure_cookies: bool,
+    /// The origin of the web app, for links to its pages (read from the OIDC
+    /// redirect URI, which is one of them).
+    pub web_origin: String,
     /// The largest import upload accepted, in bytes.
     pub import_max_bytes: u64,
     /// Origins allowed to call the API with credentials from a browser.
@@ -66,6 +79,7 @@ impl Settings {
     pub fn from_config(config: &stacks_core::config::Config) -> Self {
         Self {
             secure_cookies: config.oidc.redirect_uri.starts_with("https://"),
+            web_origin: origin(&config.oidc.redirect_uri),
             import_max_bytes: config.imports.max_file_bytes,
             cors_allowed_origins: config.server.cors_allowed_origins.clone(),
             rate_limit_per_minute: config.server.rate_limit_per_minute,
@@ -82,6 +96,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             secure_cookies: true,
+            web_origin: "http://localhost:3000".to_owned(),
             import_max_bytes: 10 * 1024 * 1024,
             cors_allowed_origins: Vec::new(),
             rate_limit_per_minute: 600,
@@ -168,7 +183,8 @@ pub fn router(
         .intercept(per_client(settings.peer_rate_limit_per_minute))
         .group(crate::peers::key_group())
         .group(crate::peers::group())
-        .group(crate::sync::group());
+        .group(crate::sync::group())
+        .group(crate::peer_lists::group());
 
     Router::<App>::new()
         .info(info())
@@ -285,6 +301,21 @@ mod tests {
 
         fn make_writer(&'a self) -> Self::Writer {
             self.clone()
+        }
+    }
+
+    #[test]
+    fn the_origin_is_all_but_the_path() {
+        for (address, of) in [
+            (
+                "https://stacks.example/auth/callback",
+                "https://stacks.example",
+            ),
+            ("http://[::1]:3000/auth/callback?a=b", "http://[::1]:3000"),
+            ("/auth/callback", ""),
+            ("not an address", ""),
+        ] {
+            assert_eq!(origin(address), of);
         }
     }
 

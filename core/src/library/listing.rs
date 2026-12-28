@@ -31,6 +31,10 @@ pub struct LibraryFilter {
     pub q: Option<String>,
     /// List the trash instead of the live library.
     pub deleted: bool,
+    /// Leave out the titles the user blocked. Absent from the cursors of
+    /// earlier versions.
+    #[serde(default)]
+    pub unblocked: bool,
 }
 
 /// The order of a listing.
@@ -185,6 +189,12 @@ pub async fn list_entries<C: ConnectionTrait>(
     } else {
         " AND e.deleted_at IS NULL"
     });
+    if filter.unblocked {
+        sql.text.push_str(
+            " AND NOT EXISTS (SELECT 1 FROM blocklist b \
+             WHERE b.user_id = e.user_id AND b.media_id = e.media_id)",
+        );
+    }
     if let Some(status) = filter.status {
         let p = sql.bind(status.as_str());
         sql.text.push_str(&format!(" AND e.status = {p}"));

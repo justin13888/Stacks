@@ -99,6 +99,7 @@ api/                  stacks-api binary + library (kynos HTTP)
                       dto.rs, entries.rs (entries + watch runs), plays.rs,
                       feeds.rs (events, history, up next, calendar),
                       positions.rs (where to resume)
+    peer_lists.rs     The planned titles and favourites Beam servers read
   tests/              TestClient suites per area; support/ is the harness
                       (ephemeral DB, mock metadata, mock OIDC provider,
                       the generic status sweep), also the

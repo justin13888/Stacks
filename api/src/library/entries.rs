@@ -217,6 +217,7 @@ pub(super) async fn list_library(
             .filter(|q| !q.is_empty())
             .map(str::to_owned),
         deleted: params.deleted.unwrap_or(false),
+        unblocked: false,
     };
     let sort: LibrarySort = params.sort.map(Into::into).unwrap_or_default();
     let paging = PageParams {
@@ -498,4 +499,31 @@ pub(super) async fn update_watch_run(
             other => unexpected(other).into(),
         })?;
     Ok(Json(WatchRun::from(&run)))
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    use super::*;
+
+    /// A cursor issued before listings could leave out blocked titles still
+    /// continues the caller's own listing.
+    #[test]
+    fn a_cursor_without_the_blocked_filter_still_reads() {
+        let issued = URL_SAFE_NO_PAD.encode(
+            r#"{"filter":{"status":null,"category":null,"favourite":true,"tag":null,"q":null,"deleted":false},"sort":"added","after":{"added":["2026-11-01T12:00:00Z","01936f2e-0000-7000-8000-000000000001"]}}"#,
+        );
+        let cursor: ListCursor = page::decode(&issued).expect("an earlier cursor reads");
+        assert_eq!(
+            cursor.filter,
+            LibraryFilter {
+                favourite: Some(true),
+                ..LibraryFilter::default()
+            }
+        );
+        assert_eq!(cursor.sort, LibrarySort::Added);
+        assert_eq!(cursor.after.sort(), LibrarySort::Added);
+    }
 }
