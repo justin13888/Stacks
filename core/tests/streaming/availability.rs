@@ -20,6 +20,15 @@ pub struct Shelved {
     pub episodes: Vec<(i32, i32)>,
 }
 
+/// A request, until it is answered or given up.
+struct UnderWay<'a>(&'a Beams);
+
+impl Drop for UnderWay<'_> {
+    fn drop(&mut self) {
+        self.0.with(|b| b.under_way -= 1);
+    }
+}
+
 impl Beams {
     pub async fn play(
         &self,
@@ -29,8 +38,11 @@ impl Beams {
     ) -> Result<Vec<Playable>, ServiceError> {
         let slow = self.with(|b| {
             b.asked.push((link.id, titles.to_vec(), episodes));
+            b.under_way += 1;
+            b.most_under_way = b.most_under_way.max(b.under_way);
             b.slow.get(&link.server).copied()
         });
+        let _under_way = UnderWay(self);
         if let Some(slow) = slow {
             tokio::time::sleep(slow).await;
         }
@@ -104,6 +116,9 @@ impl World {
             .unwrap()
     }
 }
+
+/// Season, number and link.
+type Episode = (i32, i32, String);
 
 fn film(id: i32) -> MediaId {
     MediaId::new(Provider::Tmdb, MediaKind::Movie, id)
@@ -229,7 +244,7 @@ async fn a_server_that_fails_is_left_alone_for_a_while() {
 async fn a_slow_server_has_only_so_many_requests_at_once() {
     let w = world!();
     let pace = Pace {
-        patience: Duration::from_millis(500),
+        patience: Duration::from_secs(1),
         at_once: 2,
         ..Pace::default()
     };
@@ -242,7 +257,7 @@ async fn a_slow_server_has_only_so_many_requests_at_once() {
     for answers in futures::future::join_all(all).await {
         assert_eq!(answers.unanswered, ["Den"]);
     }
-    assert_eq!(w.beams.times_asked(), 2);
+    assert_eq!(w.beams.with(|b| (b.under_way, b.most_under_way)), (0, 2));
 }
 
 #[tokio::test]
@@ -277,7 +292,7 @@ async fn an_entry_of_a_matched_season_is_playable_by_its_own_episodes() {
 
     let ids = [anime(PART_1), anime(PART_2), anime(21)];
     let answers = w.playable(&of, &ids, true).await;
-    let listed = |answers: &Answers| -> Vec<(i32, Vec<(i32, i32, String)>)> {
+    let listed = |answers: &Answers| -> Vec<(i32, Vec<Episode>)> {
         let titles = answers.titles.iter().map(|t| {
             let episodes = t.servers[0].1.episodes.iter();
             let episodes = episodes.map(|e| (e.season, e.number, e.url.clone()));

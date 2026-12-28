@@ -72,6 +72,9 @@ struct Behaviour {
     /// What they were asked for: the link, the titles, and whether with
     /// their episodes.
     asked: Vec<(Uuid, Vec<Wanted>, bool)>,
+    /// How many such requests there are now, and were at most.
+    under_way: usize,
+    most_under_way: usize,
 }
 
 /// The Beam servers of the test, all behind one service.
