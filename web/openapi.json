@@ -31455,7 +31455,7 @@
           "clock_tolerance_seconds": {
             "type": "integer",
             "format": "int64",
-            "description": "How far, in seconds, a clock may be off before signed requests are\nrefused."
+            "description": "How many seconds one server's clock may be ahead of the other's before\nthe server that is behind refuses its signed requests."
           },
           "beam_servers": {
             "items": {

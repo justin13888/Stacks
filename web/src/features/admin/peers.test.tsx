@@ -63,9 +63,11 @@ describe("Beam servers", () => {
         }),
         peer({ name: "Shed", state: "up", clock_difference_seconds: 1 }),
         peer({ name: "Loft", clock_difference_seconds: 0 }),
+        peer({ name: "Barn", clock_difference_seconds: 31 }),
+        peer({ name: "Mill", clock_difference_seconds: -30 }),
       ],
     });
-    const [den, attic, shed, loft] =
+    const [den, attic, shed, loft, barn, mill] =
       await within(panel).findAllByRole("listitem");
     expect(panel).toHaveTextContent("sha256:cafe");
     expect(den).toHaveTextContent("Den Not reachable");
@@ -77,12 +79,17 @@ describe("Beam servers", () => {
     expect(attic).not.toHaveTextContent("called at");
     expect(attic).not.toHaveTextContent("Never");
     expect(attic).toHaveTextContent(
-      "45 seconds behind: more than 30 and signed requests are refused",
+      "45 seconds behind: more than 30, so it refuses this server's requests",
     );
     expect(shed).toHaveTextContent("1 second ahead");
-    expect(shed).not.toHaveTextContent("refused");
+    expect(shed).not.toHaveTextContent("refuses");
     expect(loft).toHaveTextContent("Loft Not checked yet");
     expect(loft).toHaveTextContent("Same as this server's");
+    expect(barn).toHaveTextContent(
+      "31 seconds ahead: more than 30, so this server refuses its requests",
+    );
+    expect(mill).toHaveTextContent("30 seconds behind");
+    expect(mill).not.toHaveTextContent("refuses");
   });
 
   test("a server without a key or peers says what to do", async () => {

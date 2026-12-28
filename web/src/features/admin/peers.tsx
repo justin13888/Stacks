@@ -102,7 +102,10 @@ function clock(difference: number, tolerance: number) {
   if (difference === 0) return "Same as this server's";
   const seconds = Math.abs(difference);
   const apart = `${seconds} ${seconds === 1 ? "second" : "seconds"} ${difference > 0 ? "ahead" : "behind"}`;
-  return seconds > tolerance
-    ? `${apart}: more than ${tolerance} and signed requests are refused`
-    : apart;
+  if (seconds <= tolerance) return apart;
+  // The server that is behind refuses: to it, the other's requests are from
+  // the future.
+  return difference > 0
+    ? `${apart}: more than ${tolerance}, so this server refuses its requests`
+    : `${apart}: more than ${tolerance}, so it refuses this server's requests`;
 }

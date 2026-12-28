@@ -480,7 +480,8 @@ plain `http://`, whoever is on the way reads what your users watch. Set
 Stacks starts and serves as usual. It checks every server once a minute, and
 the Beam servers tab says which are reachable, when each was last heard from,
 how far its clock is off, and why the last check failed. Keep both clocks
-right: a request signed by a clock more than 30 seconds off is refused.
+right: when one is more than 30 seconds ahead of the other, the server that is
+behind refuses the requests of the one that is ahead.
 
 **To remove a server**, delete its entry and restart. From then on its requests
 are refused. What was already synced stays.

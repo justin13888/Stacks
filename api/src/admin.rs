@@ -543,8 +543,8 @@ pub struct AdminPeers {
     /// The fingerprint of this server's own key, for the administrator of a
     /// Beam server. `null` when it has no key.
     pub fingerprint: Option<String>,
-    /// How far, in seconds, a clock may be off before signed requests are
-    /// refused.
+    /// How many seconds one server's clock may be ahead of the other's before
+    /// the server that is behind refuses its signed requests.
     pub clock_tolerance_seconds: i64,
     /// Every configured Beam server; empty when none is.
     pub beam_servers: Vec<AdminPeer>,
