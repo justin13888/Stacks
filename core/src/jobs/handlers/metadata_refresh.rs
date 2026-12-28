@@ -15,6 +15,10 @@
 //! An AniList show's one synthesised season dates at most its next episode,
 //! so for it what has aired is read from the next episode AniList names (see
 //! [`anilist::aired`]).
+//!
+//! The job also matches the anime seasons that are due
+//! ([`store`](crate::media::anime_match::store)): new ones, and those of the
+//! titles it refreshed.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -22,19 +26,23 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, QueryTrait,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    QueryFilter, QuerySelect, QueryTrait, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entity::enums::EntryStatus;
+use crate::entity::enums::{EntryStatus, JobType};
 use crate::entity::{episode, library_entry, media, season, user};
+use crate::jobs::repo::build_job;
 use crate::jobs::runner::REFRESH_EVERY;
 use crate::jobs::{JobContext, JobError};
+use crate::media::anime_match::store::{self, CheckError};
 use crate::media::id::{EpisodeId, MediaId, MediaKind, Provider};
 use crate::media::{MetadataError, MetadataErrorKind, anilist, catalog};
 use crate::notifications::{NotificationEvent, outbox};
+use crate::streaming::Receiver;
+use crate::streaming::held::Again;
 
 /// Titles refreshed per run when the payload does not say.
 pub const DEFAULT_BATCH: u64 = 50;
@@ -49,6 +57,10 @@ const MAX_ANNOUNCED_PER_TITLE: usize = 20;
 /// How long to leave a rate limit that names no time.
 const UNNAMED_WAIT: Duration = Duration::from_secs(30);
 
+/// How often a run that only matches anime is tried. The periodic refresh
+/// goes on from there.
+const ANIME_ATTEMPTS: i32 = 5;
+
 /// Payload for a `metadata_refresh` job. Every field is optional, so the
 /// periodic job carries none.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +71,9 @@ pub struct MetadataRefreshPayload {
     /// Batch size for the stalest-first selection.
     #[serde(default)]
     pub batch_size: Option<u64>,
+    /// Refresh nothing: only match the anime seasons that wait for it.
+    #[serde(default)]
+    pub anime_only: bool,
 }
 
 /// What one run did.
@@ -98,7 +113,16 @@ pub async fn run(
 ) -> Result<RefreshReport, JobError> {
     let mut report = RefreshReport::default();
     let mut limits = Vec::new();
-    if payload.media_ids.is_empty() {
+    if payload.anime_only {
+        let unanswered = match_due(ctx, &mut limits).await?;
+        if unanswered > 0 && limits.is_empty() {
+            return Err(JobError::Deferred {
+                reason: format!("{unanswered} anime seasons wait for a provider"),
+                progressed: false,
+                resume_in: None,
+            });
+        }
+    } else if payload.media_ids.is_empty() {
         let mut left = payload.batch_size.unwrap_or(DEFAULT_BATCH).max(1);
         loop {
             let except: Vec<Provider> = limits.iter().map(|l: &Limit| l.provider).collect();
@@ -110,6 +134,10 @@ pub async fn run(
                 break;
             }
         }
+        match_due(ctx, &mut limits).await?;
+        Receiver::new(ctx.db.clone(), ctx.metadata.clone())
+            .reconsider(Again::All)
+            .await?;
     } else {
         let rows = media::Entity::find()
             .filter(media::Column::Id.is_in(payload.media_ids.clone()))
@@ -120,6 +148,66 @@ pub async fn run(
     match limits.into_iter().min_by_key(|l| l.until) {
         Some(limit) => Err(limit.deferred(&report)),
         None => Ok(report),
+    }
+}
+
+/// Queue a run that only matches the anime seasons that wait for it.
+pub(crate) async fn match_anime<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
+    let payload = MetadataRefreshPayload {
+        anime_only: true,
+        ..Default::default()
+    };
+    let payload = serde_json::to_value(payload).map_err(|e| DbErr::Json(e.to_string()))?;
+    build_job(JobType::MetadataRefresh, Some(payload), ANIME_ATTEMPTS)
+        .insert(db)
+        .await?;
+    Ok(())
+}
+
+/// Match the anime seasons that are due, and apply the events that waited for
+/// them. Returns how many a provider had no answer for: they stay due, and
+/// what was known of them stays too. A rate limit ends it, since a season
+/// needs both providers.
+async fn match_due(ctx: &JobContext, limits: &mut Vec<Limit>) -> Result<u32, JobError> {
+    let receiver = Receiver::new(ctx.db.clone(), ctx.metadata.clone());
+    let mut unanswered = 0;
+    for row in store::due_lookups(&ctx.db).await? {
+        if !limits.is_empty() {
+            return Ok(unanswered);
+        }
+        let checked = store::check_lookup(&ctx.db, &*ctx.metadata, &row).await;
+        if let Some(show) = answer(checked, &mut unanswered, limits)?.flatten() {
+            receiver.reconsider(Again::Show(show)).await?;
+        }
+    }
+    for row in store::due_seasons(&ctx.db).await? {
+        if !limits.is_empty() {
+            return Ok(unanswered);
+        }
+        let checked = store::check_season(&ctx.db, &*ctx.metadata, &row).await;
+        if answer(checked, &mut unanswered, limits)?.is_some() {
+            receiver.reconsider(Again::Show(row.media_id)).await?;
+        }
+    }
+    Ok(unanswered)
+}
+
+/// What the providers said, or `None` when one had no answer: that is counted,
+/// and only a database failure ends the run.
+fn answer<T>(
+    checked: Result<T, CheckError>,
+    unanswered: &mut u32,
+    limits: &mut Vec<Limit>,
+) -> Result<Option<T>, JobError> {
+    match checked {
+        Ok(answer) => Ok(Some(answer)),
+        Err(CheckError::Db(e)) => Err(JobError::Db(e)),
+        Err(CheckError::Metadata(e)) => {
+            *unanswered += 1;
+            tracing::warn!(error = %e, "an anime season waits for its provider");
+            limits.extend(Limit::of(&e, e.provider));
+            Ok(None)
+        }
     }
 }
 
@@ -204,6 +292,7 @@ async fn refresh_one(
     }
 
     catalog::upsert_seasons(&ctx.db, stored.id, &title.seasons).await?;
+    store::refreshed(&ctx.db, stored.id).await?;
 
     let watchers = watching_users(ctx, stored.id).await?;
     if watchers.is_empty() {

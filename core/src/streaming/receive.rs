@@ -18,13 +18,15 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::matching::{self, Match};
+use super::matching::{self, Match, Season};
 use super::{Change, Title, WatchChange, outbox};
 use crate::entity::enums::{BeamEventOutcome, HeldReason, PlaySource, WatchChangeKind};
 use crate::entity::{beam_event, beam_link, library_entry, media, play, user};
+use crate::jobs::handlers::metadata_refresh;
 use crate::library::service::logging::{self, Received};
 use crate::library::{LibraryError, PlayBatch, plays, repo};
 use crate::links::LinkRefusal;
+use crate::media::anime_match::store;
 use crate::media::{MediaError, MediaId, MediaService, MetadataProvider, catalog};
 
 /// A play logged by hand this close to one of the server's is the same one.
@@ -50,7 +52,7 @@ pub enum ReceiveError {
 
 /// Applies the changes linked servers send.
 pub struct Receiver {
-    db: DatabaseConnection,
+    pub(super) db: DatabaseConnection,
     media: MediaService,
 }
 
@@ -103,7 +105,7 @@ impl Receiver {
 
     /// Put the titles the catalog lacks into it, outside any transaction.
     /// Returns those their provider does not have.
-    async fn fetch(
+    pub(super) async fn fetch(
         &self,
         user_id: Uuid,
         changes: &[WatchChange],
@@ -145,15 +147,7 @@ async fn receive(
     mut change: WatchChange,
     missing: &HashSet<MediaId>,
 ) -> Result<(), ReceiveError> {
-    // A purge waits for this, or is over before it.
-    let user = user::Entity::find_by_id(link.user_id)
-        .lock(LockType::KeyShare)
-        .one(txn)
-        .await?
-        .ok_or(LinkRefusal::Ended)?;
-    if !user.is_active() {
-        return Err(LinkRefusal::Suspended.into());
-    }
+    lock_user(txn, link.user_id).await?;
     let now = crate::db::now().to_utc();
     change.at = change.at.min(now);
     if let Change::Play { watched_at, .. } = &mut change.change {
@@ -183,27 +177,94 @@ async fn receive(
     if !matches!(added, sea_orm::TryInsertResult::Inserted(n) if n > 0) {
         return Ok(());
     }
-    let media = match matching::find(txn, link.user_id, &change.title).await? {
-        Match::Title(media) => *media,
-        Match::Unseen(id) if !missing.contains(&id) => {
-            catalog::insert_placeholder(txn, &id, "not fetched yet").await?
-        }
-        Match::Unseen(_) => return hold(txn, id, &change, HeldReason::NoMatch).await,
-        Match::Held(reason) => return hold(txn, id, &change, reason).await,
-    };
-    apply(txn, link, id, &change, &media).await
+    settle(txn, link, id, change, missing).await
 }
 
-/// Keep an event whose title matches nothing exactly.
+/// Lock the user a link belongs to, against a purge: it waits for this, or is
+/// over before it.
+pub(super) async fn lock_user(
+    txn: &DatabaseTransaction,
+    user_id: Uuid,
+) -> Result<(), ReceiveError> {
+    let user = user::Entity::find_by_id(user_id)
+        .lock(LockType::KeyShare)
+        .one(txn)
+        .await?
+        .ok_or(LinkRefusal::Ended)?;
+    match user.is_active() {
+        true => Ok(()),
+        false => Err(LinkRefusal::Suspended.into()),
+    }
+}
+
+/// Apply the event `event_id` to the title it means, or hold it.
+pub(super) async fn settle(
+    txn: &DatabaseTransaction,
+    link: &beam_link::Model,
+    event_id: Uuid,
+    mut change: WatchChange,
+    missing: &HashSet<MediaId>,
+) -> Result<(), ReceiveError> {
+    let mut found = matching::find(txn, link.user_id, &change.title).await?;
+    while let Match::Unseen(id) = found {
+        if missing.contains(&id) {
+            found = Match::Held(HeldReason::NoMatch, None);
+            break;
+        }
+        catalog::insert_placeholder(txn, &id, "not fetched yet").await?;
+        // An anime's episode may be in another title yet.
+        found = matching::find(txn, link.user_id, &change.title).await?;
+    }
+    match found {
+        Match::Title(media, at) => {
+            change.title.renumber(at);
+            apply(txn, link, event_id, &change, &media).await
+        }
+        Match::Waiting(Season {
+            media_id,
+            season,
+            exact,
+        }) => {
+            if store::wait_for(txn, media_id, season, exact).await? {
+                metadata_refresh::match_anime(txn).await?;
+            }
+            let waiting = HeldReason::Waiting;
+            hold(txn, event_id, &change, waiting, Some(media_id)).await
+        }
+        Match::Held(reason, media_id) => hold(txn, event_id, &change, reason, media_id).await,
+        Match::Dismissed => ignore(txn, event_id).await,
+        // The loop above leaves none.
+        Match::Unseen(_) => hold(txn, event_id, &change, HeldReason::NoMatch, None).await,
+    }
+}
+
+/// Leave an event out for good.
+pub(super) async fn ignore(txn: &DatabaseTransaction, event_id: Uuid) -> Result<(), ReceiveError> {
+    beam_event::ActiveModel {
+        id: Unchanged(event_id),
+        outcome: Set(BeamEventOutcome::Ignored),
+        held: Set(None),
+        held_reason: Set(None),
+        ..Default::default()
+    }
+    .update(txn)
+    .await?;
+    Ok(())
+}
+
+/// Keep an event whose title matches nothing exactly, with the show whose
+/// season says so.
 async fn hold(
     txn: &DatabaseTransaction,
     event_id: Uuid,
     change: &WatchChange,
     reason: HeldReason,
+    media_id: Option<Uuid>,
 ) -> Result<(), ReceiveError> {
     let held = serde_json::to_value(change).map_err(|e| DbErr::Json(e.to_string()))?;
     beam_event::ActiveModel {
         id: Unchanged(event_id),
+        media_id: Set(media_id),
         outcome: Set(BeamEventOutcome::Held),
         held: Set(Some(held)),
         held_reason: Set(Some(reason)),
@@ -215,7 +276,7 @@ async fn hold(
 }
 
 /// Apply the event `event_id` to the title it was matched to.
-async fn apply(
+pub(super) async fn apply(
     txn: &DatabaseTransaction,
     link: &beam_link::Model,
     event_id: Uuid,
@@ -272,6 +333,8 @@ async fn apply(
         } else {
             BeamEventOutcome::Ignored
         }),
+        held: Set(None),
+        held_reason: Set(None),
         ..Default::default()
     }
     .update(txn)

@@ -1,6 +1,7 @@
 //! Stacks' own AniList GraphQL queries, for what cameo's details lack: the
 //! extras a title's detail call adds and a show's episode count, both of
-//! which need AniList's `nextAiringEpisode`. Each runs under
+//! which need AniList's `nextAiringEpisode`, and the dates and relations of a
+//! show's entries. Each runs under
 //! [`call`](CameoProvider::call), like cameo's, and is classified by
 //! [`anilist_graphql`](CameoProvider::anilist_graphql).
 
@@ -12,7 +13,9 @@ use serde::de::DeserializeOwned;
 
 use super::message::{sanitize, transport_kind};
 use super::{CameoProvider, SeasonDetails, status_kind};
-use crate::media::anilist::{self, AniListEpisodes, AniListExtras, MediaData};
+use crate::media::anilist::{
+    self, AniListEntry, AniListEpisodes, AniListExtras, AnimeEntry, MediaData, PageData,
+};
 use crate::media::error::{MetadataError, MetadataErrorKind, Operation};
 use crate::media::id::{MediaId, Provider};
 use crate::media::pacer::Reported;
@@ -138,6 +141,26 @@ impl CameoProvider {
             })
             .await?;
         Ok(found.season())
+    }
+
+    /// The AniList entries with these ids, for
+    /// [`anime_match`](crate::media::anime_match).
+    pub(super) async fn anilist_entries(
+        &self,
+        ids: &[i32],
+    ) -> Result<Vec<AnimeEntry>, MetadataError> {
+        let found = self
+            .call(Provider::AniList, Operation::Extras, || async {
+                self.anilist_graphql(
+                    anilist::ENTRIES_QUERY,
+                    serde_json::json!({ "ids": ids }),
+                    |d: PageData<AniListEntry>| d.page.map(|p| p.media),
+                )
+                .await?
+                .ok_or(MetadataErrorKind::NotFound)
+            })
+            .await?;
+        Ok(found.into_iter().flatten().map(AnimeEntry::from).collect())
     }
 }
 

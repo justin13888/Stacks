@@ -43,7 +43,8 @@ pub enum Operation {
     /// A discovery feed (trending, popular, top-rated).
     Feed,
     /// Supplementary AniList calls: the extras a detail call adds (MAL id,
-    /// next episode to air), and the lookup of a title by its MAL id.
+    /// next episode to air), the lookup of a title by its MAL id, and the
+    /// entries a show's seasons are matched to.
     Extras,
 }
 

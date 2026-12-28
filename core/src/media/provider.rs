@@ -36,8 +36,7 @@ use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use thiserror::Error;
 
-use crate::entity::enums::Category;
-
+use super::anilist::AnimeEntry;
 use super::breaker::BreakerState;
 use super::catalog::MediaSnapshot;
 use super::error::{MetadataError, MetadataErrorKind, Operation, UnavailableCause};
@@ -47,64 +46,16 @@ use super::pacer::Priority;
 use super::{anilist, mapping};
 
 mod call;
+mod feeds;
 mod graphql;
 mod message;
 mod settings;
 
+pub use feeds::{DiscoverCategory, DramaRegion};
 pub use settings::{ANILIST_URL, ProviderSettings, RateSettings, RetrySettings};
 
 use call::{Upstream, map_title, unsupported};
 use message::sanitize;
-
-/// A discovery feed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiscoverCategory {
-    /// Trending over the past week.
-    Trending,
-    /// All-time popular.
-    Popular,
-    /// Highest rated.
-    TopRated,
-    /// Currently releasing, most popular first. AniList only.
-    Airing,
-    /// Scripted shows from one region, most popular first. TMDB shows only.
-    RegionalDrama(DramaRegion),
-}
-
-/// A region whose scripted shows form a drama feed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DramaRegion {
-    Korea,
-    Japan,
-    /// Mainland China and Hong Kong.
-    China,
-    Taiwan,
-    Thailand,
-}
-
-impl DramaRegion {
-    /// The ISO 3166-1 origin countries the feed covers.
-    pub fn origin_countries(self) -> &'static [&'static str] {
-        match self {
-            Self::Korea => &["KR"],
-            Self::Japan => &["JP"],
-            Self::China => &["CN", "HK"],
-            Self::Taiwan => &["TW"],
-            Self::Thailand => &["TH"],
-        }
-    }
-
-    /// The category every title in the feed carries.
-    pub fn category(self) -> Category {
-        match self {
-            Self::Korea => Category::KDrama,
-            Self::Japan => Category::JDrama,
-            Self::China => Category::CDrama,
-            Self::Taiwan => Category::TwDrama,
-            Self::Thailand => Category::ThDrama,
-        }
-    }
-}
 
 /// TMDB genres that make a show something other than a scripted drama:
 /// Animation, Reality, Talk, News and Documentary, the same set
@@ -198,6 +149,17 @@ pub trait MetadataProvider: Send + Sync {
                 MetadataErrorKind::Unsupported,
             ))
         })
+    }
+
+    /// The AniList entries with these ids, each with its dates, its episode
+    /// count and the entries it continues or is continued by. An id AniList
+    /// does not have is absent, and at most
+    /// [`MAX_ENTRIES`](anilist::MAX_ENTRIES) may be asked for.
+    ///
+    /// The default is [`MetadataErrorKind::Unsupported`].
+    fn anime_entries<'a>(&'a self, ids: &'a [i32]) -> MetadataFuture<'a, Vec<AnimeEntry>> {
+        let _ = ids;
+        Box::pin(async { Err(unsupported(Provider::AniList, Operation::Extras)) })
     }
 
     /// The circuit-breaker state of each provider this implementation calls,
@@ -368,6 +330,10 @@ impl MetadataProvider for CameoProvider {
             })
             .await
         })
+    }
+
+    fn anime_entries<'a>(&'a self, ids: &'a [i32]) -> MetadataFuture<'a, Vec<AnimeEntry>> {
+        Box::pin(self.anilist_entries(ids))
     }
 
     fn circuits(&self) -> Vec<(Provider, BreakerState)> {

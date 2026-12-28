@@ -2,6 +2,10 @@
 //! apply what they are sent as the real one does. `api/tests/sync.rs` has the
 //! wire: signatures, and what Beam reads and writes in JSON.
 
+#[path = "streaming/anime.rs"]
+mod anime;
+#[path = "streaming/choices.rs"]
+mod choices;
 mod common;
 #[path = "streaming/matching.rs"]
 mod matching;
@@ -11,6 +15,9 @@ mod merging;
 mod receiving;
 #[path = "streaming/sending.rs"]
 mod sending;
+#[path = "common/anime.rs"]
+#[allow(dead_code)]
+mod titles;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -123,6 +130,8 @@ struct World {
     ada: user::Model,
     beams: Beams,
     library: LibraryService,
+    /// What the jobs find at TMDB and AniList: nothing, unless a test adds it.
+    providers: titles::Providers,
 }
 
 async fn world() -> Option<World> {
@@ -130,6 +139,7 @@ async fn world() -> Option<World> {
     Some(World {
         ada: common::user(&t.db).await,
         beams: Beams::default(),
+        providers: titles::Providers::default(),
         library: LibraryService::new(t.db.clone()),
         t,
     })
@@ -212,8 +222,8 @@ impl World {
     }
 
     async fn run_jobs(&self) {
-        let metadata = CameoProvider::new("key", &ProviderSettings::default()).unwrap();
-        JobRunner::new(JobContext::new(self.t.db.clone(), Arc::new(metadata)))
+        let metadata = Arc::new(self.providers.clone());
+        JobRunner::new(JobContext::new(self.t.db.clone(), metadata))
             .run_once()
             .await
             .unwrap();

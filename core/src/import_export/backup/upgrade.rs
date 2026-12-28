@@ -36,7 +36,8 @@ type Migration = fn(Value) -> Result<Value, ReadError>;
 
 /// Every upgrade step, oldest first. `MIGRATIONS[n]` turns version `n` into
 /// `n + 1`, so there are exactly [`FORMAT_VERSION`] of them.
-const MIGRATIONS: [Migration; FORMAT_VERSION as usize] = [v0_to_v1, v1_to_v2, v2_to_v3, v3_to_v4];
+const MIGRATIONS: [Migration; FORMAT_VERSION as usize] =
+    [v0_to_v1, v1_to_v2, v2_to_v3, v3_to_v4, v4_to_v5];
 
 /// A document read and brought up to the current version.
 #[derive(Debug, Clone, PartialEq)]
@@ -306,6 +307,15 @@ fn v3_to_v4(mut doc: Value) -> Result<Value, ReadError> {
     Ok(doc)
 }
 
+/// Version 4 → 5: `choices` is new, and nobody had made one.
+fn v4_to_v5(mut doc: Value) -> Result<Value, ReadError> {
+    if let Value::Object(map) = &mut doc {
+        map.insert("choices".into(), json!([]));
+        map.insert("format_version".into(), json!(5));
+    }
+    Ok(doc)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,7 +510,19 @@ mod tests {
         expected["format_version"] = json!(4);
         assert_eq!(v3_to_v4(v3.clone()).unwrap(), expected);
         let read = read(v3.to_string().as_bytes()).unwrap();
-        assert_eq!((read.read_version, read.backup.format_version), (3, 4));
+        assert_eq!((read.read_version, read.backup.format_version), (3, 5));
+    }
+
+    #[test]
+    fn version_4_reads_as_version_5_without_choices() {
+        let v3 = v2_to_v3(v1_to_v2(v1(json!([]))).unwrap()).unwrap();
+        let v4 = v3_to_v4(v3).unwrap();
+        let mut expected = v4.clone();
+        expected["format_version"] = json!(5);
+        expected["choices"] = json!([]);
+        assert_eq!(v4_to_v5(v4.clone()).unwrap(), expected);
+        let read = read(v4.to_string().as_bytes()).unwrap();
+        assert_eq!((read.read_version, read.backup.format_version), (4, 5));
     }
 
     #[test]

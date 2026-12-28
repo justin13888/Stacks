@@ -13,16 +13,17 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::entity::{
-    blocklist, entry_event, entry_tag, library_entry, list, list_item, media, media_ref,
-    notification_preference, play, tag, user, watch_run,
+    anime_choice, blocklist, entry_event, entry_tag, library_entry, list, list_item, media,
+    media_ref, notification_preference, play, tag, user, watch_run,
 };
 use crate::import_export::error::ImportExportError;
 use crate::lists::filter::read_stored;
 use crate::media::catalog;
 
 use super::format::{
-    Backup, Blocked, Entry, EntryTag, EpisodeRef, Event, FORMAT, FORMAT_VERSION, List, ListItem,
-    NotificationSwitch, Play, Profile, Run, Tag, Title, TitleRef,
+    Backup, Blocked, Choice, ChoiceTarget, Entry, EntryTag, EpisodeNumber, EpisodeRef, Event,
+    FORMAT, FORMAT_VERSION, List, ListItem, NotificationSwitch, Play, Profile, Run, Tag, Title,
+    TitleRef,
 };
 
 /// Everything `user_id` owns, as a backup document.
@@ -110,12 +111,18 @@ async fn read<C: ConnectionTrait>(db: &C, user_id: Uuid) -> Result<Backup, Impor
         .order_by(notification_preference::Column::Id, Order::Asc)
         .all(db)
         .await?;
+    let choices = anime_choice::Entity::find()
+        .filter(anime_choice::Column::UserId.eq(user_id))
+        .order_by(anime_choice::Column::Id, Order::Asc)
+        .all(db)
+        .await?;
 
     let media_ids: BTreeSet<Uuid> = entries
         .iter()
         .map(|e| e.media_id)
         .chain(items.iter().map(|i| i.media_id))
         .chain(blocked.iter().map(|b| b.media_id))
+        .chain(choices.iter().filter_map(|c| c.media_id))
         .collect();
     let media_ids: Vec<Uuid> = media_ids.into_iter().collect();
     let titles = titles(db, &media_ids).await?;
@@ -271,7 +278,25 @@ async fn read<C: ConnectionTrait>(db: &C, user_id: Uuid) -> Result<Backup, Impor
                 updated_at: s.updated_at,
             })
             .collect(),
+        choices: choices.into_iter().map(choice).collect(),
     })
+}
+
+fn choice(c: anime_choice::Model) -> Choice {
+    let episode = |(season, number)| EpisodeNumber { season, number };
+    Choice {
+        id: c.id,
+        provider: c.provider,
+        kind: c.kind,
+        external_id: c.external_id,
+        from: c.season.zip(c.from_episode).map(episode),
+        target: c.media_id.map(|title_id| ChoiceTarget {
+            title_id,
+            episode: c.target_season.zip(c.target_episode).map(episode),
+        }),
+        created_at: c.created_at,
+        updated_at: c.updated_at,
+    }
 }
 
 /// The rows `query` selects for each bounded chunk of `ids`, in order.

@@ -54,6 +54,11 @@ pub async fn seed(db: &DatabaseConnection) {
         INSERT INTO plays (id, run_id, episode_id, source, beam_event_id) VALUES (uuidv7(), '{R}', '{E}', 'beam', '{BE}');
         INSERT INTO beam_outbox (link_id, kind, media_id, at) VALUES ('{BL}', 'play', '{M}', now());
         INSERT INTO beam_link_sync (link_id) VALUES ('{BL}');
+        INSERT INTO anime_seasons (media_id, season) VALUES ('{M}', 1);
+        INSERT INTO anime_lookups (media_id) VALUES ('{M}');
+        INSERT INTO anime_choices
+            (user_id, provider, kind, external_id, season, from_episode, media_id, target_season, target_episode)
+            VALUES ('{U}', 'tmdb', 'show', '1', 1, 1, '{M}', 1, 1);
         "#
     );
     db.execute_unprepared(&sql).await.expect("seed every table");

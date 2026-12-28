@@ -32611,6 +32611,10 @@
             "$ref": "#/components/schemas/RestoreTally",
             "description": "Which events the caller hears about."
           },
+          "choices": {
+            "$ref": "#/components/schemas/RestoreTally",
+            "description": "What the caller decided about titles from Beam servers."
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/RestoredEntry"
@@ -32650,6 +32654,7 @@
           "tags",
           "blocklist",
           "notifications",
+          "choices",
           "changes",
           "left_out_channels",
           "warnings"

@@ -439,7 +439,7 @@ pub fn episode_info(e: &UnifiedEpisode, season_number: u32) -> EpisodeInfo {
 }
 
 /// An AniList `MediaFormat` as a Stacks [`MediaFormat`].
-fn anilist_format(raw: &str) -> Option<MediaFormat> {
+pub(super) fn anilist_format(raw: &str) -> Option<MediaFormat> {
     Some(match raw.to_ascii_uppercase().as_str() {
         "TV" => MediaFormat::Tv,
         "TV_SHORT" => MediaFormat::TvShort,

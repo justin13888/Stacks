@@ -40,13 +40,14 @@ async fn state<C: ConnectionTrait>(
     user_id: Uuid,
     title: &Title,
 ) -> Result<Option<WatchedState>, DbErr> {
-    let Match::Title(media) = matching::find(db, user_id, title).await? else {
+    let Match::Title(media, at) = matching::find(db, user_id, title).await? else {
         return Ok(None);
     };
     let episode_id = match title {
         Title::Movie { .. } => None,
         Title::Episode { season, number, .. } => {
-            match catalog::find_episode(db, media.id, *season, *number).await? {
+            let (season, number) = at.unwrap_or((*season, *number));
+            match catalog::find_episode(db, media.id, season, number).await? {
                 Some(episode) => Some(episode.id),
                 None => return Ok(None),
             }

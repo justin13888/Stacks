@@ -517,7 +517,7 @@ async fn a_failed_refresh_keeps_the_data_and_records_the_failure() {
     mock.set_down(Provider::Tmdb, Some(unavailable()));
     let payload = MetadataRefreshPayload {
         media_ids: vec![row.id],
-        batch_size: None,
+        ..Default::default()
     };
     let report = metadata_refresh::run(&ctx(db, &mock), payload.clone())
         .await

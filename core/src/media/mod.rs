@@ -1,4 +1,5 @@
 pub mod anilist;
+pub mod anime_match;
 pub mod breaker;
 pub mod catalog;
 pub mod category;
