@@ -133,10 +133,20 @@ test("track, organise, back up and restore into a fresh account", async ({
       has: page.getByRole("button", { name: /^Move .* (up|down)$/ }),
     });
     await expect(items.first()).toContainText(titles.show.name);
+    // The list reorders on screen before the server answers, and a reload
+    // aborts a save still in flight, so wait for the save itself.
+    const saved = page.waitForResponse(
+      (res) =>
+        res.request().method() === "PATCH" &&
+        /^\/api\/v1\/lists\/[^/]+\/items\/[^/]+$/.test(
+          new URL(res.url()).pathname,
+        ),
+    );
     await page
       .getByRole("button", { name: `Move ${titles.movie.name} up` })
       .click();
     await expect(items.first()).toContainText(titles.movie.name);
+    expect((await saved).ok(), "the reorder was saved").toBe(true);
     await page.reload();
     await expect(items.first()).toContainText(titles.movie.name);
   });
