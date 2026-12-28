@@ -257,6 +257,31 @@ async fn a_peer_with_another_key_is_refused_and_reported() {
 }
 
 #[tokio::test]
+async fn a_caller_that_disconnects_does_not_reset_the_cooldown() {
+    let mut env = env!();
+    let den = Beam::silent("Den").await;
+    den.answer(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+        .await;
+    env.start_with(&trusting(&[&den]));
+    let client = env.client();
+    let asked = async || den.server.received_requests().await.unwrap().len();
+
+    let reached = async {
+        while asked().await == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        response = send(&env, &client, &den) => panic!("answered {}", response.status()),
+        () = reached => {}
+    }
+    send(&env, &client, &den)
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(asked().await, 1);
+}
+
+#[tokio::test]
 async fn a_peer_that_is_down_is_told_apart_and_found_once_it_is_back() {
     let mut env = env!();
     let den = Beam::silent("Den").await;
@@ -356,6 +381,12 @@ async fn an_unreachable_peer_is_said_to_be_so_and_watching_ends_on_request() {
     let mut config = trusting(&[&den]);
     config.beam_servers[0].server_address = Some("http://127.0.0.1:9".into());
     env.start_with(&config);
+    let expired = jiff::Timestamp::now() - SignedDuration::from_secs(5);
+    let stranger = SecretKey::generate().unwrap().0.fingerprint();
+    NonceTable(&env.db.db)
+        .insert(&stranger, "old", expired)
+        .await
+        .unwrap();
     let stop = CancellationToken::new();
     let watching = env
         .peers
@@ -364,12 +395,13 @@ async fn an_unreachable_peer_is_said_to_be_so_and_watching_ends_on_request() {
         // Each view takes several queries, so a few of them outlast a check.
         for _ in 0..200 {
             let peer = only_peer(&env).await;
-            if peer.state == PeerState::Down {
+            let nonces = peer_nonce::Entity::find().count(&env.db.db).await.unwrap();
+            if peer.state == PeerState::Down && nonces == 0 {
                 stop.cancel();
                 return peer.last_error.unwrap();
             }
         }
-        panic!("the peer was never checked");
+        panic!("the peer was never checked, or its expired nonce never forgotten");
     };
     let ((), error) = tokio::join!(watching, seen);
     assert!(error.contains("could not be reached"), "{error}");

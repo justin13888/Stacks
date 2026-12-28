@@ -84,6 +84,10 @@ impl BeamPeer {
 
     /// Check the peer, and record how it went.
     pub(super) async fn check(&self, db: &DatabaseConnection, last: &mut LastCheck) {
+        // Before asking, because a caller who disconnects drops this future at
+        // the `await`; and after, because an answer can take longer than the
+        // cooldown.
+        last.at = Some(Instant::now());
         let answer = self.ask().await;
         let now = Utc::now();
         last.at = Some(Instant::now());
