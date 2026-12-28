@@ -124,12 +124,13 @@ run = "scripts/with-dotenv cargo test --manifest-path api/Cargo.toml"
 [tasks."coverage:api"]
 run = "scripts/with-dotenv cargo llvm-cov --manifest-path api/Cargo.toml --fail-under-lines 80"
 
-# One test run, two reports. The lcov file is not under target/, which CI
-# caches: a run that skipped the tests would upload an older run's report.
+# One test run, two reports. Not `--no-report` for the run: that keeps the
+# profiles of earlier runs, and api's tests would count towards core. The lcov
+# file is not under target/, which CI caches: a run that skipped the tests
+# would upload an older run's report.
 [tasks."coverage-lcov:api"]
 run = [
-    "scripts/with-dotenv cargo llvm-cov --manifest-path api/Cargo.toml --no-report",
-    "cargo llvm-cov report --manifest-path api/Cargo.toml --lcov --output-path coverage-api.lcov",
+    "scripts/with-dotenv cargo llvm-cov --manifest-path api/Cargo.toml --lcov --output-path coverage-api.lcov",
     "cargo llvm-cov report --manifest-path api/Cargo.toml --fail-under-lines 80",
 ]
 
@@ -155,8 +156,7 @@ run = "scripts/with-dotenv cargo llvm-cov --manifest-path core/Cargo.toml --fail
 
 [tasks."coverage-lcov:core"]
 run = [
-    "scripts/with-dotenv cargo llvm-cov --manifest-path core/Cargo.toml --no-report",
-    "cargo llvm-cov report --manifest-path core/Cargo.toml --lcov --output-path coverage-core.lcov",
+    "scripts/with-dotenv cargo llvm-cov --manifest-path core/Cargo.toml --lcov --output-path coverage-core.lcov",
     "cargo llvm-cov report --manifest-path core/Cargo.toml --fail-under-lines 80",
 ]
 
