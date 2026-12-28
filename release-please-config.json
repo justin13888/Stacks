@@ -10,6 +10,9 @@
       "include-component-in-tag": false,
       "include-v-in-tag": true,
       "bump-minor-pre-major": true,
+      "versioning": "prerelease",
+      "prerelease-type": "rc.1",
+      "prerelease": true,
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         {
