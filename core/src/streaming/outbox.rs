@@ -154,24 +154,23 @@ pub(crate) async fn restored(
     queue(txn, entry.user_id, To::AllBut(None), vec![again]).await
 }
 
-/// Void a play because a restored backup has it voided, as of `at`. The
-/// restore writes the events the backup holds itself.
-pub(crate) async fn void_restored(
+/// A backup was restored, which voided `plays` and brought others that no
+/// transaction queued: titles left without a play are unwatched, and the first
+/// merge of the user's links starts anew.
+pub(crate) async fn backup_restored(
     txn: &DatabaseTransaction,
     user_id: Uuid,
-    play: &play::Model,
-    at: DateTimeWithTimeZone,
+    voids: &[play::Model],
 ) -> Result<(), DbErr> {
-    plays::void_play(txn, play.id, at).await?;
-    match repo::lock_entry_of_play(txn, user_id, play.id).await? {
-        Some(entry) => voided(txn, &entry, play.episode_id, at, None).await,
-        None => Ok(()),
+    // Every entry is locked before any link is.
+    let mut titles = Vec::with_capacity(voids.len());
+    for play in voids {
+        let entry = repo::lock_entry_of_play(txn, user_id, play.id).await?;
+        titles.extend(entry.zip(play.voided_at).map(|(e, at)| (e, play, at)));
     }
-}
-
-/// Start the first merge of the user's links anew: a restored backup brought
-/// plays that no transaction queued.
-pub(crate) async fn merge_again(txn: &DatabaseTransaction, user_id: Uuid) -> Result<(), DbErr> {
+    for (entry, play, at) in titles {
+        voided(txn, &entry, play.episode_id, at, None).await?;
+    }
     let links = beam_link::Entity::find()
         .select_only()
         .column(beam_link::Column::Id)

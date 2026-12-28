@@ -41,7 +41,7 @@ use crate::entity::{
     blocklist, entry_event, entry_tag, import, library_entry, list, list_item, media_ref,
     notification_preference, play, tag, user, watch_run,
 };
-use crate::library::events;
+use crate::library::{events, plays};
 use crate::lists::fractional_index;
 use crate::media::catalog;
 use crate::media::{MediaId, Provider};
@@ -174,6 +174,7 @@ pub async fn restore(
         mode: options.mode,
         ids: HashMap::new(),
         claimed_events: HashSet::new(),
+        voided: Vec::new(),
         report: RestoreReport {
             read_version: read.read_version,
             mode: options.mode,
@@ -183,7 +184,7 @@ pub async fn restore(
         },
     };
     run.restore(&read.backup).await?;
-    outbox::merge_again(&txn, user_id).await?;
+    outbox::backup_restored(&txn, user_id, &run.voided).await?;
     let report = run.report;
     if options.dry_run {
         txn.rollback().await?;
@@ -201,6 +202,7 @@ struct Restorer<'t> {
     ids: HashMap<Uuid, Uuid>,
     /// Local events this restore inserted or matched to a backup event.
     claimed_events: HashSet<Uuid>,
+    voided: Vec<play::Model>,
     report: RestoreReport,
 }
 
@@ -768,7 +770,8 @@ impl Restorer<'_> {
             && let Some(voided_at) = p.voided_at
             && !self.restored_since(local.id, voided_at).await?
         {
-            outbox::void_restored(self.txn, self.user_id, &local, voided_at).await?;
+            self.voided
+                .push(plays::void_play(self.txn, local.id, voided_at).await?);
             self.report.plays.updated += 1;
             return Ok(true);
         }

@@ -428,6 +428,20 @@ async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
     migration::Migrator::up(db, None).await.expect("up");
 }
 
+/// Going back past the Beam sync keeps its plays, as ones the user logged.
+#[tokio::test]
+async fn going_back_keeps_the_plays_from_beam() {
+    let t = test_db!();
+    let db = &t.db;
+    seed(db).await;
+    migration::Migrator::down(db, Some(1)).await.expect("down");
+    assert_eq!(common::count(db, "plays WHERE source = 'manual'").await, 2);
+    try_sql(db, "UPDATE plays SET watched_at = now()")
+        .await
+        .expect_err("plays are append-only again");
+    migration::Migrator::up(db, None).await.expect("up");
+}
+
 /// The migrations apply to an empty database (the harness does that) and
 /// `down` removes every object they created; they then re-apply cleanly.
 #[tokio::test]
