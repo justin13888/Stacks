@@ -1,6 +1,7 @@
 //! What a linked server sends.
 
 use stacks_core::entity::enums::{BeamEventOutcome, EntryStatus};
+use stacks_core::library::EntryPatch;
 use stacks_core::links::LinkRefusal;
 use stacks_core::media::catalog;
 use stacks_core::user::UserService;
@@ -190,6 +191,59 @@ async fn reordered_events_end_as_if_they_had_arrived_in_order() {
     }
     let (live, _) = w.tally(&show).await;
     assert_eq!(live, 6);
+}
+
+/// The unwatching comes first, and the title has no run to hold the play: it is
+/// new to the library, or only planned. It ends as the ordered pair does.
+#[tokio::test]
+async fn a_late_play_of_a_title_without_a_run_is_kept_undone() {
+    let w = world!();
+    let den = w.linked("Den").await;
+    let history = |title: Title| {
+        let undone = unwatched(title.clone(), ago(20));
+        (finished(title, ago(30)), undone)
+    };
+    let mut ends = Vec::new();
+    for (id, planned, reordered) in [
+        (1, false, false),
+        (2, false, true),
+        (3, true, false),
+        (4, true, true),
+    ] {
+        let title = common::movie(&w.t.db, id).await;
+        if planned {
+            let plan = EntryPatch {
+                status: Some(EntryStatus::Planning),
+                ..Default::default()
+            };
+            w.library.upsert(w.ada.id, title.id, plan).await.unwrap();
+        }
+        let (play, undone) = history(movie(id));
+        let at = undone.at;
+        let mut events = [play, undone];
+        if reordered {
+            events.reverse();
+        }
+        for event in events {
+            w.receive(&den, &[event]).await;
+        }
+        let [play] = &w.plays(&title).await.unwrap()[..] else {
+            panic!("movie {id}: one play")
+        };
+        assert_eq!(play.voided_at.map(|v| v.to_utc()), Some(at), "movie {id}");
+        assert_eq!(w.state(movie(id)).await.unwrap().plays, 0);
+        let entry = w.library.entry(w.ada.id, title.id).await.unwrap().unwrap();
+        let runs = w.library.runs(w.ada.id, title.id).await.unwrap();
+        ends.push((entry.status, runs[0].started_on, runs[0].completed_on));
+    }
+    assert!(ends.iter().all(|end| *end == ends[0]), "{ends:?}");
+
+    // The same for an episode.
+    let show = common::show(&w.t.db, 7).await;
+    let (play, undone) = history(episode(tmdb(7), 1, 2));
+    w.receive(&den, &[undone]).await;
+    w.receive(&den, &[play]).await;
+    assert_eq!(w.tally(&show).await, (0, 1));
 }
 
 /// The user undid the title here while the server was away: what it then says

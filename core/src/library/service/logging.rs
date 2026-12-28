@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::PlayBatch;
 use super::writes::{after_previous, ensure_entry, insert_run, set_status, start_by, today};
 use crate::entity::enums::{DatePrecision, EntryEventKind, EntryStatus, MediaKind, PlaySource};
-use crate::entity::{library_entry, media, play, watch_run};
+use crate::entity::{library_entry, media, play};
 use crate::library::patch::RunDate;
 use crate::library::{LibraryError, completion, events, plays, repo};
 use crate::media::catalog;
@@ -67,7 +67,7 @@ pub(crate) async fn log_received(
     media: &media::Model,
     batch: PlayBatch,
     received: Received,
-) -> Result<(), LibraryError> {
+) -> Result<Vec<play::Model>, LibraryError> {
     let day = RunDate {
         date: received
             .watched_at
@@ -95,25 +95,46 @@ pub(crate) async fn log_received(
         import_id: None,
         received: Some(received),
     };
-    log(txn, user_id, media, batch, stamp).await?;
-    Ok(())
+    log(txn, user_id, media, batch, stamp).await
 }
 
 /// Add a play a linked server sent late, which had been undone at `undone`
-/// already: it is in the history, and changes nothing else.
+/// already. In a run that is there it is history, and changes nothing else. A
+/// title without one ends as it does when the play comes first: logged, then
+/// undone. The user's other linked servers are told both.
 pub(crate) async fn log_undone(
     txn: &DatabaseTransaction,
-    entry: &library_entry::Model,
-    run: &watch_run::Model,
+    user_id: Uuid,
+    media: &media::Model,
     episode_id: Option<Uuid>,
+    batch: PlayBatch,
     received: Received,
     undone: DateTimeWithTimeZone,
 ) -> Result<(), LibraryError> {
-    let play = received.play(run.id, episode_id);
-    plays::insert_plays(txn, std::slice::from_ref(&play)).await?;
-    let logged = EntryEventKind::PlayLogged;
-    events::record_many(txn, entry.user_id, logged, &[(entry.id, &play)]).await?;
-    void(txn, entry, &play, undone).await?;
+    let run = match repo::lock_entry(txn, user_id, media.id).await? {
+        Some(entry) => repo::current_run(txn, entry.id).await?,
+        None => None,
+    };
+    let from = Some(received.link_id);
+    let logged = match run {
+        Some(run) => {
+            let play = received.play(run.id, episode_id);
+            plays::insert_plays(txn, std::slice::from_ref(&play)).await?;
+            let kind = EntryEventKind::PlayLogged;
+            events::record_many(txn, user_id, kind, &[(run.entry_id, &play)]).await?;
+            let queued = Queued::received(media.id, &play, &received);
+            outbox::queue(txn, user_id, To::AllBut(from), vec![queued]).await?;
+            vec![play]
+        }
+        None => log_received(txn, user_id, media, batch, received).await?,
+    };
+    let entry = repo::lock_entry(txn, user_id, media.id)
+        .await?
+        .ok_or(LibraryError::NotFound)?;
+    for play in &logged {
+        void(txn, &entry, play, undone).await?;
+        outbox::voided(txn, &entry, play.episode_id, undone, from).await?;
+    }
     Ok(())
 }
 

@@ -309,13 +309,11 @@ impl Watched<'_> {
             logging::log_received(txn, self.user_id, self.media, batch, received).await?;
             return Ok(true);
         };
-        let Some(entry) = self.entry.as_ref().filter(|_| received.count.is_none()) else {
+        if received.count.is_some() {
             return Ok(false);
-        };
-        let Some(run) = repo::current_run(txn, entry.id).await? else {
-            return Ok(false);
-        };
-        logging::log_undone(txn, entry, &run, self.episode_id, received, undone).await?;
+        }
+        let (user, episode) = (self.user_id, self.episode_id);
+        logging::log_undone(txn, user, self.media, episode, batch, received, undone).await?;
         Ok(true)
     }
 
