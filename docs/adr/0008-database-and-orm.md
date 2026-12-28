@@ -18,8 +18,7 @@ grown during development, no CHECK constraints and hard cascading deletes.
 ## Decision
 
 - **PostgreSQL 18** is the only supported database. The compose stack ships
-  `postgres:18`; CI's `vibe-check` and `Coverage` jobs test against the
-  same image.
+  `postgres:18`; CI's `vibe-check` job tests against the same image.
 - **SeaORM 2.0** (`sqlx-postgres`, `runtime-tokio-rustls`) for entities and
   queries, with `sea-orm-migration` for the schema. Repositories stay thin:
   the SeaORM query and nothing else; transactions are opened by services so

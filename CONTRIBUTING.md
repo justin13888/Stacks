@@ -54,7 +54,7 @@ frontend never talks to `core` directly — it generates a typed client from
 [`mise.toml`](mise.toml) is the single source of truth for every dev / CI /
 hook command. CI (`.github/workflows/`) and `lefthook.yml` both call into the
 same tasks, except that CI's `vibe-check` job runs the checks `vibe-check.toml`
-lists with its own commands — don't inline `cargo` / `bun` invocations
+lists, some of them with its own commands — don't inline `cargo` / `bun` invocations
 elsewhere, add or extend a task instead. `mise tasks` shows everything.
 
 ```bash

@@ -4,20 +4,23 @@
 # `vibe-check schema`.
 version = 1
 
-# The contract harness (CI's Contract job) exports its spec with cargo and
-# generates its client with orval before tsc and Vitest can run; vibe-check
-# has no step for that, so the package is left to ci.yml.
+# The contract harness exports its spec with cargo and generates its client
+# with orval before tsc and Vitest can run; the `contract` command below runs
+# the four in order instead of the per-package JS checks.
 ignore-paths = ["web/contract"]
 
 # The DB-backed tests panic without DATABASE_URL under CI, and vibe-check
 # drops every variable not named here. The name counts as a credential; the
-# value is the CI job's throwaway PostgreSQL service.
+# value is the CI job's throwaway PostgreSQL service. The other two carry the
+# commits file-length and commit-lint-range compare; both scripts fail in CI
+# when theirs is missing, and an empty value means there is nothing to compare.
 [env]
+pass = ["COMMIT_LINT_RANGE", "FILE_LENGTH_BASE"]
 pass-secrets = ["DATABASE_URL"]
 
 # Clippy and the tests run over the whole workspace, which unifies features and
-# so hides one tests/e2e uses without declaring; the CI job follows vibe-check
-# with `mise run lint:e2e`, which compiles that crate alone.
+# so hides one a crate uses without declaring. The lint-e2e and coverage
+# commands below build tests/e2e, api and core each on its own.
 [rust]
 fmt = true
 clippy = true
@@ -33,8 +36,8 @@ msrv = false
 semver = false
 powerset = false
 unused-deps = false
-# No `coverage`: it gates one percentage over the whole workspace, where CI's
-# Coverage job holds api and core to 80% each.
+# No `coverage`: it gates one percentage over the whole workspace; the coverage
+# commands below hold api and core to 80% each.
 
 [js]
 package-manager = "bun"
@@ -49,17 +52,16 @@ typecheck = "tsc"
 path = "e2e"
 test = "none"
 
-# The test script is Vitest. Format and lint stay in CI's Web job: `biome ci`
-# also enforces the organizeImports assist, which existing files fail.
+# The test script is Vitest.
 [[js.scope]]
 path = "web"
-check = "none"
 test = "script"
 
 [repo]
 # CI lints the PR title and the commits a push adds to master, never a PR's own
-# commits: the squash discards them. vibe-check lints exactly those, and has no
-# title check, so the rule is left to ci.yml.
+# commits: the squash discards them. vibe-check lints exactly those, so the
+# commit-lint-range command below covers the push. The title stays in ci.yml's
+# pr-title job: an edited title must be linted again without a full run.
 commits = "none"
 # Never gated here: actionlint, zizmor, shellcheck, taplo, typos, dependable.
 actions = []
@@ -79,8 +81,10 @@ deps = "none"
 name = "openapi"
 command = ["mise", "run", "gen:openapi"]
 
-# `check:file-length` stays in ci.yml: it needs the base commit as an argument
-# to check that the allow-list only shrinks, and a command here is fixed.
+# --- Commands ---
+# The repository's own gates, as the tasks contributors and the hooks run.
+# Group "cargo" is for one that builds in target/.
+
 [[repo.command]]
 name = "env-docs"
 command = ["mise", "run", "check:env-docs"]
@@ -88,3 +92,48 @@ command = ["mise", "run", "check:env-docs"]
 [[repo.command]]
 name = "compose"
 command = ["mise", "run", "check:compose"]
+
+# Against FILE_LENGTH_BASE, so that the allow-list only shrinks.
+[[repo.command]]
+name = "file-length"
+command = ["mise", "run", "check:file-length"]
+
+[[repo.command]]
+name = "file-length-test"
+command = ["mise", "run", "check:file-length-test"]
+
+[[repo.command]]
+name = "commit-lint-test"
+command = ["mise", "run", "commit-lint:test"]
+
+# Every commit a push added to master: COMMIT_LINT_RANGE.
+[[repo.command]]
+name = "commit-lint-range"
+command = ["mise", "run", "commit-lint:range"]
+
+# Not build:web, whose codegen would empty the client js.typecheck and js.test
+# read at the same time; js.typecheck is the tsc half of that task.
+[[repo.command]]
+name = "web-bundle"
+command = ["mise", "run", "bundle:web"]
+
+[[repo.command]]
+name = "lint-e2e"
+command = ["mise", "run", "lint:e2e"]
+group = "cargo"
+
+[[repo.command]]
+name = "contract"
+command = ["mise", "run", "contract"]
+group = "cargo"
+
+# 80% of lines each; both also write the lcov file CI uploads.
+[[repo.command]]
+name = "coverage-api"
+command = ["mise", "run", "coverage-lcov:api"]
+group = "cargo"
+
+[[repo.command]]
+name = "coverage-core"
+command = ["mise", "run", "coverage-lcov:core"]
+group = "cargo"

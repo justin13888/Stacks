@@ -13,7 +13,7 @@
 #   lint-fix:*      apply lint autofixes
 #   test:*          unit + integration tests
 #   coverage:*      llvm-cov with the 80% line gate (see below)
-#   coverage-lcov:* llvm-cov emitting lcov.info for CI upload
+#   coverage-lcov:* the same gate, also writing coverage-*.lcov, for CI
 #   check:*         read-only repository gates
 #
 # `mise run check` is the full pre-push gate (format-check + lint + typecheck
@@ -87,7 +87,7 @@ description = "Coverage gate: 80% line coverage on api and core"
 depends = ["coverage:api", "coverage:core"]
 
 [tasks.coverage-lcov]
-description = "Emit lcov files (CI uploads these as artifacts)"
+description = "The coverage gate, also writing the lcov files CI uploads"
 depends = ["coverage-lcov:api", "coverage-lcov:core"]
 
 [tasks.check]
@@ -124,8 +124,14 @@ run = "scripts/with-dotenv cargo test --manifest-path api/Cargo.toml"
 [tasks."coverage:api"]
 run = "scripts/with-dotenv cargo llvm-cov --manifest-path api/Cargo.toml --fail-under-lines 80"
 
+# One test run, two reports. The lcov file is not under target/, which CI
+# caches: a run that skipped the tests would upload an older run's report.
 [tasks."coverage-lcov:api"]
-run = "scripts/with-dotenv cargo llvm-cov --manifest-path api/Cargo.toml --lcov --output-path lcov-api.info"
+run = [
+    "scripts/with-dotenv cargo llvm-cov --manifest-path api/Cargo.toml --no-report",
+    "cargo llvm-cov report --manifest-path api/Cargo.toml --lcov --output-path coverage-api.lcov",
+    "cargo llvm-cov report --manifest-path api/Cargo.toml --fail-under-lines 80",
+]
 
 # --- core ---
 
@@ -148,7 +154,11 @@ run = "scripts/with-dotenv cargo test --manifest-path core/Cargo.toml"
 run = "scripts/with-dotenv cargo llvm-cov --manifest-path core/Cargo.toml --fail-under-lines 80"
 
 [tasks."coverage-lcov:core"]
-run = "scripts/with-dotenv cargo llvm-cov --manifest-path core/Cargo.toml --lcov --output-path lcov-core.info"
+run = [
+    "scripts/with-dotenv cargo llvm-cov --manifest-path core/Cargo.toml --no-report",
+    "cargo llvm-cov report --manifest-path core/Cargo.toml --lcov --output-path coverage-core.lcov",
+    "cargo llvm-cov report --manifest-path core/Cargo.toml --fail-under-lines 80",
+]
 
 # Mutation-test stacks-core with cargo-mutants; the report lands in
 # mutants.out/. Set DATABASE_URL as for coverage, or the DB-backed tests skip
@@ -210,6 +220,15 @@ run = "bun run test"
 depends = ["codegen"]
 dir = "web"
 run = "bun run build"
+
+# The bundle alone, for CI's vibe-check job: `codegen` empties web/src/api/
+# before writing it, so running it beside that job's tsc and Vitest would
+# delete the client they read. Needs `mise run codegen` first; the type check
+# `build:web` adds is the job's own.
+[tasks."bundle:web"]
+description = "vite build without codegen or tsc (run codegen first)"
+dir = "web"
+run = "bun run vite build"
 
 # --- browser e2e (e2e/: Playwright against the composed stack, docs/QA.md) ---
 #
@@ -298,7 +317,8 @@ run = "scripts/check-compose"
 # package's threshold and not allow-listed, or an allow-listed file grew
 # (scripts/check-file-length, scripts/file-length-allowlist.txt). With a BASE
 # argument, also fail when the allow-list gained an entry or a raised number
-# relative to that commit; CI passes the pull request's base.
+# relative to that commit; CI passes the pull request's base in
+# FILE_LENGTH_BASE instead.
 [tasks."check:file-length"]
 description = "Fail on a file over its package's length limit (optional BASE commit)"
 run = "scripts/check-file-length"
@@ -383,7 +403,8 @@ run = "lefthook install"
 description = "Lint one commit message file: commit-lint MSG_FILE (needs convco)"
 run = "scripts/commit-lint"
 
-# Check every non-merge commit in BASE..HEAD with the same rule.
+# Check every non-merge commit in BASE..HEAD with the same rule. CI's
+# vibe-check job passes the pushed range in COMMIT_LINT_RANGE instead.
 [tasks."commit-lint:range"]
 description = "Lint every commit in BASE..HEAD: commit-lint:range BASE HEAD"
 run = "scripts/commit-lint-range"

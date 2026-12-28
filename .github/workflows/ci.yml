@@ -18,7 +18,7 @@ on:
 # running and one pending run, and a newer pending run cancels the older one
 # whatever `cancel-in-progress` says; a shared master group would therefore
 # drop a queued push's run, and with it the only lint of that push's commits
-# (`commits` lints `before..sha` of its own push). ci-ok checks this.
+# (`vibe-check` lints `before..sha` of its own push). ci-ok checks this.
 concurrency:
   group: ci-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'edit' || 'full' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -58,61 +58,10 @@ jobs:
           printf '%s (#%s)\n' "$PR_TITLE" "$PR_NUMBER" > "$RUNNER_TEMP/pr-title"
           mise run commit-lint "$RUNNER_TEMP/pr-title"
 
-  # A PR's own commits are not linted: the squash discards them, and a bad
-  # one could only be cleared by rewriting published history. What lands on
-  # master is linted on push instead, so no commit reaches it unchecked.
-  commits:
-    name: Commit messages
-    if: github.event.action != 'edited'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: "github:convco/convco"
-      - name: commit-lint self-test
-        run: mise run commit-lint:test
-      # An all-zero `before` means the branch was just created: no range.
-      - name: Lint every commit pushed to master
-        if: >-
-          github.event_name == 'push' &&
-          github.event.before != '0000000000000000000000000000000000000000'
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.sha }}
-        run: mise run commit-lint:range "$BEFORE_SHA" "$HEAD_SHA"
-
-  # --- File length (scripts/check-file-length) ---
-  # Against the base, so the allow-list can only shrink.
-  file-length:
-    name: File length
-    if: github.event.action != 'edited'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: jdx/mise-action@v5
-        with:
-          install: false
-      - name: check-file-length self-test
-        run: mise run check:file-length-test
-      # The pull request's base, or the previous master head on a push; an
-      # all-zero `before` (a new branch) and a dispatch have no base.
-      - name: Every file is within its package's limit
-        env:
-          BASE_SHA: >-
-            ${{ github.event.pull_request.base.sha ||
-            (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
-        run: mise run check:file-length "$BASE_SHA"
-
   # --- vibe-check (vibe-check.toml) ---
-  # Rust format, lint, tests and cargo-deny; web type check and Vitest; the
-  # browser suite's format, lint and type check; the committed OpenAPI
-  # document; the env-docs and compose gates. What vibe-check cannot yet do as
-  # strictly stays in the jobs below (#168).
+  # Every static check, unit test and coverage gate. The other jobs are what
+  # vibe-check cannot do, or not as strictly: the PR title, the report-only
+  # cargo audit, the composed stack and the ci-ok aggregate.
   vibe-check:
     name: vibe-check
     if: github.event.action != 'edited'
@@ -133,10 +82,25 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      # vibe-check.toml's `[env]` passes it on to the DB-backed tests.
+      # vibe-check.toml's `[env]` passes these three on to its checks.
       DATABASE_URL: postgres://stacks:stacks@localhost:5432/stacks_test
+      # The file-length allow-list may only shrink against this commit: the
+      # pull request's base, or the previous master head on a push. An
+      # all-zero `before` (a new branch) and a dispatch have no base.
+      FILE_LENGTH_BASE: >-
+        ${{ github.event.pull_request.base.sha ||
+        (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
+      # The commits a push added to master, empty on every other event. A PR's
+      # own commits are not linted: the squash discards them, and a bad one
+      # could only be cleared by rewriting published history. An all-zero
+      # `before` means the branch was just created: no range.
+      COMMIT_LINT_RANGE: >-
+        ${{ github.event_name == 'push' &&
+        github.event.before != '0000000000000000000000000000000000000000' &&
+        format('{0}..{1}', github.event.before, github.sha) || '' }}
     steps:
-      # vibe-check computes the merge base itself, so it needs the history.
+      # vibe-check computes the merge base itself, and two of its commands
+      # compare commits, so it needs the history.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -154,114 +118,26 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: 2026.11.14
-          install_args: bun
-      # web's tsc and Vitest read the orval client and route tree, which are
-      # gitignored and generated from the committed web/openapi.json.
+          install_args: "bun github:convco/convco aqua:taiki-e/cargo-llvm-cov"
+      # web's tsc, Vitest and bundle read the orval client and route tree,
+      # which are gitignored and generated from the committed web/openapi.json.
       - name: Install web dependencies
         run: cd web && bun install --frozen-lockfile
       - name: Generate the web client
         run: mise run codegen
-      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
-      # vibe-check builds the whole workspace at once, which turns on the test
-      # features api and core enable (core's `test-support`, tokio's
-      # `test-util`) for tests/e2e too. Built alone the crate has neither, so
-      # this catches a feature it uses without declaring. api and core enable
-      # both for themselves, and the Coverage job builds each alone.
-      - name: Lint tests/e2e on its own
-        run: mise run lint:e2e
-
-  # --- Web ---
-  web:
-    name: Web
-    if: github.event.action != 'edited'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: bun
-      - name: Install dependencies
-        run: cd web && bun install --frozen-lockfile
-      - name: Format check
-        run: mise run format-check:web
-      - name: Lint
-        run: mise run lint:web
-      # The build runs orval over the committed web/openapi.json, so this job
-      # needs no Rust toolchain.
-      - name: Build
-        run: mise run build:web
-
-  # --- OpenAPI contract harness (docs/adr/0002-openapi-31-kynos-orval.md) ---
-  # kynos 3.1 export -> orval 8 client -> strict tsc -> Vitest round trip.
-  contract:
-    name: Contract
-    if: github.event.action != 'edited'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install the toolchain
-        run: |
-          rustup update stable
-          rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: bun
-      - name: Install dependencies
+      # The contract command's packages: vibe-check installs only its scopes'.
+      - name: Install the contract harness's dependencies
         run: cd web/contract && bun install --frozen-lockfile
-      - name: Contract
-        run: mise run contract
-
-  # --- Coverage (Rust) ---
-  coverage:
-    name: Coverage
-    if: github.event.action != 'edited'
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_DB: stacks_test
-          POSTGRES_USER: stacks
-          POSTGRES_PASSWORD: stacks
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      DATABASE_URL: postgres://stacks:stacks@localhost:5432/stacks_test
-    steps:
-      - uses: actions/checkout@v7
-      # rust-toolchain.toml lists llvm-tools-preview among its components.
-      - name: Install the toolchain
-        run: |
-          rustup update stable
-          rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: "aqua:taiki-e/cargo-llvm-cov"
-      # Enforce the 80% line gate (the job's DATABASE_URL runs the DB-backed
-      # tests), then emit lcov for the artifact. Only the `coverage:*`
-      # tasks carry the threshold; the `coverage-lcov:*` ones only report.
-      - name: Coverage gate (api)
-        run: mise run coverage:api
-      - name: Coverage gate (core)
-        run: mise run coverage:core
-      - name: Coverage report (api)
-        run: mise run coverage-lcov:api
-      - name: Coverage report (core)
-        run: mise run coverage-lcov:core
+      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
+      # Absent (a warning) when the coverage results came from vibe-check's
+      # result cache, which replays the verdict and not the files.
       - name: Upload coverage artifacts
         uses: actions/upload-artifact@v7
         with:
           name: coverage-lcov
           path: |
-            lcov-api.info
-            lcov-core.info
+            coverage-api.lcov
+            coverage-core.lcov
 
   # --- Security scanning ---
   audit:
@@ -365,8 +241,7 @@ jobs:
   # The one check the master ruleset requires. It must `need` every other job
   # in this file: add new jobs here too. `skipped` passes because pr-title only
   # runs on pull_request and every other job skips on an edit; anything else
-  # (failure, cancelled) fails. `commits` runs on every other event: the
-  # task self-test always, the range on push.
+  # (failure, cancelled) fails.
   #
   # An edit's run checks only the title, so its ci-ok must not pass on jobs
   # it skipped: it carries forward the verdict of the latest full run of the
@@ -378,7 +253,7 @@ jobs:
     if: always()
     # Room for the edit path's wait on a full run (its bound is 80 minutes).
     timeout-minutes: 90
-    needs: [pr-title, commits, file-length, vibe-check, web, contract, coverage, audit, e2e]
+    needs: [pr-title, vibe-check, audit, e2e]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -432,9 +307,9 @@ jobs:
           deadline=$(( $(date +%s) + 80 * 60 ))
           while :; do
             # The latest run of this workflow on the head that ran the full
-            # set: its Coverage check run did not skip. The run id comes from the
+            # set: its vibe-check run did not skip. The run id comes from the
             # details URL: .../actions/runs/RUN/job/JOB.
-            full="$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/check-runs?check_name=Coverage&per_page=100" \
+            full="$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/check-runs?check_name=vibe-check&per_page=100" \
               --jq '.check_runs[] | select(.conclusion != "skipped") | (try ((.details_url // "") | capture("/actions/runs/(?<id>[0-9]+)/").id) catch empty)' \
               | grep -vx "$THIS_RUN" | sort -n | tail -n 1 || true)"
             if [ -n "$full" ]; then
