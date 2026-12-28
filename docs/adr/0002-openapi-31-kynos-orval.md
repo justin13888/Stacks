@@ -33,7 +33,7 @@ by a change upstream.
   3.2-only constructs (`QUERY`, `itemSchema` streams, SSE) fail to compile.
 - **kynos** from crates.io (0.4 when this was decided, 0.6 now), with
   `openapi31, macros, server, http1, http2, json, multipart, cookie,
-  compression, trace, uuid1, time-jiff02, docs` and default features off (plus `test-util` in tests); the list is
+  compression, trace, uuid1, time-jiff1, docs` and default features off (plus `test-util` in tests); the list is
   the workspace dependency in the root `Cargo.toml`.
 - **orval 8** generating a TanStack Query (`react-query`) client over `fetch`,
   with response envelopes (`includeHttpResponseReturnType`) so every
