@@ -18,6 +18,11 @@
 #   head), no entry may be added, no entry or threshold raised, and no
 #   threshold removed relative to BASE.
 #
+# BASE is the argument or, without one, FILE_LENGTH_BASE: a vibe-check command
+# has fixed arguments, so CI's job passes the base in the environment. Empty
+# means there is no base. Under CI an unset variable fails, since it would
+# otherwise drop the comparison unnoticed.
+#
 # A file's length is its line count, as an editor's gutter shows it.
 # Generated files are not hand-written and are skipped: lockfiles, and
 # web/openapi.json, which `mise run check:openapi` keeps equal to the router's
@@ -28,7 +33,15 @@
 set -euo pipefail
 
 allowlist="scripts/file-length-allowlist.txt"
-base="${1:-}"
+if [ "$#" -eq 0 ] && [ -n "${CI:-}" ] && [ -z "${FILE_LENGTH_BASE+set}" ]; then
+    echo "FILE_LENGTH_BASE is not set: CI must name the base commit (empty for none)" >&2
+    exit 2
+fi
+base="${1-${FILE_LENGTH_BASE-}}"
+if [ -n "$base" ] && ! git rev-parse --verify --quiet "$base^{commit}" > /dev/null; then
+    echo "$base is not a commit in this clone, so the allow-list cannot be compared with it" >&2
+    exit 2
+fi
 
 is_generated() {
     case "$1" in

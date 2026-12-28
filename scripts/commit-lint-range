@@ -3,17 +3,33 @@
 # scripts/commit-lint.
 #
 # Usage: scripts/commit-lint-range BASE HEAD (`mise run commit-lint:range`).
+#
+# Without arguments the range is COMMIT_LINT_RANGE, as BASE..HEAD: a vibe-check
+# command has fixed arguments, so CI's job passes the pushed range in the
+# environment. It is empty when nothing was pushed (a pull request or a
+# dispatch); unset is an error, so a dropped variable cannot skip the lint.
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-    echo "usage: $0 BASE HEAD" >&2
+if [ "$#" -eq 2 ]; then
+    range="$1..$2"
+elif [ "$#" -eq 0 ] && [ -n "${COMMIT_LINT_RANGE+set}" ]; then
+    range="$COMMIT_LINT_RANGE"
+else
+    echo "usage: $0 BASE HEAD, or set COMMIT_LINT_RANGE to BASE..HEAD" >&2
     exit 2
+fi
+if [ -z "$range" ]; then
+    echo "commit-lint-range: no pushed commits to lint"
+    exit 0
 fi
 lint="$(dirname "$0")/commit-lint"
 status=0
 msg="$(mktemp)"
 trap 'rm -f "$msg"' EXIT
-for sha in $(git rev-list --no-merges --reverse "$1..$2"); do
+# Assigned first, so that a range git cannot resolve fails instead of linting
+# nothing.
+shas="$(git rev-list --no-merges --reverse "$range")"
+for sha in $shas; do
     git log -1 --format=%B "$sha" > "$msg"
     if ! "$lint" "$msg"; then
         echo "  in commit $(git log -1 --format='%h %s' "$sha")" >&2

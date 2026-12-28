@@ -2,8 +2,8 @@
 
 - Status: accepted
 - Date: 2026-10-29
-- Amended: 2026-12-27 (#168: CI's `vibe-check` job runs some checks with its
-  own commands)
+- Amended: 2026-12-27 (#168: CI's `vibe-check` job runs every check it can,
+  some with its own commands)
 
 ## Context
 
@@ -32,12 +32,16 @@ source of truth for every command and the tools they need:
   tools it needs (`install_args`) and sets `MISE_TASK_RUN_AUTO_INSTALL=false`,
   so `mise run` never fetches the rest. Steps call `mise run <task>`, as the
   hooks in `lefthook.yml` do, with the exception below.
-- **vibe-check runs its own commands.** The action in CI's `vibe-check` job
-  runs the checks [`vibe-check.toml`](../../vibe-check.toml) lists, with the
-  tool versions vibe-check pins, instead of the tasks they replace. A check
-  moves there only when it blocks on everything its task blocks on. The tasks
-  remain what contributors and the hooks run, so a change to one of them may
-  need the same change in `vibe-check.toml`.
+- **vibe-check runs CI's checks.** The action in CI's `vibe-check` job runs
+  the checks [`vibe-check.toml`](../../vibe-check.toml) lists. Where it has a
+  check of its own it uses that, with the tool versions it pins or the
+  project's lockfile does, instead of the task; the tasks remain what
+  contributors and the hooks run, so a change to one of them may need the same
+  change there. Every other gate is a `[[repo.command]]` that calls its task. A
+  check moves there only when it blocks on everything its task blocks on.
+  Outside it stay the PR title (linted again on an edit, without a full run),
+  `cargo audit` (reports without failing), the composed stack, and the `ci-ok`
+  aggregate.
 - **Bash lives in `scripts/`.** mise renders inline `run` strings as Tera
   templates, so bash syntax such as `${#x}` cannot appear there. A task
   whose body needs more than a short POSIX command calls a script, as the

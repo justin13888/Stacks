@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Self-test for scripts/commit-lint: messages it must accept and reject.
+# Self-test for scripts/commit-lint, messages it must accept and reject, and
+# for scripts/commit-lint-range, the ways it is told which commits to lint.
 #
 # Run from the repository root (`mise run commit-lint:test` does).
 set -uo pipefail
 
 lint="$(dirname "$0")/commit-lint"
+lint_range="$PWD/scripts/commit-lint-range"
 msg="$(mktemp)"
-trap 'rm -f "$msg"' EXIT
+repo="$(mktemp -d)"
+trap 'rm -rf "$msg" "$repo"' EXIT
 failed=0
 expect() {
     printf '%b\n' "$2" > "$msg"
@@ -29,5 +32,33 @@ expect reject 'wip: x'
 expect reject 'feat(API): x'
 expect reject 'feat: x.'
 expect reject "feat: $(printf 'a%.0s' $(seq 1 70))"
+
+# A scratch repository with one good commit and one bad one after its root.
+cp .versionrc "$repo/"
+cd "$repo" || exit 1
+git init -q
+git config user.email test@example.invalid
+git config user.name test
+git add -A
+git commit -q -m 'chore: root'
+git commit -q --allow-empty -m 'fix: good'
+git commit -q --allow-empty -m 'bad'
+# expect_range WANT CASE COMMAND...: whether the command must pass.
+expect_range() {
+    local want="$1" case="$2" got
+    shift 2
+    if "$@" > /dev/null 2>&1; then got=accept; else got=reject; fi
+    if [ "$got" != "$want" ]; then
+        echo "FAIL: expected $want, got $got: $case" >&2
+        failed=1
+    fi
+}
+expect_range accept 'range of a good commit' "$lint_range" HEAD~2 HEAD~1
+expect_range reject 'range with a bad commit' "$lint_range" HEAD~2 HEAD
+expect_range accept 'good range in the environment' env COMMIT_LINT_RANGE=HEAD~2..HEAD~1 "$lint_range"
+expect_range reject 'bad range in the environment' env COMMIT_LINT_RANGE=HEAD~2..HEAD "$lint_range"
+expect_range accept 'nothing pushed' env COMMIT_LINT_RANGE= "$lint_range"
+expect_range reject 'range that does not resolve' env COMMIT_LINT_RANGE=missing..HEAD "$lint_range"
+expect_range reject 'no range at all' env -u COMMIT_LINT_RANGE "$lint_range"
 if [ "$failed" -ne 0 ]; then exit 1; fi
 echo "commit-lint: all cases behave as expected"

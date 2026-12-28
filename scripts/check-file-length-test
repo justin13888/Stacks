@@ -7,6 +7,8 @@
 set -uo pipefail
 
 script="$PWD/scripts/check-file-length"
+# The caller's base is not a commit of the scratch repository.
+export FILE_LENGTH_BASE=
 repo="$(mktemp -d)"
 trap 'rm -rf "$repo"' EXIT
 cd "$repo"
@@ -22,18 +24,22 @@ git add -A
 git commit -q -m base
 failed=0
 # expect WANT BASE_ARG MESSAGE SETUP: WANT is pass or a fragment of the
-# failure message; BASE_ARG is "base" to compare with the commit above.
+# failure message; BASE_ARG is "base" to compare with the commit above, "env"
+# to name that commit in FILE_LENGTH_BASE instead, "unset" to run as CI
+# without the variable, or "missing" to name a commit that does not exist.
 expect() {
     local want="$1" against="$2" case="$3" setup="$4" out got
     git reset -q --hard
     git clean -qfd
     eval "$setup"
     git add -A
-    if [ "$against" = base ]; then
-        out="$("$script" HEAD 2>&1)"
-    else
-        out="$("$script" 2>&1)"
-    fi
+    case "$against" in
+    base) out="$("$script" HEAD 2>&1)" ;;
+    env) out="$(FILE_LENGTH_BASE=HEAD "$script" 2>&1)" ;;
+    unset) out="$(unset FILE_LENGTH_BASE; CI=true "$script" 2>&1)" ;;
+    missing) out="$(FILE_LENGTH_BASE=0123456789 "$script" 2>&1)" ;;
+    *) out="$("$script" 2>&1)" ;;
+    esac
     if [ $? -eq 0 ]; then got=pass; else got=fail; fi
     if [ "$want" = pass ]; then
         [ "$got" = pass ] && return
@@ -58,5 +64,9 @@ expect 'was added'  base 'entry added'                 "lines pkg/new.txt 4; ech
 expect 'rose from 5 to 6' base 'entry raised'          "lines pkg/big.txt 6; sed -i 's/^pkg.big.txt 5$/pkg\/big.txt 6/' $a"
 expect 'rose from 3 to 4' base 'threshold raised'      "sed -i 's/^threshold pkg 3$/threshold pkg 4/' $a"
 expect 'was removed' base 'threshold removed'          "printf '# caps\n' > $a"
+expect pass        env  'unchanged tree, base in the environment' ':'
+expect 'was added'  env  'entry added, base in the environment' "lines pkg/new.txt 4; echo 'pkg/new.txt 4' >> $a"
+expect 'is not set' unset 'CI without FILE_LENGTH_BASE' ':'
+expect 'is not a commit' missing 'base that is not in the clone' ':'
 if [ "$failed" -ne 0 ]; then exit 1; fi
 echo "check-file-length: all cases behave as expected"

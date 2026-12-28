@@ -57,8 +57,8 @@ Router/Query stack with an orval-generated typed client.
   per-package file-length gate (`scripts/check-file-length`), the latest
   stable toolchain via `rust-toolchain.toml` (`rust-version` is only a floor).
   In CI, [vibe-check](https://github.com/getkono/vibe-check) 0.2, configured
-  by `vibe-check.toml`, runs the checks it covers at least as strictly as the
-  tasks do.
+  by `vibe-check.toml`, runs every check except the PR title, the report-only
+  cargo audit and the composed stack.
 - **No CLI.** Earlier scaffolding had one; it was dropped. Operator surface
   is the admin API.
 
@@ -217,7 +217,7 @@ because `CHANGELOG.md` and the version number are generated from them.
 `mise run commit-lint` is the rule (convco, configured by [`.versionrc`](.versionrc));
 the `commit-msg` hook runs it on every commit, CI runs it on the PR title,
 and on every push to `master` CI runs it on each pushed commit
-(`mise run commit-lint:range BEFORE SHA`).
+(`mise run commit-lint:range`, in the `vibe-check` job).
 
 - **Format.** `type(scope)!: subject`. A branch commit may add a body after
   a blank line, but only the PR title reaches `master` (see below).
@@ -297,14 +297,16 @@ and on every push to `master` CI runs it on each pushed commit
 
 [`mise.toml`](mise.toml) is the single source of truth for every command
 and the tools they need — CI (`.github/workflows/`) and `lefthook.yml` both
-call into the same tasks. The one exception is CI's `vibe-check` job: it runs
-the checks `vibe-check.toml` lists (Rust format, lint, tests and cargo-deny,
-the web type check and Vitest, the browser suite's static checks, the OpenAPI,
-env-docs and compose gates) with its own commands, so a change to one of those
-tasks may need the same change there. A check moves into that job only when it
-blocks on everything its task blocks on; `mise run lint:e2e` stays as a step of
-the job, because a workspace-wide build hides a feature `tests/e2e` forgot to
-declare. `mise install` provides the tools (bun, lefthook, convco,
+call into the same tasks. The one exception is CI's `vibe-check` job, which
+runs what `vibe-check.toml` lists. It has commands of its own for Rust format,
+lint, tests and cargo-deny, for the format, lint and type check of `web/` and
+`e2e/`, and for Vitest, so a change to one of those tasks may need the same
+change there. Its `[[repo.command]]` entries run tasks: file length, commit lint,
+env-docs, compose, the web bundle, `lint:e2e` (a workspace-wide build hides a
+feature `tests/e2e` forgot to declare), the contract harness and coverage. A
+new gate goes there, not in a new CI job, when it blocks on everything its task
+blocks on. A command has fixed arguments: a value from the CI event reaches it
+through `[env] pass`. `mise install` provides the tools (bun, lefthook, convco,
 cargo-llvm-cov, cargo-deny, cargo-audit, cargo-mutants; Rust comes from
 `rust-toolchain.toml`). Run `mise tasks` to see them all; don't inline
 cargo / bun / biome commands in hooks, CI, or new docs — add or extend a
@@ -313,9 +315,9 @@ task instead. A task whose script needs bash syntax calls a file in
 
 ```bash
 mise run check                        # full gate: format-check + lint + typecheck + test + contract + check:openapi + check:env-docs + check:compose + check:file-length (mirrors CI / pre-push)
-mise run lint                         # clippy -D warnings + biome lint (read-only)
+mise run lint                         # clippy -D warnings + biome lint rules and import order (read-only)
 mise run format                       # write cargo fmt + biome format fixes
-mise run lint-fix                     # apply clippy --fix + biome lint --fix
+mise run lint-fix                     # apply clippy --fix + biome lint and import-order fixes
 mise run test                         # cargo test (api + core + e2e; DB tests need DATABASE_URL) + Vitest (web)
 mise run commit-lint MSG_FILE         # one commit message (needs convco)
 mise run commit-lint:range BASE HEAD  # every commit in BASE..HEAD

@@ -11,8 +11,8 @@
     "check": "tsc --noEmit",
     "format": "biome format .",
     "format:fix": "biome format --write .",
-    "lint": "biome lint .",
-    "lint:fix": "biome lint --fix .",
+    "lint": "biome check --formatter-enabled=false .",
+    "lint:fix": "biome check --formatter-enabled=false --write .",
     "codegen": "orval && bun run scripts/generate-routes.ts"
   },
   "dependencies": {

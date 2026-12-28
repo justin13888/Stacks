@@ -57,7 +57,7 @@ in CI permanently, so a kynos or orval upgrade that regresses any shape fails
 | Generate the orval 8 client | `web/contract/orval.config.ts` | `bun run generate` |
 | Strict `tsc` over client and type assertions | `web/contract/test/types.ts` | `bun run typecheck` |
 | Vitest round trip against the served harness | `web/contract/test/round-trip.contract.ts` | `bun run test` |
-| All of the above, in order | | `mise run contract` (part of `mise run check`; CI job `contract`) |
+| All of the above, in order | | `mise run contract` (part of `mise run check`; CI's `vibe-check` job) |
 
 The TestClient suite drives every operation and ends with
 `assert_conformance()` and `assert_declared_responses_covered()`: nothing the
