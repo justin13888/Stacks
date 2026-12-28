@@ -878,7 +878,7 @@
       "description": "A title, by the external ids that name it.",
       "properties": {
         "id": {
-          "description": "The title's catalog id where the backup was taken; entries, list\nitems and blocklist rows refer to it.",
+          "description": "The title's catalog id where the backup was taken; entries, list\nitems, blocklist rows, choices and resume positions refer to it.",
           "format": "uuid",
           "type": "string"
         },
@@ -964,7 +964,7 @@
     },
     "format_version": {
       "const": 6,
-      "description": "The format version; this document describes version 5. A reader\nrefuses a newer version and upgrades an older one.",
+      "description": "The format version; this document describes version 6. A reader\nrefuses a newer version and upgrades an older one.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
@@ -1006,7 +1006,7 @@
       "type": "array"
     },
     "titles": {
-      "description": "Every title any entry, list item, blocklist row or choice refers to.",
+      "description": "Every title any entry, list item, blocklist row, choice or resume\nposition refers to.",
       "items": {
         "$ref": "#/$defs/Title"
       },

@@ -39,7 +39,7 @@ pub struct Backup {
     /// Always `stacks-backup`.
     #[schemars(extend("const" = FORMAT))]
     pub format: String,
-    /// The format version; this document describes version 5. A reader
+    /// The format version; this document describes version 6. A reader
     /// refuses a newer version and upgrades an older one.
     #[schemars(extend("const" = FORMAT_VERSION))]
     pub format_version: u32,
@@ -51,7 +51,8 @@ pub struct Backup {
     pub user: Option<Profile>,
     /// The user's preferences, as stored (`users.settings`).
     pub settings: serde_json::Map<String, serde_json::Value>,
-    /// Every title any entry, list item, blocklist row or choice refers to.
+    /// Every title any entry, list item, blocklist row, choice or resume
+    /// position refers to.
     pub titles: Vec<Title>,
     /// Library entries, soft-deleted ones included.
     pub entries: Vec<Entry>,
@@ -86,7 +87,7 @@ pub struct Profile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Title {
     /// The title's catalog id where the backup was taken; entries, list
-    /// items and blocklist rows refer to it.
+    /// items, blocklist rows, choices and resume positions refer to it.
     pub id: Uuid,
     /// The title's name when the backup was taken, so the document reads
     /// without a catalog. A restore re-fetches everything else.
