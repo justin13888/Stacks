@@ -1,11 +1,12 @@
 import type { User } from "@/api/schemas";
 import { PageHeader } from "@/components/layout/page";
+import { ConnectionsSection } from "@/features/connections/connections-section";
 import { NotificationsSection } from "./notifications";
 import { ProfileForm } from "./profile-form";
 import { SessionsSection } from "./sessions";
 import { SettingsNav } from "./settings-nav";
 
-/** `/settings`: the account, its sessions and notifications. */
+/** `/settings`: the account, its sessions, notifications and connections. */
 export function SettingsPage({ user }: { user: User }) {
   return (
     <>
@@ -18,6 +19,7 @@ export function SettingsPage({ user }: { user: User }) {
         <ProfileForm key={user.id} user={user} />
         <SessionsSection />
         <NotificationsSection />
+        <ConnectionsSection />
       </div>
     </>
   );

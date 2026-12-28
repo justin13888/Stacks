@@ -17,6 +17,10 @@ Settings → Backup & export downloads one. The operation is `exportBackup`
 A backup holds no credentials. Keep it private all the same: it is
 everything the account watched, with its notes.
 
+It leaves out the account's links with Beam servers. A link is a credential
+between two servers, and only the two that made it can use it. After restoring
+on another server, connect the accounts again, from Beam.
+
 ## The document
 
 ```jsonc

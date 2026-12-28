@@ -28,11 +28,15 @@ use kynos::response::{IntoResponse, Responses};
 use kynos::router::operation::OperationCx;
 use kynos::schema::registry::Registry;
 use kynos::security::SecurityScheme as _;
+use sea_orm::DatabaseConnection;
+use stacks_core::links::pairing::ConfirmError;
+use stacks_core::links::{LinkRefusal, Links};
 use stacks_core::peers::Peers;
-use stacks_link::wire::EndLink;
+use stacks_link::wire::{ConfirmPairing, EndLink, problems};
 use stacks_link::{PendingRequest, PublicKeyDocument};
 
 use crate::app::App;
+use crate::problem::Internal;
 use crate::security::{PeerSignature, SignedPeer, refuse};
 
 /// The largest body a peer operation reads: a batch of 100 events needs well
@@ -244,18 +248,83 @@ async fn get_link_key(
 
 /// End a link between two accounts, because the Beam server ended its side.
 ///
-/// Succeeds for a link that was already ended or never existed. No link can be
-/// made yet, so that is every one.
+/// Succeeds for a link that was already ended or never existed, or that is
+/// another server's, which stays as it is.
 #[kynos::post("/peer/links/end", operation_id = "endPeerLink")]
 async fn end_peer_link(
     Auth(_head): SignedPeer,
+    Inject(db): Inject<DatabaseConnection>,
+    Inject(peers): Inject<Arc<Peers>>,
     Signed {
         peer,
         body: Json(ended),
     }: Signed<Json<EndLink>>,
-) -> NoContent {
-    tracing::info!(%peer, link = %ended.link, "a Beam server ended a link there is none of");
-    NoContent
+) -> Result<NoContent, Internal> {
+    Links::new(db, peers).end_by_peer(&peer, ended.link).await?;
+    Ok(NoContent)
+}
+
+/// Why a Beam server may not use a link. The types are the protocol's.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = problems::BASE)]
+pub enum LinkRefused {
+    /// The link was ended, never existed or belongs to another server. The
+    /// caller ends its own side.
+    #[error("the link was ended")]
+    #[problem(status = 410, title = "Link ended")]
+    LinkEnded,
+    /// The link's account is deactivated. The caller tries again later.
+    #[error("the link's account is disabled")]
+    #[problem(status = 403, title = "Link suspended")]
+    LinkSuspended,
+}
+
+/// What completing a pairing can fail with.
+#[derive(Debug, thiserror::Error, ApiError)]
+#[problem(base = problems::BASE)]
+pub enum ConfirmPairingError {
+    /// The confirmation is unknown, expired or used.
+    #[error("the confirmation is unknown, expired or used")]
+    #[problem(status = 404, title = "Pairing refused")]
+    PairingRefused,
+    #[error(transparent)]
+    #[problem(transparent)]
+    Link(#[from] LinkRefused),
+    #[error(transparent)]
+    #[problem(transparent)]
+    Internal(#[from] Internal),
+}
+
+impl From<ConfirmError> for ConfirmPairingError {
+    fn from(e: ConfirmError) -> Self {
+        match e {
+            ConfirmError::Refused => Self::PairingRefused,
+            ConfirmError::Link(LinkRefusal::Ended) => LinkRefused::LinkEnded.into(),
+            ConfirmError::Link(LinkRefusal::Suspended) => LinkRefused::LinkSuspended.into(),
+            ConfirmError::Link(LinkRefusal::Db(e)) | ConfirmError::Db(e) => Internal::log(e).into(),
+        }
+    }
+}
+
+/// Complete a pairing, because the browser session that began it came back to
+/// the Beam server with this confirmation.
+///
+/// The link starts now. Repeating the call succeeds while the link stands and
+/// the confirmation has not expired.
+#[kynos::post("/peer/pairings/confirm", operation_id = "confirmPeerPairing")]
+async fn confirm_peer_pairing(
+    Auth(_head): SignedPeer,
+    Inject(db): Inject<DatabaseConnection>,
+    Inject(peers): Inject<Arc<Peers>>,
+    Signed {
+        peer,
+        body: Json(pairing),
+    }: Signed<Json<ConfirmPairing>>,
+) -> Result<NoContent, ConfirmPairingError> {
+    Links::new(db, peers)
+        .confirm(&peer, pairing.link, &pairing.confirmation)
+        .await?;
+    Ok(NoContent)
 }
 
 /// The public key, which is asked for unsigned.
@@ -270,5 +339,5 @@ pub(crate) fn group() -> Group<App, Propagate, Cons<Signatures, ()>> {
     Group::new("/")
         .tag::<PeerOperations>()
         .intercept(Signatures)
-        .mount(kynos::routes![end_peer_link])
+        .mount(kynos::routes![confirm_peer_pairing, end_peer_link])
 }

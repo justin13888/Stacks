@@ -7,6 +7,8 @@
 //! - A metadata refresh that announces a new episode while a purge is in
 //!   flight queues no notification naming the purged user, whichever of the
 //!   two reaches the user's row first.
+//! - A Beam server's confirmation of a pairing that waits for the purge makes
+//!   no link.
 
 mod common;
 
@@ -20,6 +22,8 @@ use stacks_core::entity::user;
 use stacks_core::jobs::JobContext;
 use stacks_core::jobs::handlers::metadata_refresh::{self, MetadataRefreshPayload};
 use stacks_core::library::{EntryPatch, LibraryService};
+use stacks_core::links::Links;
+use stacks_core::links::pairing::ConfirmError;
 use stacks_core::media::catalog::MediaSnapshot;
 use stacks_core::media::models::{
     EpisodeInfo, Freshness, MediaDetails, MediaWithUserState, SeasonInfo,
@@ -117,6 +121,50 @@ async fn a_reactivation_in_flight_during_the_purge_refuses_it() {
         .unwrap()
         .expect("the reactivated account survives");
     assert!(after.deactivated_at.is_none());
+}
+
+#[tokio::test]
+async fn a_pairing_confirmed_during_the_purge_makes_no_link() {
+    let t = test_db!();
+    let admin = common::user(&t.db).await;
+    let target = deactivated(&t.db).await;
+    let confirmation = stacks_link::Token::generate().unwrap();
+    let link = Uuid::now_v7();
+    t.db.execute_unprepared(&format!(
+        "INSERT INTO beam_pairings (id, user_id, peer, code_hash, confirmation_hash, \
+             beam_account_id, beam_account_name, expires_at) \
+         VALUES ('{link}', '{}', 'Den', repeat('a', 64), '{}', '7', 'ada', \
+             now() + interval '1 minute')",
+        target.id,
+        hex(&confirmation.hash()),
+    ))
+    .await
+    .unwrap();
+    let other = t.second_pool().await;
+    let hold = other.begin().await.unwrap();
+    hold.execute_unprepared("SELECT 1 FROM beam_pairings FOR UPDATE")
+        .await
+        .unwrap();
+    let db = t.db.clone();
+    let (actor, id) = (admin.id, target.id);
+    let purging = tokio::spawn(async move { purge(&db, actor, confirm(id)).await });
+    until_blocked(&other, 1, "the purge never reached the held pairing").await;
+    let links = Links::new(t.db.clone(), Arc::default());
+    let confirming = tokio::spawn(async move { links.confirm("Den", link, &confirmation).await });
+    until_blocked(&other, 2, "the confirmation never waited on the purge").await;
+    hold.rollback().await.unwrap();
+
+    purging.await.unwrap().unwrap();
+    let confirmed = confirming.await.unwrap();
+    assert!(
+        matches!(confirmed, Err(ConfirmError::Refused)),
+        "{confirmed:?}"
+    );
+    assert_eq!(common::count(&t.db, "beam_links").await, 0);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // ------------------------------------------- a refresh racing the purge

@@ -237,6 +237,7 @@ impl JobRunner {
             match job.job_type {
                 JobType::Import => dispatch_import(&self.ctx, payload).await,
                 JobType::MetadataRefresh => dispatch_metadata_refresh(&self.ctx, payload).await,
+                JobType::LinkEnd => dispatch_link_end(&self.ctx, payload).await,
             }
         };
         let outcome = tokio::select! {
@@ -313,6 +314,12 @@ async fn dispatch_import(ctx: &JobContext, payload: serde_json::Value) -> Result
     let p: handlers::import::ImportPayload = serde_json::from_value(payload)
         .map_err(|e| JobError::ExecutionFailed(format!("import payload: {e}")))?;
     handlers::import::handle(ctx, p).await
+}
+
+async fn dispatch_link_end(ctx: &JobContext, payload: serde_json::Value) -> Result<(), JobError> {
+    let p: handlers::link_end::LinkEndPayload = serde_json::from_value(payload)
+        .map_err(|e| JobError::ExecutionFailed(format!("link_end payload: {e}")))?;
+    handlers::link_end::handle(ctx, p).await
 }
 
 async fn dispatch_metadata_refresh(

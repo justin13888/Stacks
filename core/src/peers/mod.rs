@@ -12,7 +12,7 @@ mod check;
 pub mod nonces;
 pub mod status;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -22,7 +22,9 @@ use sea_orm::DatabaseConnection;
 use stacks_link::client::{AddressError, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
 use stacks_link::signature::RequestHead;
 use stacks_link::verify::PendingRequest;
-use stacks_link::{Fingerprint, PeerAddress, PublicKey, SecretKey, Verifier, VerifyError};
+use stacks_link::{
+    BeamServer, Client, Fingerprint, PeerAddress, PublicKey, SecretKey, Verifier, VerifyError,
+};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -43,7 +45,7 @@ const MAX_NAME: usize = 100;
 /// This server's link key and the peers it accepts.
 #[derive(Default)]
 pub struct Peers {
-    key: Option<SecretKey>,
+    key: Option<Arc<SecretKey>>,
     servers: Vec<BeamPeer>,
 }
 
@@ -54,6 +56,7 @@ pub struct BeamPeer {
     server_address: PeerAddress,
     fingerprint: Fingerprint,
     http: reqwest::Client,
+    client: Client<BeamServer>,
     /// Fetched from the peer, and only ever the one the fingerprint names.
     key: OnceLock<PublicKey>,
     last_check: Mutex<LastCheck>,
@@ -131,7 +134,11 @@ impl From<VerifyError> for Refusal {
 }
 
 impl BeamPeer {
-    fn new(config: &BeamServerConfig, http: &reqwest::Client) -> Result<Self, String> {
+    fn new(
+        config: &BeamServerConfig,
+        own: &Arc<SecretKey>,
+        http: &reqwest::Client,
+    ) -> Result<Self, String> {
         let address = |text: &str| {
             let parsed = if config.allow_http {
                 PeerAddress::allowing_http(text)
@@ -163,16 +170,20 @@ impl BeamPeer {
             Some(text) => address(text).map_err(|e| format!("`server_address`: {e}"))?,
             None => public.clone(),
         };
+        let fingerprint = config
+            .fingerprint
+            .trim()
+            .parse()
+            .map_err(|e| format!("`fingerprint`: {e}"))?;
+        let client = Client::new(own.clone(), server_address.clone(), fingerprint)
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             name: name.to_owned(),
             address: public,
             server_address,
-            fingerprint: config
-                .fingerprint
-                .trim()
-                .parse()
-                .map_err(|e| format!("`fingerprint`: {e}"))?,
+            fingerprint,
             http: http.clone(),
+            client,
             key: OnceLock::new(),
             last_check: Mutex::default(),
         })
@@ -195,6 +206,11 @@ impl BeamPeer {
 
     pub fn fingerprint(&self) -> Fingerprint {
         self.fingerprint
+    }
+
+    /// Calls its operations, signed with this server's key.
+    pub fn client(&self) -> &Client<BeamServer> {
+        &self.client
     }
 
     /// What this one and `other` both claim, if anything.
@@ -225,7 +241,8 @@ impl Peers {
             .as_deref()
             .map(SecretKey::from_encoded)
             .transpose()
-            .map_err(|e| format!("WW_LINK_KEY: {e}"))?;
+            .map_err(|e| format!("WW_LINK_KEY: {e}"))?
+            .map(Arc::new);
         if config.beam_servers.is_empty() {
             return Ok(Self {
                 key,
@@ -252,7 +269,7 @@ impl Peers {
                 return Err(format!("Beam server {}: `name` is missing", index + 1));
             }
             let named = |e: String| format!("Beam server {:?}: {e}", entry.name.trim());
-            let server = BeamPeer::new(entry, &http).map_err(named)?;
+            let server = BeamPeer::new(entry, own, &http).map_err(named)?;
             if server.fingerprint == own.fingerprint() {
                 return Err(named(
                     "`fingerprint` is this server's own, not the Beam server's".to_owned(),
@@ -273,7 +290,7 @@ impl Peers {
 
     /// This server's own public key, when it has one.
     pub fn public_key(&self) -> Option<&PublicKey> {
-        self.key.as_ref().map(SecretKey::public_key)
+        self.key.as_deref().map(SecretKey::public_key)
     }
 
     /// The configured Beam servers, in the administrator's order.
@@ -281,7 +298,13 @@ impl Peers {
         &self.servers
     }
 
-    fn find(&self, fingerprint: &Fingerprint) -> Option<&BeamPeer> {
+    /// The Beam server the administrator gave this name.
+    pub fn named(&self, name: &str) -> Option<&BeamPeer> {
+        self.servers.iter().find(|s| s.name == name)
+    }
+
+    /// The Beam server whose key has this fingerprint.
+    pub fn find(&self, fingerprint: &Fingerprint) -> Option<&BeamPeer> {
         self.servers.iter().find(|s| s.fingerprint == *fingerprint)
     }
 

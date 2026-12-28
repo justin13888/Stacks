@@ -9,13 +9,14 @@
 //! must repeat the account's id. An administrator cannot purge themselves.
 
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QuerySelect, Statement,
-    TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QuerySelect,
+    Statement, TransactionTrait,
 };
 use uuid::Uuid;
 
 use super::UserError;
-use crate::entity::user;
+use crate::entity::{beam_link, user};
+use crate::links;
 
 /// What the caller must restate to purge an account.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +48,8 @@ const PURGE_STATEMENTS: &[&str] = &[
     "DELETE FROM jobs WHERE payload->>'import_id' IN (SELECT id::text FROM imports WHERE user_id = $1)",
     "DELETE FROM import_items WHERE import_id IN (SELECT id FROM imports WHERE user_id = $1)",
     "DELETE FROM imports WHERE user_id = $1",
+    "DELETE FROM beam_pairings WHERE user_id = $1",
+    "DELETE FROM beam_links WHERE user_id = $1",
     "DELETE FROM sessions WHERE user_id = $1",
     "DELETE FROM users WHERE id = $1",
 ];
@@ -55,7 +58,8 @@ const PURGE_STATEMENTS: &[&str] = &[
 /// `actor_id`'s authority, in one transaction.
 ///
 /// The account's row is locked first, so it cannot be reactivated between
-/// the checks and the deletes. The audit line names the two accounts by id
+/// the checks and the deletes. Its links end, and their Beam servers are told
+/// by jobs that outlive it. The audit line names the two accounts by id
 /// only.
 pub async fn purge(
     db: &DatabaseConnection,
@@ -79,6 +83,7 @@ pub async fn purge(
     }
     txn.execute_unprepared("SET LOCAL stacks.allow_purge = 'on'")
         .await?;
+    links::end_and_tell(&txn, beam_link::Column::UserId.eq(user.id)).await?;
     for sql in PURGE_STATEMENTS {
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,

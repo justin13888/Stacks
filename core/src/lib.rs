@@ -6,6 +6,7 @@ pub mod entity;
 pub mod import_export;
 pub mod jobs;
 pub mod library;
+pub mod links;
 pub mod lists;
 pub mod media;
 pub mod notifications;

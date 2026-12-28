@@ -92,7 +92,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
 
 /// Give a user the rows the services above don't: credentials, an import
 /// with an item and its queued job, a notification switch, a delivered
-/// notification, and the Matrix room it went to.
+/// notification, the Matrix room it went to, and a link with a Beam server.
 async fn credentials_and_ops(db: &sea_orm::DatabaseConnection, user_id: uuid::Uuid) {
     use sea_orm::ConnectionTrait;
     // Unique per user, and the 64 hex digits the hash column requires.
@@ -108,6 +108,10 @@ async fn credentials_and_ops(db: &sea_orm::DatabaseConnection, user_id: uuid::Uu
          SELECT 'import', jsonb_build_object('import_id', import_id) FROM item;
          INSERT INTO notification_preferences (user_id, event_type, enabled) \
          VALUES ('{user_id}', 'new_episode', true);
+         INSERT INTO beam_links (user_id, peer, beam_account_id, beam_account_name) \
+         VALUES ('{user_id}', 'Den', '{user_id}', 'ada');
+         INSERT INTO beam_pairings (user_id, peer, code_hash, expires_at) \
+         VALUES ('{user_id}', 'Den', '{hash}', now());
          INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) \
          VALUES ('{user_id}', '@bot:x', '@u:x');
          WITH b AS (INSERT INTO notification_batches \

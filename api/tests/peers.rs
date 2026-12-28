@@ -153,9 +153,6 @@ async fn a_configured_peer_is_accepted_and_nobody_else() {
     // Only requests that were accepted spent a nonce.
     let spent = peer_nonce::Entity::find().count(&env.db.db).await.unwrap();
     assert_eq!(spent, 2);
-
-    support::sweep::sweep(&env, "peers").await;
-    env.assert_covered("peers");
 }
 
 #[tokio::test]

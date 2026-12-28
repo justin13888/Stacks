@@ -312,7 +312,8 @@ pub async fn sweep(env: &Env, tag: &str) {
                 .await
                 .assert_status(StatusCode::UNAUTHORIZED);
         }
-        if declares("403") {
+        // A signed request is refused before its link can be.
+        if declares("403") && !op.signed {
             let response = if op.session {
                 anonymous(&client, op)
                     .session(cast.refused(op))

@@ -26,6 +26,7 @@ const PAGE = 50;
 export const JOB_TYPE_LABELS: Record<JobType, string> = {
   import: "Import",
   metadata_refresh: "Metadata refresh",
+  link_end: "Tell Beam a link ended",
 };
 
 export const JOB_STATUS_LABELS: Record<JobStatus, string> = {

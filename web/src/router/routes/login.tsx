@@ -3,13 +3,14 @@ import { LogIn } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
+import { afterSignIn } from "@/features/connections/pending-pairing";
 import { loadSession, useSignIn } from "@/hooks/use-auth";
 
 export const Route = createFileRoute("/login")({
   // Already signed in: there is nothing to do here.
   beforeLoad: async ({ context }) => {
     const session = await loadSession(context.queryClient).catch(() => null);
-    if (session) throw redirect({ to: "/" });
+    if (session) throw redirect({ to: afterSignIn() });
   },
   component: LoginPage,
 });

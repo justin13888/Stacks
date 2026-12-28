@@ -54,6 +54,8 @@ async fn seed(db: &DatabaseConnection) {
         INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) VALUES ('{U}', '@bot:x', '@u:x');
         INSERT INTO peer_nonces (fingerprint, nonce, keep_until) VALUES ('sha256:' || repeat('a', 64), 'n', now());
         INSERT INTO peer_status (name) VALUES ('Den');
+        INSERT INTO beam_links (user_id, peer, beam_account_id, beam_account_name) VALUES ('{U}', 'Den', '1', 'u');
+        INSERT INTO beam_pairings (user_id, peer, code_hash, expires_at) VALUES ('{U}', 'Den', repeat('a', 64), now());
         "#
     );
     db.execute_unprepared(&sql).await.expect("seed every table");
@@ -166,6 +168,12 @@ async fn every_enum_column_has_a_check_constraint() {
             "UPDATE notification_batches SET channel = '{v}'".into(),
         ),
         (
+            LinkState::iter().map(LinkState::as_str).collect(),
+            "UPDATE beam_links SET state = '{v}', \
+             ended_at = CASE WHEN '{v}' = 'ended' THEN now() END"
+                .into(),
+        ),
+        (
             ChannelType::iter().map(ChannelType::as_str).collect(),
             "UPDATE notification_outbox SET channel = '{v}'".into(),
         ),
@@ -216,6 +224,10 @@ async fn every_enum_column_has_a_check_constraint() {
         "UPDATE peer_nonces SET fingerprint = 'aa'",
         "UPDATE peer_status SET reachable = true", // without when it was checked
         "UPDATE peer_status SET last_error = 'x'", // without when it failed
+        "UPDATE beam_links SET ended_at = now()",  // while it is active
+        "UPDATE beam_pairings SET code_hash = 'a'",
+        "UPDATE beam_pairings SET confirmation_hash = repeat('b', 64)", // without the account
+        "UPDATE beam_pairings SET confirmed_at = now()",                // without a confirmation
     ] {
         assert_rejected_by_check(db, sql).await;
     }
@@ -353,7 +365,7 @@ async fn updated_at_is_maintained_by_trigger() {
 async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(5)).await.expect("down");
+    migration::Migrator::down(db, Some(6)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)
@@ -414,7 +426,7 @@ async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
     ))
     .await
     .expect("imports of every kind");
-    migration::Migrator::down(db, Some(3)).await.expect("down");
+    migration::Migrator::down(db, Some(4)).await.expect("down");
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -473,7 +485,7 @@ async fn migration_down_drops_everything_and_reapplies() {
 async fn the_upgrade_deletes_api_tokens_and_keeps_sessions() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(2)).await.expect("down");
+    migration::Migrator::down(db, Some(3)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)

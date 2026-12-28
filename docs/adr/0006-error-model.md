@@ -338,6 +338,31 @@ or done.
 404 (`getLinkKey`). The administrator gave this server no link key
 (`WW_LINK_KEY`), so there is no public key to read.
 
+### connection-not-found
+
+404. The caller has no link with a Beam server under that id.
+
+### beam-server-not-found
+
+404. The administrator connected no Beam server whose key has that
+fingerprint.
+
+### pairing-refused
+
+404. The code Beam sent the browser with is unknown, expired or used. Start
+again in Beam.
+
+### already-connected
+
+409. The caller has an active link with that Beam server. End it before making
+another.
+
+### beam-server-unavailable
+
+502. The Beam server could not be reached, refused this server's signature, or
+answered unusably. The API log says which. The code is not lost: try again
+until it expires.
+
 ## Alternatives rejected
 
 - **A Stacks-specific error envelope.** Every HTTP client and generator
