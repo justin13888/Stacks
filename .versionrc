@@ -17,7 +17,7 @@ types:
   - { type: test, section: Tests, hidden: true }
   - { type: style, section: Styles, hidden: true }
 # The scope is optional; when present it must be one of these.
-scopeRegex: "^(api|core|web|ci|deps|docs)$"
+scopeRegex: "^(api|core|link|web|ci|deps|docs)$"
 description:
   length:
     min: 1

@@ -19,8 +19,9 @@ pass = ["COMMIT_LINT_RANGE", "FILE_LENGTH_BASE"]
 pass-secrets = ["DATABASE_URL"]
 
 # Clippy and the tests run over the whole workspace, which unifies features and
-# so hides one a crate uses without declaring. The lint-e2e and coverage
-# commands below build tests/e2e, api and core each on its own.
+# so hides one a crate uses without declaring. The lint-* and coverage
+# commands below build tests/e2e, api, core and link each on its own, and link
+# with its optional `schema` feature.
 [rust]
 fmt = true
 clippy = true
@@ -37,7 +38,7 @@ semver = false
 powerset = false
 unused-deps = false
 # No `coverage`: it gates one percentage over the whole workspace; the coverage
-# commands below hold api and core to 80% each.
+# commands below hold api, core and link to 80% each.
 
 [js]
 package-manager = "bun"
@@ -123,11 +124,16 @@ command = ["mise", "run", "lint:e2e"]
 group = "cargo"
 
 [[repo.command]]
+name = "lint-link"
+command = ["mise", "run", "lint:link"]
+group = "cargo"
+
+[[repo.command]]
 name = "contract"
 command = ["mise", "run", "contract"]
 group = "cargo"
 
-# 80% of lines each; both also write the lcov file CI uploads.
+# 80% of lines each; api's and core's also write the lcov file CI uploads.
 [[repo.command]]
 name = "coverage-api"
 command = ["mise", "run", "coverage-lcov:api"]
@@ -136,4 +142,9 @@ group = "cargo"
 [[repo.command]]
 name = "coverage-core"
 command = ["mise", "run", "coverage-lcov:core"]
+group = "cargo"
+
+[[repo.command]]
+name = "coverage-link"
+command = ["mise", "run", "coverage:link"]
 group = "cargo"
