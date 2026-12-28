@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ErrorState } from "@/components/ui/error-state";
+import { afterSignIn } from "@/features/connections/pending-pairing";
 import {
   exchangeAuthorizationCode,
   sessionQueryOptions,
@@ -51,7 +52,7 @@ export function AuthCallback() {
       async (session) => {
         if (cancelled) return;
         queryClient.setQueryData(sessionQueryOptions.queryKey, session);
-        await navigate({ to: "/", replace: true });
+        await navigate({ to: afterSignIn(), replace: true });
       },
       (error: unknown) => {
         if (!cancelled) setFailure(error);
