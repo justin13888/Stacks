@@ -84,7 +84,8 @@ pub struct Answers {
 pub struct Pace {
     /// How long an answer is kept.
     pub keep: Duration,
-    /// How long a server has to answer.
+    /// How long a server has to answer, half of which a request may spend
+    /// waiting for its turn.
     pub patience: Duration,
     /// How long a link is not used after its server failed it.
     pub rest: Duration,
@@ -344,13 +345,17 @@ impl Availability {
         asks: Vec<&(&'a MediaId, Ask)>,
         episodes: bool,
     ) -> Result<Vec<(&'a MediaId, Option<Offer>)>, ServiceError> {
-        let slots = self.slots.get(&link.server);
-        let gone = || ServiceError::Later("the server is not configured".to_owned());
-        let _slot = slots
-            .ok_or_else(gone)?
-            .acquire()
+        let slots = self
+            .slots
+            .get(&link.server)
+            .ok_or_else(|| ServiceError::Later("the server is not configured".to_owned()))?;
+        // Whoever waits gives up before those it waits for do. It would
+        // otherwise get its turn just as its own time runs out.
+        let _slot = tokio::time::timeout(self.pace.patience / 2, slots.acquire())
             .await
-            .map_err(|_| gone())?;
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(|| ServiceError::Later("too many requests wait for it".to_owned()))?;
         let (held, whole): (Vec<_>, Vec<_>) =
             asks.into_iter().partition(|(_, ask)| ask.held.is_some());
         let mut out = Vec::new();
