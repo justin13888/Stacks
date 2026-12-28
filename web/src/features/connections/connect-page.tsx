@@ -20,6 +20,14 @@ function isFinal(error: unknown): boolean {
   return isApiProblem(error) && !error.retryable && error.status < 500;
 }
 
+/**
+ * Whether the request itself is over, and so not worth keeping. One refused
+ * only because the session ended is still good after signing in again.
+ */
+function isOver(error: unknown): boolean {
+  return isFinal(error) && !isUnauthenticated(error);
+}
+
 /** `/connect/beam`: approve linking this account to a Beam account. */
 export function ConnectPage({ user }: { user: User }) {
   const [pairing] = useState(pendingPairing);
@@ -75,8 +83,7 @@ function Offer({ pairing, user }: { pairing: PairingCode; user: User }) {
       try {
         return await lookUpPairing(pairing, { signal });
       } catch (error) {
-        // One that cannot be approved is dropped; signing in again keeps it.
-        if (isFinal(error) && !isUnauthenticated(error)) forgetPairing();
+        if (isOver(error)) forgetPairing();
         throw error;
       }
     },
@@ -90,6 +97,9 @@ function Offer({ pairing, user }: { pairing: PairingCode; user: User }) {
       onSuccess: ({ continue_url }) => {
         forgetPairing();
         browserNavigation.assign(continue_url);
+      },
+      onError: (error) => {
+        if (isOver(error)) forgetPairing();
       },
     },
   });
@@ -112,6 +122,13 @@ function Offer({ pairing, user }: { pairing: PairingCode; user: User }) {
           }
           className="py-0"
         />
+        <Leave />
+      </>
+    );
+  if (approve.isError && isOver(approve.error))
+    return (
+      <>
+        <ErrorState error={approve.error} className="py-0" />
         <Leave />
       </>
     );

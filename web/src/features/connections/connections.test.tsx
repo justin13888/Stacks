@@ -140,6 +140,44 @@ describe("approving a connection", () => {
     expect(pendingPairing()).toBeNull();
   });
 
+  test.each([
+    [404, "pairing-refused"],
+    [409, "already-connected"],
+  ])(
+    "an approval refused with %i %s ends the request",
+    async (status, type) => {
+      pairingApi({ approve: () => problem(status, type) });
+      renderApp(ADDRESS);
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Approve" }),
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(type);
+      expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+      expect(
+        screen.getByRole("link", { name: "Go to settings" }),
+      ).toBeInTheDocument();
+      expect(assign).not.toHaveBeenCalled();
+      expect(pendingPairing()).toBeNull();
+    },
+  );
+
+  test("a session that ends before approving keeps the request", async () => {
+    let signedIn = true;
+    pairingApi({
+      signedIn: () => signedIn,
+      approve: () => {
+        signedIn = false;
+        return problem(401);
+      },
+    });
+    renderApp(ADDRESS);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve" }),
+    );
+    await screen.findByTestId("login-page");
+    expect(pendingPairing()).not.toBeNull();
+  });
+
   test("an outage can be tried again, before and after approving", async () => {
     let up = false;
     const unless = (answer: Answer) => () =>
