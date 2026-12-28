@@ -1,6 +1,7 @@
 //! Where to resume a title that the catalog has twice, from TMDB and from
 //! AniList, when the one in the user's library changes.
 
+use stacks_core::entity::enums::Category;
 use stacks_core::entity::resume_position;
 use stacks_core::library::EntryPatch;
 use stacks_core::media::{MediaId, Provider, catalog};
@@ -28,14 +29,20 @@ impl World {
         added.await.unwrap();
     }
 
+    /// AniList's row of a title, new to the library.
+    async fn add_entry(&self, kind: MediaKind, id: i32, title: &str) -> media::Model {
+        let mut snapshot = common::snapshot(kind, 0, title);
+        snapshot.id = MediaId::new(Provider::AniList, kind, id);
+        let entry = catalog::upsert_snapshot(&self.t.db, &snapshot).await;
+        let entry = entry.unwrap();
+        self.add_to_library(&entry).await;
+        entry
+    }
+
     /// AniList's row of the film, new to the library.
     async fn add_by_anilist(&self) -> media::Model {
-        let mut snapshot = common::snapshot(MediaKind::Movie, 0, "Kimi no Na wa.");
-        snapshot.id = MediaId::new(Provider::AniList, MediaKind::Movie, 21519);
-        let film = catalog::upsert_snapshot(&self.t.db, &snapshot).await;
-        let film = film.unwrap();
-        self.add_to_library(&film).await;
-        film
+        self.add_entry(MediaKind::Movie, 21519, "Kimi no Na wa.")
+            .await
     }
 
     /// The title of every position, and how many minutes in it is.
@@ -147,4 +154,37 @@ async fn an_animes_position_follows_from_its_entry_to_the_show() {
     let mut after = w.stopped_in().await;
     after.sort_unstable_by_key(|(_, minute)| *minute);
     assert_eq!(after, [(part.id, Some(14)), (show.id, Some(20))]);
+}
+
+/// Both rows of a show that is not an anime number its episodes alike.
+#[tokio::test]
+async fn a_shows_position_follows_to_whichever_row_is_in_use() {
+    let w = world!();
+    let den = w.linked("Den").await;
+    let show = common::show(&w.t.db, 7).await;
+    assert!(show.fetched_at.is_some() && show.category != Category::Anime);
+    let second = || {
+        let ids = TitleIds {
+            anilist: Some(97940),
+            ..tmdb(7)
+        };
+        episode(ids, 1, 2)
+    };
+    let minute = async || {
+        let state = w.state(second()).await.unwrap();
+        state.position.map(|p| p.position_ms / MINUTE)
+    };
+    w.receive(&den, &[stopped(second(), ago(5), 10)]).await;
+    assert_eq!(w.stopped_in().await, [(show.id, Some(10))]);
+
+    let entry = w.add_entry(MediaKind::Show, 97940, "A Show").await;
+    assert_eq!(minute().await, Some(10));
+    w.receive(&den, &[stopped(second(), ago(4), 20)]).await;
+    assert_eq!(w.stopped_in().await, [(entry.id, Some(20))]);
+
+    // With both in the library, TMDB's is the one in use.
+    w.add_to_library(&show).await;
+    assert_eq!(minute().await, Some(20));
+    w.receive(&den, &[stopped(second(), ago(3), 30)]).await;
+    assert_eq!(w.stopped_in().await, [(show.id, Some(30))]);
 }
