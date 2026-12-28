@@ -12,6 +12,8 @@ pub enum LibraryError {
     RunNotFound,
     #[error("play not found")]
     PlayNotFound,
+    #[error("no resume position there")]
+    PositionNotFound,
     #[error("play already voided")]
     AlreadyVoided,
     #[error("play not voided")]

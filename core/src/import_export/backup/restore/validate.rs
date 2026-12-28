@@ -11,7 +11,7 @@ use crate::lists::fractional_index;
 use crate::media::Provider;
 use crate::user::UserSettings;
 
-use super::super::format::{Backup, Choice, EpisodeNumber};
+use super::super::format::{Backup, Choice, EpisodeNumber, Position};
 use super::RestoreError;
 
 /// Check every reference inside the document, and every rule the schema
@@ -127,9 +127,37 @@ pub(super) fn validate(b: &Backup) -> Result<(), RestoreError> {
             return invalid(format!("choice {} {why}", c.id));
         }
     }
+    for p in &b.positions {
+        if let Some(why) = wrong_position(b, p) {
+            return invalid(format!("position {} {why}", p.id));
+        }
+    }
     UserSettings::from_json(&Value::Object(b.settings.clone()))
         .map_err(|e| RestoreError::Invalid(format!("settings: {e}")))?;
     Ok(())
+}
+
+/// What is wrong with a resume position, if anything.
+fn wrong_position(b: &Backup, p: &Position) -> Option<&'static str> {
+    let Some(title) = b.titles.iter().find(|t| t.id == p.title_id) else {
+        return Some("names a title the backup lacks");
+    };
+    if p.episode.is_some() != (title.kind == MediaKind::Show) {
+        return Some("lacks an episode, or gives a movie one");
+    }
+    if p.episode
+        .as_ref()
+        .is_some_and(|e| e.season < 0 || e.number < 0)
+    {
+        return Some("names a negative episode number");
+    }
+    if p.position_ms.is_some_and(|ms| ms < 0) || p.duration_ms.is_some_and(|ms| ms < 1) {
+        return Some("is before the start, or in a file without a length");
+    }
+    if p.position_ms.is_none() && p.duration_ms.is_some() {
+        return Some("was cleared, but has a length");
+    }
+    None
 }
 
 /// What is wrong with a choice, if anything.

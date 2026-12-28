@@ -426,7 +426,9 @@ connections and ends them.
 
 From then on, what a user finishes or marks in one shows in the other within
 seconds, and so does undoing it. A new link first shares what each side already
-has as watched, one play per title. Undoing a title in Beam takes back only the
+has as watched, one play per title. Where a user stopped in a film or an episode
+is shared too, so they can go on from there on any of their servers; Up Next and
+the title's page show it, and can clear it. Undoing a title in Beam takes back only the
 plays that came from that Beam server, and they can be restored from the
 history.
 

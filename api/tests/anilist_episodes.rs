@@ -92,13 +92,13 @@ async fn an_anilist_show_is_tracked_episode_by_episode() {
 
     // Up Next is the episode after the furthest watched.
     let next: Page<UpNextItem> = get(&client, &ada, "/api/v1/up-next").await;
-    let anime: Vec<(u32, u32)> = next
+    let anime: Vec<_> = next
         .items
         .iter()
         .filter(|i| i.title.reference.to_string() == FRIEREN)
         .map(|i| (i.season, i.episode))
         .collect();
-    assert_eq!(anime, [(1, 5)]);
+    assert_eq!(anime, [(Some(1), Some(5))]);
 
     // Stats count the plays, at the title's runtime per episode.
     let stats: Stats = get(&client, &ada, "/api/v1/stats").await;

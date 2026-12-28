@@ -233,6 +233,10 @@ Dates are compared only as far as both are known, so "2019" is not before
 
 404. The caller has no play with that id.
 
+### resume-position-not-found
+
+404. The caller has no resume position with that id, or it was cleared.
+
 ### play-already-voided
 
 409. The play was voided already; `restorePlay` brings it back.

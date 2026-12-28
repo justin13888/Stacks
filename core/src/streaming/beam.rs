@@ -6,18 +6,22 @@ use std::sync::Arc;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use stacks_link::ClientError;
 use stacks_link::wire::{
-    EndLink, LinkChange, LinkEvent, LinkEventBatch, LinkPlay, LinkTitle, LinkTitleIds,
-    LinkUnwatched, MAX_EVENTS, WatchState,
+    EndLink, LinkChange, LinkEvent, LinkEventBatch, LinkPlay, LinkPosition, LinkProgress,
+    LinkTitle, LinkTitleIds, LinkUnwatched, MAX_EVENTS, WatchState,
 };
 
 use super::{
     Change, ServiceError, ServiceFuture, ServiceLink, StreamingService, Title, TitleIds,
     WatchChange, WatchedState,
 };
+use crate::library::ResumePoint;
 use crate::peers::Peers;
 
 /// The highest season or episode number that is taken for one.
 const MAX_NUMBER: u32 = 10_000;
+
+/// The longest file that is taken for one, in milliseconds: 30 days.
+const MAX_LENGTH_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// The longest IMDb id, as the protocol has it.
 const MAX_IMDB: usize = 16;
@@ -105,8 +109,33 @@ fn sent(change: &WatchChange) -> LinkEvent {
             count: count.and_then(|n| u32::try_from(n).ok()),
         }),
         Change::Unwatched => LinkChange::Unwatched(LinkUnwatched { title }),
+        Change::Progress { position } => LinkChange::Progress(LinkProgress {
+            title,
+            position: position.map(wire_position),
+        }),
     };
     LinkEvent::new(change.id, timestamp(change.at), what)
+}
+
+fn wire_position(point: ResumePoint) -> LinkPosition {
+    LinkPosition {
+        position_ms: u64::try_from(point.position_ms).unwrap_or_default(),
+        duration_ms: point.duration_ms.and_then(|ms| ms.try_into().ok()),
+    }
+}
+
+/// Where a Beam server says to resume, or `None` when no file is that long. A
+/// length that cannot be the file's is left out.
+fn point(position: LinkPosition) -> Option<ResumePoint> {
+    let ms = |ms: u64| i64::try_from(ms).ok().filter(|_| ms <= MAX_LENGTH_MS);
+    let position_ms = ms(position.position_ms)?;
+    Some(ResumePoint {
+        position_ms,
+        duration_ms: position
+            .duration_ms
+            .and_then(ms)
+            .filter(|length| *length > 0 && *length >= position_ms),
+    })
 }
 
 fn wire_title(title: &Title) -> LinkTitle {
@@ -138,8 +167,8 @@ fn wire_title(title: &Title) -> LinkTitle {
 }
 
 /// An event of a Beam server's, or `None` for one to acknowledge and ignore:
-/// of a kind this server does not know, a resume position, or about nothing
-/// that can be watched.
+/// of a kind this server does not know, or about nothing that can be watched or
+/// no place in it.
 pub fn received(event: LinkEvent) -> Option<WatchChange> {
     let (id, at) = (event.id, instant(event.at)?);
     let (title, change) = match event.into_change()? {
@@ -154,7 +183,13 @@ pub fn received(event: LinkEvent) -> Option<WatchChange> {
             },
         ),
         LinkChange::Unwatched(unwatched) => (title(unwatched.title)?, Change::Unwatched),
-        LinkChange::Progress(_) => return None,
+        LinkChange::Progress(progress) => {
+            let position = match progress.position {
+                Some(position) => Some(point(position)?),
+                None => None,
+            };
+            (title(progress.title)?, Change::Progress { position })
+        }
     };
     Some(WatchChange {
         id,
@@ -210,9 +245,9 @@ pub fn wire_state(index: usize, state: &WatchedState) -> WatchState {
         index: u32::try_from(index).unwrap_or(u32::MAX),
         plays: state.plays,
         last_watched_at: state.last_watched_at.map(timestamp),
-        changed_at: Some(timestamp(state.changed_at)),
-        position: None,
-        position_changed_at: None,
+        changed_at: state.changed_at.map(timestamp),
+        position: state.position.map(wire_position),
+        position_changed_at: state.position_changed_at.map(timestamp),
     }
 }
 
@@ -243,7 +278,20 @@ mod tests {
             number: 1,
             air_date: NaiveDate::from_ymd_opt(2018, 7, 23),
         };
-        for (title, change) in [(episode, play), (Title::Movie { ids }, Change::Unwatched)] {
+        let movie = Title::Movie { ids };
+        let stopped = Change::Progress {
+            position: Some(ResumePoint {
+                position_ms: 1_380_000,
+                duration_ms: Some(8_340_000),
+            }),
+        };
+        let cleared = Change::Progress { position: None };
+        for (title, change) in [
+            (episode.clone(), play),
+            (movie.clone(), Change::Unwatched),
+            (episode, stopped),
+            (movie, cleared),
+        ] {
             let change = WatchChange {
                 id: uuid::Uuid::now_v7(),
                 at: instant(at("2027-01-01T20:00:00Z")).unwrap(),
@@ -267,6 +315,25 @@ mod tests {
             assert_eq!((left.tmdb, left.imdb, left.anilist), (None, None, Some(21)));
         }
         assert_eq!(usable(ids("tt0137523")).imdb.as_deref(), Some("tt0137523"));
+    }
+
+    #[test]
+    fn a_position_beyond_reason_is_no_position() {
+        let at = |position_ms, duration_ms| {
+            point(LinkPosition {
+                position_ms,
+                duration_ms,
+            })
+            .map(|p| (p.position_ms, p.duration_ms))
+        };
+        assert_eq!(at(0, Some(5)), Some((0, Some(5))));
+        assert_eq!(at(5, Some(5)), Some((5, Some(5))));
+        // A length that is not the file's.
+        for length in [None, Some(0), Some(4), Some(u64::MAX)] {
+            assert_eq!(at(5, length), Some((5, None)), "{length:?}");
+        }
+        assert!(at(MAX_LENGTH_MS, None).is_some());
+        assert_eq!(at(MAX_LENGTH_MS + 1, None), None);
     }
 
     #[test]

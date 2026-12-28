@@ -361,7 +361,8 @@ was made, and exactly one of:
 - **First link.** Each side sends one `play` per watched title, with the last
   time it was watched as both `at` and `watched_at`, and the number of plays as
   `count`. What one side has watched becomes watched on the other. A receiver
-  that already has the title as watched adds nothing.
+  that already has the title as watched adds nothing. Then it sends one
+  `progress` per title that has a resume position, with the time it changed.
 
 ## Problems
 

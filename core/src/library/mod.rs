@@ -10,6 +10,9 @@
 //! - plays and events are append-only — [`plays`] and [`events`] only insert
 //!   (and void), and undo voids a play;
 //! - progress is derived from runs and plays (the `entry_progress` view).
+//!
+//! Where to resume a title ([`positions`]) is apart from all this: it is no
+//! part of an entry, and a newer one replaces it.
 
 mod completion;
 pub mod episodes;
@@ -18,6 +21,7 @@ pub mod events;
 pub mod listing;
 pub mod patch;
 pub mod plays;
+pub mod positions;
 pub mod repo;
 pub mod schedule;
 pub mod service;
@@ -26,6 +30,7 @@ pub use error::LibraryError;
 pub use events::EntryState;
 pub use listing::{EntryPosition, LibraryFilter, LibrarySort};
 pub use patch::{EntryPatch, RunDate, RunPatch};
+pub use positions::ResumePoint;
 #[cfg(feature = "test-support")]
 pub use service::test_support::LogPlay;
 pub use service::{EntryView, LibraryService, PlayBatch, WatchedEpisode};

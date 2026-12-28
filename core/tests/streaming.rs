@@ -15,11 +15,15 @@ mod matching;
 mod merging;
 #[path = "streaming/receiving.rs"]
 mod receiving;
+#[path = "streaming/resuming.rs"]
+mod resuming;
 #[path = "streaming/sending.rs"]
 mod sending;
 #[path = "common/anime.rs"]
 #[allow(dead_code)]
 mod titles;
+#[path = "streaming/up_next.rs"]
+mod up_next;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};

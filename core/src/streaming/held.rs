@@ -28,8 +28,8 @@ pub enum Again {
     All,
 }
 
-/// Episodes of one season, or a movie, that a linked server says were watched
-/// or unwatched and that match no title exactly.
+/// Episodes of one season, or a movie, that a linked server says were watched,
+/// unwatched or stopped in the middle and that match no title exactly.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unmatched {
     /// The event of the first of the episodes.

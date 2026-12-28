@@ -3,7 +3,8 @@ use sea_orm::entity::prelude::*;
 use super::enums::{BeamEventOutcome, HeldReason, WatchChangeKind};
 
 /// An event a Beam server sent over a link. It is kept for good, so that a
-/// repeated one is recognised.
+/// repeated one is recognised. Of the resume positions, only the latest of
+/// each title is.
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "beam_events")]
 pub struct Model {

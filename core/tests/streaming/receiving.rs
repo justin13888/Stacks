@@ -390,7 +390,7 @@ async fn a_watch_state_says_what_the_history_does() {
     let state = w.state(movie(1)).await.unwrap();
     assert_eq!(state.plays, 2);
     assert_eq!((Utc::now() - state.last_watched_at.unwrap()).num_hours(), 9);
-    assert_eq!(state.changed_at, mine[0].created_at.to_utc());
+    assert_eq!(state.changed_at, Some(mine[0].created_at.to_utc()));
     for play in w.plays(&dune).await.unwrap() {
         w.library.void_play(w.ada.id, play.id).await.unwrap();
     }

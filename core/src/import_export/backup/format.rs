@@ -1,4 +1,4 @@
-//! The Stacks backup document, format version 5.
+//! The Stacks backup document, format version 6.
 //!
 //! These types are the format's definition: `docs/backup-format.schema.json`
 //! is generated from them (`mise run gen:backup-schema`) and a test fails when
@@ -9,8 +9,8 @@
 //! (soft-deleted ones included), every watch run, every play (voided ones
 //! included), the whole event log, lists with their order, tags and their
 //! assignments, the blocklist, the notification switches, what the user
-//! decided about titles from Beam servers, and the user's settings. Every row
-//! keeps its id and its timestamps. Catalog snapshots are not included: each
+//! decided about titles from Beam servers, where they can resume, and the
+//! user's settings. Every row keeps its id and its timestamps. Catalog snapshots are not included: each
 //! title carries its external references, which are enough to find or re-fetch
 //! it.
 
@@ -30,7 +30,7 @@ use crate::media::filter::FilterQuery;
 pub const FORMAT: &str = "stacks-backup";
 
 /// The format version this release writes, and the newest it reads.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 
 /// A whole-account backup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -65,6 +65,9 @@ pub struct Backup {
     /// What the user decided about titles from Beam servers that matched
     /// nothing exactly.
     pub choices: Vec<Choice>,
+    /// Where the user stopped in movies and episodes, whether or not the
+    /// title has an entry.
+    pub positions: Vec<Position>,
 }
 
 /// Who the backup belongs to. Informational: a restore applies the backup to
@@ -273,6 +276,25 @@ pub struct ChoiceTarget {
     pub title_id: Uuid,
     /// The episode there that the first one is; absent for a movie.
     pub episode: Option<EpisodeNumber>,
+}
+
+/// Where to resume a movie or an episode, as a linked Beam server said.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Position {
+    pub id: Uuid,
+    pub title_id: Uuid,
+    /// Absent for a movie.
+    pub episode: Option<EpisodeNumber>,
+    /// Milliseconds from the start; absent once the position was cleared.
+    #[schemars(range(min = 0))]
+    pub position_ms: Option<i64>,
+    /// The length of the file it was measured in, where known.
+    #[schemars(range(min = 1))]
+    pub duration_ms: Option<i64>,
+    /// When the user stopped there, or cleared it. The newest wins.
+    pub changed_at: DateTimeWithTimeZone,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 /// An episode's numbers, whether or not a catalog has it.

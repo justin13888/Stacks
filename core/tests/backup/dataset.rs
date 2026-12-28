@@ -6,17 +6,18 @@ use chrono::NaiveDate;
 use proptest::prelude::*;
 use sea_orm::ActiveValue::Set;
 use sea_orm::EntityTrait;
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{Expr, OnConflict};
 use serde_json::json;
 use stacks_core::Patch;
 use stacks_core::blocklist::BlocklistService;
 use stacks_core::entity::enums::{
     DatePrecision, EntryStatus, MediaKind, NotificationEventType, PlaySource, RefProvider,
 };
-use stacks_core::entity::{anime_choice, media};
+use stacks_core::entity::{anime_choice, media, resume_position};
 use stacks_core::library::{EntryPatch, LibraryService, PlayBatch, RunDate, RunPatch};
 use stacks_core::lists::ListService;
 use stacks_core::lists::service::CreateListRequest;
+use stacks_core::media::catalog;
 use stacks_core::notifications::preferences;
 use stacks_core::tags::TagService;
 use stacks_core::user::UserService;
@@ -90,6 +91,12 @@ pub enum Op {
         episode: i32,
         dismiss: bool,
     },
+    /// Stop in the middle of a title, or clear where it can be resumed.
+    Stop {
+        title: usize,
+        episode: i32,
+        clear: bool,
+    },
     Settings(&'static str),
 }
 
@@ -148,6 +155,8 @@ pub fn op() -> impl Strategy<Value = Op> {
         1 => any::<bool>().prop_map(Op::Hear),
         1 => (title.clone(), 1i32..=4, any::<bool>())
             .prop_map(|(title, episode, dismiss)| Op::Choose { title, episode, dismiss }),
+        2 => (title.clone(), 1i32..=4, any::<bool>())
+            .prop_map(|(title, episode, clear)| Op::Stop { title, episode, clear }),
         1 => prop_oneof![Just("point_10"), Just("point_5"), Just("point_100")].prop_map(Op::Settings),
     ]
 }
@@ -354,6 +363,11 @@ pub async fn apply(
                 episode,
                 dismiss,
             } => choose(db, user, &titles[*title], *episode, *dismiss).await,
+            Op::Stop {
+                title,
+                episode,
+                clear,
+            } => stop(db, user, &titles[*title], *episode, !clear).await,
             Op::Settings(format) => {
                 let _ = UserService::new(db.clone())
                     .update_settings(user, json!({ "score_format": format }))
@@ -361,6 +375,52 @@ pub async fn apply(
             }
         }
     }
+}
+
+/// Stop in a title, or clear that, as the sync with Beam stores it.
+pub async fn stop(
+    db: &sea_orm::DatabaseConnection,
+    user: Uuid,
+    title: &media::Model,
+    episode: i32,
+    there: bool,
+) {
+    let episode_id = match title.kind {
+        MediaKind::Movie => None,
+        MediaKind::Show => Some(
+            catalog::ensure_episode(db, title.id, 1, episode)
+                .await
+                .expect("an episode")
+                .id,
+        ),
+    };
+    let row = resume_position::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        user_id: Set(user),
+        media_id: Set(title.id),
+        episode_id: Set(episode_id),
+        position_ms: Set(there.then_some(1_380_000)),
+        duration_ms: Set(there.then_some(8_340_000)),
+        changed_at: Set(stacks_core::db::now()),
+        ..Default::default()
+    };
+    let newer = OnConflict::new()
+        .exprs([
+            Expr::cust("user_id"),
+            Expr::cust("media_id"),
+            Expr::cust("episode_id"),
+        ])
+        .update_columns([
+            resume_position::Column::PositionMs,
+            resume_position::Column::DurationMs,
+            resume_position::Column::ChangedAt,
+        ])
+        .to_owned();
+    resume_position::Entity::insert(row)
+        .on_conflict(newer)
+        .exec_without_returning(db)
+        .await
+        .expect("store a position");
 }
 
 /// A choice about a title nobody else has, as the sync with Beam stores one.

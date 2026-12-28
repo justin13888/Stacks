@@ -9,6 +9,8 @@ mod adding;
 mod dates;
 #[path = "library/outage.rs"]
 mod outage;
+#[path = "library/positions.rs"]
+mod positions;
 mod support;
 
 use api::app::App;
@@ -1151,11 +1153,10 @@ async fn up_next_and_calendar(env: &Env) {
             .map(|i| (i.title.reference.to_string(), i.season, i.episode))
             .collect::<Vec<_>>()
     };
+    let item = |title: &str, season, episode| (title.to_owned(), Some(season), Some(episode));
     let next: Page<UpNextItem> = get(&client, &ada, "/api/v1/up-next").await;
-    assert_eq!(
-        shape(&next.items),
-        [(show.to_owned(), 2, 1), (REPLY_1988.to_owned(), 1, 1)]
-    );
+    let shows = [item(show, 2, 1), item(REPLY_1988, 1, 1)];
+    assert_eq!(shape(&next.items), shows);
     assert_eq!(
         (
             next.items[0].name.clone(),
@@ -1175,10 +1176,7 @@ async fn up_next_and_calendar(env: &Env) {
             .assert_status(StatusCode::OK);
     }
     let next: Vec<UpNextItem> = all_pages(&client, &ada, "/api/v1/up-next", 1).await;
-    assert_eq!(
-        shape(&next),
-        [(show.to_owned(), 2, 1), (REPLY_1988.to_owned(), 1, 1)]
-    );
+    assert_eq!(shape(&next), shows);
     assert_eq!(next[0].name.as_deref(), Some("Episode 1"));
     assert_eq!(next[0].air_date, Some(date(today + Duration::days(7))));
     assert!(!next[0].aired);
@@ -1251,7 +1249,7 @@ async fn up_next_and_calendar(env: &Env) {
             .all(|i| i.title.reference.to_string() == show)
     );
     let next: Page<UpNextItem> = get(&client, &ada, "/api/v1/up-next").await;
-    assert_eq!(shape(&next.items), [(show.to_owned(), 2, 1)]);
+    assert_eq!(shape(&next.items), [item(show, 2, 1)]);
 
     // A range runs forwards and spans at most 62 days.
     for (from, to) in [(day(7), day(6)), (day(1), day(1) + Duration::days(63))] {
@@ -1296,6 +1294,7 @@ async fn library_covers_every_declared_response() {
     listing_filters_sorts_and_pages(&env).await;
     plays_runs_and_events(&env).await;
     up_next_and_calendar(&env).await;
+    positions::resume_positions(&env).await;
     outage::plays_through_an_outage(&env).await;
     dates::dated_changes(&env).await;
 

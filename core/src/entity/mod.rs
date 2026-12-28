@@ -31,6 +31,7 @@ pub mod oidc_login_state;
 pub mod peer_nonce;
 pub mod peer_status;
 pub mod play;
+pub mod resume_position;
 pub mod season;
 pub mod session;
 pub mod tag;
