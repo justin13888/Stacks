@@ -39,6 +39,14 @@ Router/Query stack with an orval-generated typed client.
   `mapping.rs` may name `cameo::` types; everything else calls the
   `MetadataProvider` trait, whose errors are classified `MetadataError`s.
   `core/tests/metadata_fault_injection.rs` enforces both rules.
+- **Beam link:** `link/` is `stacks-link`, the protocol between Stacks and
+  Beam, the maintainer's media server: hybrid Ed25519 and ML-DSA-65 keys
+  through `aws-lc-rs`, requests signed per RFC 9421, the wire types and the
+  client. Beam uses it as a git dependency pinned by `rev`, so it depends on
+  neither `core` nor `api`, and [`docs/peer-protocol.md`](docs/peer-protocol.md)
+  is the reference both repositories follow
+  ([ADR 0015](docs/adr/0015-stacks-beam-link-protocol.md)). Nothing in Stacks
+  calls it yet.
 - **Web:** Bun (package manager and scripts) + Vite 8 + React 19,
   TypeScript 7, TanStack Router + Query, Tailwind 4 design tokens, Radix
   primitives (`radix-ui`), `motion`, `@dnd-kit`, `recharts`. Tests are
@@ -52,7 +60,7 @@ Router/Query stack with an orval-generated typed client.
   `web/openapi.json` at build time; its journeys drive a real server.
 - **Tooling:** `mise` for the task runner and the pinned tool versions,
   `lefthook` for git hooks, `biome` for web formatting / linting, `cargo-llvm-cov` for coverage (an 80% line
-  gate on `api` and `core`, measured with the DB-backed tests),
+  gate on `api`, `core` and `link`, measured with the DB-backed tests),
   `cargo-mutants` for mutation testing of `core` (weekly, non-blocking), a
   per-package file-length gate (`scripts/check-file-length`), the latest
   stable toolchain via `rust-toolchain.toml` (`rust-version` is only a floor).
@@ -127,6 +135,16 @@ core/                 stacks-core domain library (no HTTP)
                       apply, the import pipeline), export/ (the flat CSV)
     jobs/             JobRunner, repo, handlers/{import,metadata_refresh}
   migration/          The baseline migration (append-only after v0.1.0)
+link/                 stacks-link, the protocol shared with Beam
+  src/
+    key.rs            The hybrid key, its secret encoding, fingerprint and
+                      published document
+    signature.rs      What a request's two signatures cover, and signing
+    verify.rs         Verifier (head, then body and nonce), NonceStore
+    token.rs          The single-use secrets of the pairing flow
+    wire.rs, wire/    Paths, problem types and the body of every operation
+    client.rs         The signed client: Client<BeamServer>, Client<StacksServer>
+  vectors/v1.json     Pinned test vectors: never regenerated for version 1
 tests/e2e/            spargen client of web/openapi.json + black-box journeys
 web/                  Bun + Vite + React 19 SPA
   openapi.json        The API's OpenAPI 3.1 document: generated, committed,
@@ -209,6 +227,10 @@ PRD.md                The pre-kynos product draft, superseded by docs/adr/
   adds the upgrade step from the previous version in `upgrade.rs`, and
   regenerates `docs/backup-format.schema.json` (`mise run gen:backup-schema`;
   `cargo test` fails on drift).
+- **The link protocol is a contract too**, with a server in another
+  repository. A change to `link/` that a deployed peer would notice follows
+  the versioning rule in [`docs/peer-protocol.md`](docs/peer-protocol.md),
+  and the document changes with it. `link/vectors/v1.json` never changes.
 
 ## Commits & merging
 
@@ -224,8 +246,8 @@ and on every push to `master` CI runs it on each pushed commit
 - **Types.** `feat`, `fix`, `perf`, `refactor`, `revert`, `docs`, `build`,
   `ci` appear in the changelog; `chore`, `test`, `style` are hidden. Nothing
   else is accepted.
-- **Scopes.** Optional; when present, one of `api`, `core`, `web`, `ci`,
-  `deps`, `docs`.
+- **Scopes.** Optional; when present, one of `api`, `core`, `link`, `web`,
+  `ci`, `deps`, `docs`.
 - **Subject.** Imperative mood ("add", not "added"), lower-case, no trailing
   period, and the whole header at most 72 characters.
 - **Breaking changes.** Add `!` after the type/scope in the PR title
@@ -318,10 +340,10 @@ mise run check                        # full gate: format-check + lint + typeche
 mise run lint                         # clippy -D warnings + biome lint rules and import order (read-only)
 mise run format                       # write cargo fmt + biome format fixes
 mise run lint-fix                     # apply clippy --fix + biome lint and import-order fixes
-mise run test                         # cargo test (api + core + e2e; DB tests need DATABASE_URL) + Vitest (web)
+mise run test                         # cargo test (api + core + link + e2e; DB tests need DATABASE_URL) + Vitest (web)
 mise run commit-lint MSG_FILE         # one commit message (needs convco)
 mise run commit-lint:range BASE HEAD  # every commit in BASE..HEAD
-mise run coverage                     # cargo llvm-cov, 80% line minimum on api + core (set DATABASE_URL)
+mise run coverage                     # cargo llvm-cov, 80% line minimum on api + core + link (set DATABASE_URL)
 mise run check:file-length            # fail on a file over its package's limit (scripts/file-length-allowlist.txt)
 mise run mutants                      # cargo-mutants over core; extra args pass through (`--shard 0/32`, `--file …`)
 mise run gen:openapi                  # rewrite the committed web/openapi.json from the router

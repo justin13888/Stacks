@@ -1,6 +1,6 @@
 # ADR 0013: The Beam integration is out of v0.1.0
 
-- Status: accepted
+- Status: superseded by [ADR 0015](0015-stacks-beam-link-protocol.md)
 - Date: 2026-10-24
 - Issue: #12 (the integration itself is tracked in #13)
 

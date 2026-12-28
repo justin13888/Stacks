@@ -35,6 +35,7 @@ Run `mise run install-hooks` once after cloning to register the lefthook hooks.
 api/         stacks-api crate — kynos HTTP server; its router is the OpenAPI 3.1 document
 core/        stacks-core crate — domain library (no HTTP)
   migration/ the SeaORM baseline migration against PostgreSQL
+link/        stacks-link crate — the protocol shared with Beam (docs/peer-protocol.md)
 tests/e2e/   black-box journeys through a spargen client of web/openapi.json
 web/         Bun + Vite + React 19; orval-generated API client
 e2e/         Playwright browser suite against the composed stack
@@ -44,7 +45,8 @@ lefthook.yml pre-commit (format-fix + lint-fix), commit-msg, pre-push (full chec
 
 `api` depends on `core` and on `migration`, which it runs at startup;
 `core` uses `migration` only as a dev-dependency, to build each test
-database from the real baseline. `tests/e2e` depends on all three. The
+database from the real baseline. `tests/e2e` depends on all three. `link`
+depends on none of them, because Beam builds it too. The
 frontend never talks to `core` directly — it generates a typed client from
 `web/openapi.json`, the document `api`'s router emits.
 [`AGENTS.md`](AGENTS.md) has the module-level layout.
@@ -62,8 +64,8 @@ mise run check              # full gate: format-check + lint + typecheck + test 
 mise run format             # write cargo fmt + biome format fixes
 mise run lint               # clippy -D warnings + biome lint rules and import order (read-only)
 mise run lint-fix           # apply clippy --fix + biome lint and import-order fixes
-mise run test               # cargo test (api, core) + Vitest (web)
-mise run coverage           # cargo llvm-cov for api + core, 80% line minimum (set DATABASE_URL)
+mise run test               # cargo test (api, core, link, e2e) + Vitest (web)
+mise run coverage           # cargo llvm-cov for api + core + link, 80% line minimum (set DATABASE_URL)
 mise run check:file-length  # fail on a file longer than its package's limit
 mise run mutants            # cargo-mutants over core (slow; CI runs it weekly in shards)
 
@@ -98,9 +100,9 @@ install`). [`lefthook.yml`](lefthook.yml) routes every command through a
 mise task so the hooks, CI, and local invocations stay in lockstep.
 
 - **pre-commit (piped):**
-  1. `mise run format:{api,core,web}` — `cargo fmt` for the Rust crates, `biome
+  1. `mise run format:{api,core,link,web}` — `cargo fmt` for the Rust crates, `biome
      format --write` for `web/`, all in parallel.
-  2. `mise run lint-fix:{api,core,web}` — `cargo clippy --fix`, and biome's
+  2. `mise run lint-fix:{api,core,link,web}` — `cargo clippy --fix`, and biome's
      lint and import-order fixes for `web/`, after formatting completes.
   Modified files are auto-staged via `stage_fixed: true`; you should not need
   to hand-format anything that hits a hook.
@@ -139,12 +141,12 @@ release flow are in the "Commits & merging" section of
   `web/vitest.config.ts`), next to the code they test (`*.test.ts(x)`).
   Mock the API at `fetch` with `web/src/test/utils.tsx`; never call it
   directly from app code.
-- Coverage gate is **80% line coverage** on `api` and `core`, enforced in
+- Coverage gate is **80% line coverage** on `api`, `core` and `link`, enforced in
   `mise run coverage` (and CI). It is measured with the DB-backed tests running,
   so set `DATABASE_URL` to a PostgreSQL 18 server. Add tests for new
   branches before opening a PR.
 - **File length** is gated per package (`mise run check:file-length`): no
-  tracked file under `api/`, `core/` or `web/` may exceed its package's
+  tracked file under `api/`, `core/`, `link/` or `web/` may exceed its package's
   threshold in `scripts/file-length-allowlist.txt`. The files already over
   it are listed there with their length; that list only shrinks, so split a
   file rather than adding it, and lower (or delete) its entry when it
@@ -184,7 +186,7 @@ Before requesting review:
 - [ ] `mise run check` is clean (full gate: format-check + lint -D warnings +
       typecheck + test + contract + check-openapi + check-env-docs +
       check-file-length).
-- [ ] `mise run coverage` stays at or above 80% lines on `api` and `core`.
+- [ ] `mise run coverage` stays at or above 80% lines on `api`, `core` and `link`.
 - [ ] If the API surface changed, `mise run gen:openapi` was run and the
       `web/openapi.json` diff is committed and reviewed (`mise run check:openapi`
       fails on drift). The generated `web/src/api/` is `.gitignore`d;
