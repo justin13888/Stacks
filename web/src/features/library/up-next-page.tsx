@@ -12,8 +12,8 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { LoadMore } from "@/components/ui/load-more";
-import { Poster } from "@/components/ui/poster";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TitlePoster } from "@/features/availability/title-poster";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
 import { UpNextCard } from "./up-next-card";
 import { useQuickLog } from "./use-library";
@@ -154,9 +154,9 @@ function PlannedMovies() {
                 params={{ ref: entry.title.ref }}
                 className="flex flex-col gap-1.5 rounded-md focus-visible:outline-2 focus-visible:outline-ring"
               >
-                <Poster
-                  src={entry.title.poster_url}
-                  title={name}
+                <TitlePoster
+                  of={entry.title}
+                  name={name}
                   size="sm"
                   className="w-28"
                 />

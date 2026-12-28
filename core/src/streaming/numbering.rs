@@ -63,19 +63,32 @@ pub(super) async fn seasons_of<C: ConnectionTrait>(
     db: &C,
     titles: &HashMap<Uuid, TitleIds>,
 ) -> Result<HashMap<Uuid, (Held, TitleIds)>, DbErr> {
-    let mut found = HashMap::new();
-    for (media_id, ids) in titles {
-        let (Some(entry), None) = (ids.anilist, ids.tmdb) else {
-            continue;
-        };
-        if let Some(held) = store::held_by(db, entry).await? {
-            let public = catalog::primary_refs(db, &[held.media_id]).await?;
+    let entry = |ids: &TitleIds| ids.anilist.filter(|_| ids.tmdb.is_none());
+    let entries: Vec<i32> = titles.values().filter_map(entry).collect();
+    let seasons = seasons_holding(db, &entries).await?;
+    Ok(titles
+        .iter()
+        .filter_map(|(id, ids)| Some((*id, seasons.get(&entry(ids)?)?.clone())))
+        .collect())
+}
+
+/// The TMDB season that holds each of the AniList `entries`, by the entry,
+/// with the show's ids.
+pub(super) async fn seasons_holding<C: ConnectionTrait>(
+    db: &C,
+    entries: &[i32],
+) -> Result<HashMap<i32, (Held, TitleIds)>, DbErr> {
+    let held = store::held_by(db, entries).await?;
+    let shows: Vec<Uuid> = held.values().map(|held| held.media_id).collect();
+    let public = catalog::primary_refs(db, &shows).await?;
+    Ok(held
+        .into_iter()
+        .map(|(entry, held)| {
             let show = TitleIds {
                 tmdb: public.get(&held.media_id).map(|id| id.numeric),
                 ..TitleIds::default()
             };
-            found.insert(*media_id, (held, show));
-        }
-    }
-    Ok(found)
+            (entry, (held, show))
+        })
+        .collect())
 }

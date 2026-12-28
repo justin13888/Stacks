@@ -12,9 +12,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { reportFailure } from "@/components/ui/error-state";
-import { Poster } from "@/components/ui/poster";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { toast } from "@/components/ui/toast";
+import { TitlePoster } from "@/features/availability/title-poster";
 import { useNotInterested } from "@/features/blocklist/use-blocklist";
 import { addToLibrary, invalidateTracking } from "@/features/library/entry";
 import { AddToListDialog } from "@/features/lists/add-to-list";
@@ -79,9 +79,9 @@ export function TitleCard({
         params={{ ref: title.ref }}
         className="flex flex-col gap-1.5 rounded-poster focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
-        <Poster
-          src={title.poster_url}
-          title={name}
+        <TitlePoster
+          of={title}
+          name={name}
           size={size}
           className="w-full transition-transform duration-(--duration-base) group-hover:-translate-y-0.5"
         />

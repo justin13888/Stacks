@@ -17,10 +17,10 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    Change, ServiceError, ServiceLink, StreamingService, Title, TitleIds, WatchChange, numbering,
+    Change, ServiceError, ServiceLink, StreamingService, Title, WatchChange, numbering, title_ids,
 };
-use crate::entity::enums::{JobType, RefProvider, WatchChangeKind};
-use crate::entity::{beam_outbox, episode, media_ref};
+use crate::entity::enums::{JobType, WatchChangeKind};
+use crate::entity::{beam_outbox, episode};
 use crate::jobs::handlers::link_merge::{LinkMergePayload, MAX_ATTEMPTS};
 use crate::jobs::repo::build_job;
 use crate::jobs::runner::backoff_for;
@@ -337,21 +337,7 @@ async fn changes<C: ConnectionTrait>(
     db: &C,
     rows: &[beam_outbox::Model],
 ) -> Result<Vec<WatchChange>, DbErr> {
-    let mut titles: HashMap<Uuid, TitleIds> = HashMap::new();
-    let refs = media_ref::Entity::find()
-        .filter(media_ref::Column::MediaId.is_in(rows.iter().map(|r| r.media_id)))
-        .all(db)
-        .await?;
-    for r in refs {
-        let ids = titles.entry(r.media_id).or_default();
-        match r.provider {
-            RefProvider::Tmdb => ids.tmdb = r.external_id.parse().ok(),
-            RefProvider::Anilist => ids.anilist = r.external_id.parse().ok(),
-            RefProvider::Imdb => ids.imdb = Some(r.external_id),
-            RefProvider::Tvdb => ids.tvdb = r.external_id.parse().ok(),
-            RefProvider::Mal => {}
-        }
-    }
+    let titles = title_ids(db, rows.iter().map(|r| r.media_id)).await?;
     let seasons = numbering::seasons_of(db, &titles).await?;
     let episodes: Vec<Uuid> = rows.iter().filter_map(|r| r.episode_id).collect();
     let numbers = catalog::episode_numbers(db, &episodes).await?;

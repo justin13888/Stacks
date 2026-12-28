@@ -6,6 +6,8 @@
 //! failure leaves what was known. A refresh of either title makes its seasons
 //! due again, so an airing one keeps up.
 
+use std::collections::HashMap;
+
 use chrono::{TimeDelta, Utc};
 use sea_orm::ActiveValue::{Set, Unchanged};
 use sea_orm::sea_query::Expr;
@@ -353,25 +355,47 @@ impl Held {
         let mut parts = self.parts.iter();
         parts.find_map(|p| p.number_of(self.entry, number))
     }
+
+    /// The entry's number for the season's episode `number`.
+    pub fn episode_of(&self, number: i32) -> Option<i32> {
+        let mut parts = self.parts.iter().filter_map(|p| p.entry_of(number));
+        parts.find_map(|(entry, number)| (entry == self.entry).then_some(number))
+    }
 }
 
-/// The one TMDB season that holds the AniList entry `entry`.
-pub async fn held_by<C: ConnectionTrait>(db: &C, entry: i32) -> Result<Option<Held>, DbErr> {
+/// The one TMDB season that holds each of the AniList `entries`, for those
+/// that one does.
+pub async fn held_by<C: ConnectionTrait>(
+    db: &C,
+    entries: &[i32],
+) -> Result<HashMap<i32, Held>, DbErr> {
+    if entries.is_empty() {
+        return Ok(HashMap::new());
+    }
     let rows = anime_season::Entity::find()
         .from_raw_sql(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT * FROM anime_seasons WHERE exact IS NULL AND parts @> $1 LIMIT 2",
-            [serde_json::json!([{ "entry": entry }]).into()],
+            "SELECT DISTINCT ON (s.id) s.* FROM unnest($1::integer[]) AS e (entry) \
+             JOIN anime_seasons s ON s.exact IS NULL \
+              AND s.parts @> jsonb_build_array(jsonb_build_object('entry', e.entry))",
+            [entries.to_vec().into()],
         ))
         .all(db)
         .await?;
-    let [row] = &rows[..] else {
-        return Ok(None);
-    };
-    Ok(Some(Held {
-        media_id: row.media_id,
-        season: row.season,
-        parts: parts(row),
-        entry,
-    }))
+    let seasons: Vec<_> = rows.iter().map(|row| (row, parts(row))).collect();
+    let held = entries.iter().filter_map(|&entry| {
+        let holds = |p: &Part| matches!(p.outcome, Outcome::Entry { entry: of, .. } if of == entry);
+        let mut holding = seasons.iter().filter(|(_, parts)| parts.iter().any(holds));
+        let (Some((row, parts)), None) = (holding.next(), holding.next()) else {
+            return None;
+        };
+        let held = Held {
+            media_id: row.media_id,
+            season: row.season,
+            parts: parts.clone(),
+            entry,
+        };
+        Some((entry, held))
+    });
+    Ok(held.collect())
 }

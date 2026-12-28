@@ -40,10 +40,10 @@ import { Button, IconButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState, reportFailure } from "@/components/ui/error-state";
 import { LoadMore } from "@/components/ui/load-more";
-import { Poster } from "@/components/ui/poster";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { toast } from "@/components/ui/toast";
+import { TitlePoster } from "@/features/availability/title-poster";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
 import { cn } from "@/lib/cn";
 import { SmartFilterSummary } from "./list-filter-editor";
@@ -354,7 +354,7 @@ function Row({
       <span className="w-6 text-right text-sm tabular-nums text-fg-subtle">
         {position}
       </span>
-      <Poster src={title.poster_url} title={name} size="xs" />
+      <TitlePoster of={title} name={name} size="xs" />
       <div className="flex min-w-0 flex-1 flex-col">
         <Link
           to="/titles/$ref"

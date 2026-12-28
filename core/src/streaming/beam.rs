@@ -6,16 +6,18 @@ use std::sync::Arc;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use stacks_link::ClientError;
 use stacks_link::wire::{
-    EndLink, LinkChange, LinkEvent, LinkEventBatch, LinkPlay, LinkPosition, LinkProgress,
-    LinkTitle, LinkTitleIds, LinkUnwatched, MAX_EVENTS, WatchState,
+    AvailabilityQuery, AvailableTitle, EndLink, LinkChange, LinkEvent, LinkEventBatch, LinkPlay,
+    LinkPosition, LinkProgress, LinkTitle, LinkTitleIds, LinkUnwatched, MAX_EVENTS, WatchState,
 };
 
+use super::availability::{Offer, Playable, PlayableEpisode, Wanted};
 use super::{
     Change, ServiceError, ServiceFuture, ServiceLink, StreamingService, Title, TitleIds,
     WatchChange, WatchedState,
 };
+use crate::entity::enums::MediaKind;
 use crate::library::ResumePoint;
-use crate::peers::Peers;
+use crate::peers::{BeamPeer, Peers};
 
 /// The highest season or episode number that is taken for one.
 const MAX_NUMBER: u32 = 10_000;
@@ -69,6 +71,28 @@ impl StreamingService for Beam {
         })
     }
 
+    fn availability<'a>(
+        &'a self,
+        link: &'a ServiceLink,
+        titles: &'a [Wanted],
+        episodes: bool,
+    ) -> ServiceFuture<'a, Vec<Playable>> {
+        Box::pin(async move {
+            let peer = self.named(link)?;
+            let query = AvailabilityQuery {
+                link: link.id,
+                titles: titles.iter().map(wire_wanted).collect(),
+                episodes,
+            };
+            match peer.client().availability(&query).await {
+                Ok(answer) => Ok(playable(peer, answer.titles)),
+                // An older Beam, which has no such operation.
+                Err(ClientError::Status(status)) if status.as_u16() == 404 => Ok(Vec::new()),
+                Err(e) => Err(e.into()),
+            }
+        })
+    }
+
     fn end<'a>(&'a self, link: &'a ServiceLink) -> ServiceFuture<'a, ()> {
         Box::pin(async move {
             let ended = EndLink { link: link.id };
@@ -78,7 +102,7 @@ impl StreamingService for Beam {
 }
 
 impl Beam {
-    fn named(&self, link: &ServiceLink) -> Result<&crate::peers::BeamPeer, ServiceError> {
+    fn named(&self, link: &ServiceLink) -> Result<&BeamPeer, ServiceError> {
         self.peers
             .named(&link.server)
             .ok_or_else(|| ServiceError::Later("the server is not configured".to_owned()))
@@ -138,23 +162,75 @@ fn point(position: LinkPosition) -> Option<ResumePoint> {
     })
 }
 
-fn wire_title(title: &Title) -> LinkTitle {
-    let ids = |ids: &TitleIds| LinkTitleIds {
+fn wire_ids(ids: &TitleIds) -> LinkTitleIds {
+    LinkTitleIds {
         tmdb: ids.tmdb.and_then(|id| id.try_into().ok()),
         imdb: ids.imdb.clone(),
         tvdb: ids.tvdb,
         anilist: ids.anilist.and_then(|id| id.try_into().ok()),
+    }
+}
+
+fn wire_wanted(wanted: &Wanted) -> LinkTitle {
+    let ids = wire_ids(&wanted.ids);
+    match wanted.kind {
+        MediaKind::Movie => LinkTitle::Movie { ids },
+        MediaKind::Show => LinkTitle::Show { ids },
+    }
+}
+
+/// What a Beam server says can be played there. A link that leads anywhere
+/// but to the address its users open is dropped, and so is its title.
+fn playable(peer: &BeamPeer, titles: Vec<AvailableTitle>) -> Vec<Playable> {
+    let small = |n: u32| i32::try_from(n).ok().filter(|_| n <= MAX_NUMBER);
+    let mut foreign = 0_usize;
+    let mut own = |url: &String| {
+        let own = peer.address().contains(url);
+        foreign += usize::from(!own);
+        own
     };
+    let mut out = Vec::new();
+    for title in titles {
+        let Ok(index) = usize::try_from(title.index) else {
+            continue;
+        };
+        if !own(&title.url) {
+            continue;
+        }
+        let episodes = title.episodes.into_iter().filter(|e| own(&e.url));
+        let episodes = episodes.filter_map(|e| {
+            Some(PlayableEpisode {
+                season: small(e.season)?,
+                number: small(e.number)?,
+                url: e.url,
+            })
+        });
+        let offer = Offer {
+            episodes: episodes.collect(),
+            url: title.url,
+        };
+        out.push(Playable { index, offer });
+    }
+    if foreign > 0 {
+        tracing::warn!(peer = %peer.name(), dropped = foreign,
+            "a Beam server sent links that are not under its configured address");
+    }
+    out
+}
+
+fn wire_title(title: &Title) -> LinkTitle {
     let number = |n: i32| u32::try_from(n).unwrap_or_default();
     match title {
-        Title::Movie { ids: movie } => LinkTitle::Movie { ids: ids(movie) },
+        Title::Movie { ids: movie } => LinkTitle::Movie {
+            ids: wire_ids(movie),
+        },
         Title::Episode {
             show,
             season,
             number: episode,
             air_date,
         } => LinkTitle::Episode {
-            show: ids(show),
+            show: wire_ids(show),
             season: number(*season),
             number: number(*episode),
             air_date: air_date.and_then(|d| {

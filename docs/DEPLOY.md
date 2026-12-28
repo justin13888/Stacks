@@ -441,6 +441,11 @@ exactly is listed under Settings → Connections as "Unmatched", with the reason
 The user picks the title and episode once, and the rest of the season follows,
 or dismisses it.
 
+Titles a user can play on one of their servers carry a badge, and the title's
+page links to them there. Stacks asks the servers as titles are shown and keeps
+the answers in memory for a minute. The links have to be under the server's
+`address`, or Stacks drops them and logs a warning.
+
 Each server proves itself with a key of its own, and each administrator gives
 the other one the key's **fingerprint**, over a channel you both trust.
 

@@ -17,11 +17,13 @@
 //! - [`numbering`] turns the episodes of an AniList entry into the ones of a
 //!   TMDB season, which the services number by.
 //! - [`states`] answers what the user has watched of some titles.
+//! - [`availability`] asks the services which titles the user can play.
 //!
 //! The newest change to a title wins. A play is added whenever it arrives, and
 //! an unwatching undoes the older plays of its own link only. Either clears an
 //! older resume position ([`positions`](crate::library::positions)).
 
+pub mod availability;
 pub mod beam;
 mod choices;
 pub mod held;
@@ -34,17 +36,22 @@ pub mod receive;
 pub mod sender;
 pub mod states;
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use futures::future::BoxFuture;
+use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use availability::{Availability, Playable, Wanted};
 pub use held::{ChoiceError, Unmatched, unmatched};
 pub use receive::{ReceiveError, Receiver};
 pub use sender::Sender;
 pub use states::{WatchedState, watched_states};
 
 use crate::entity::enums::{MediaKind, RefProvider, WatchChangeKind};
+use crate::entity::media_ref;
 use crate::library::ResumePoint;
 
 /// A user's link with a server.
@@ -78,6 +85,29 @@ impl TitleIds {
             .filter_map(|(provider, id)| Some((provider, id?)))
             .collect()
     }
+}
+
+/// Every id the catalog has for each title, by its row.
+async fn title_ids<C: ConnectionTrait>(
+    db: &C,
+    titles: impl IntoIterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, TitleIds>, DbErr> {
+    let refs = media_ref::Entity::find()
+        .filter(media_ref::Column::MediaId.is_in(titles))
+        .all(db)
+        .await?;
+    let mut titles: HashMap<Uuid, TitleIds> = HashMap::new();
+    for r in refs {
+        let ids = titles.entry(r.media_id).or_default();
+        match r.provider {
+            RefProvider::Tmdb => ids.tmdb = r.external_id.parse().ok(),
+            RefProvider::Anilist => ids.anilist = r.external_id.parse().ok(),
+            RefProvider::Imdb => ids.imdb = Some(r.external_id),
+            RefProvider::Tvdb => ids.tvdb = r.external_id.parse().ok(),
+            RefProvider::Mal => {}
+        }
+    }
+    Ok(titles)
 }
 
 /// What can be watched.
@@ -184,6 +214,15 @@ pub trait StreamingService: Send + Sync {
         link: &'a ServiceLink,
         changes: &'a [WatchChange],
     ) -> ServiceFuture<'a, ()>;
+
+    /// Which of `titles` the user may play, with links to them, and to each
+    /// playable episode of a show when `episodes` are wanted.
+    fn availability<'a>(
+        &'a self,
+        link: &'a ServiceLink,
+        titles: &'a [Wanted],
+        episodes: bool,
+    ) -> ServiceFuture<'a, Vec<Playable>>;
 
     /// Tell the service that the link was ended.
     fn end<'a>(&'a self, link: &'a ServiceLink) -> ServiceFuture<'a, ()>;

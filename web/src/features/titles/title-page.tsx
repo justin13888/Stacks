@@ -16,6 +16,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Poster } from "@/components/ui/poster";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { PlayOnBeam } from "@/features/availability/play-links";
 import {
   useHiddenRefs,
   withoutHidden,
@@ -51,6 +52,7 @@ export function TitlePage({ titleRef }: { titleRef: TitleRef }) {
   return (
     <article className="flex flex-col gap-8">
       <Hero title={title.data} name={name} entry={entryData} />
+      <PlayOnBeam titleRef={titleRef} entry={entryData} />
       {entry.isError ? (
         <ErrorState error={entry.error} onRetry={() => void entry.refetch()} />
       ) : entry.isPending ? (

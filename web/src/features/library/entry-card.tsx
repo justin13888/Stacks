@@ -8,10 +8,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Poster } from "@/components/ui/poster";
 import { ProgressRing } from "@/components/ui/progress-ring";
 import { Rating } from "@/components/ui/rating";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { TitlePoster } from "@/features/availability/title-poster";
 import { TagList } from "@/features/tags/tag-chip";
 import { displayTitle, usePreferences } from "@/features/titles/preferences";
 import { cn } from "@/lib/cn";
@@ -124,9 +124,9 @@ export function EntryCard({ entry }: { entry: LibraryEntry }) {
         params={{ ref: entry.title.ref }}
         className="flex flex-col gap-2 rounded-poster focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
-        <Poster
-          src={entry.title.poster_url}
-          title={name}
+        <TitlePoster
+          of={entry.title}
+          name={name}
           className="w-full transition-transform duration-(--duration-base) group-hover:-translate-y-0.5"
         />
         <span className="line-clamp-2 text-sm font-medium text-fg">{name}</span>

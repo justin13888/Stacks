@@ -32,6 +32,7 @@ use stacks_core::auth::AuthService;
 use stacks_core::media::MetadataProvider;
 use stacks_core::notifications::Channels;
 use stacks_core::peers::Peers;
+use stacks_core::streaming::Availability;
 
 use crate::limits::MemoryCounters;
 use crate::observe::Metrics;
@@ -98,6 +99,7 @@ pub struct App {
     pub auth: Arc<AuthService>,
     pub channels: Arc<Channels>,
     pub peers: Arc<Peers>,
+    pub availability: Arc<Availability>,
     pub settings: Arc<Settings>,
 }
 
@@ -157,6 +159,7 @@ pub fn router(
         .group(crate::stats::group())
         .group(crate::notifications::group())
         .group(crate::connections::group())
+        .group(crate::availability::group())
         .group(crate::admin::group());
 
     // Beam servers call beside the browsers' router, not through it: their

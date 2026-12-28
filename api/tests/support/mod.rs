@@ -43,6 +43,9 @@ use stacks_core::entity::enums::Role;
 use stacks_core::entity::{session, user};
 use stacks_core::notifications::Channels;
 use stacks_core::peers::Peers;
+use stacks_core::streaming::Availability;
+use stacks_core::streaming::availability::Pace;
+use stacks_core::streaming::beam::Beam;
 use uuid::Uuid;
 
 /// How long [`Env::stalling_client`]'s server waits for a body's next frame.
@@ -106,6 +109,8 @@ pub struct Env {
     pub channels: Arc<Channels>,
     /// This server without a link key, until a suite configures some peers.
     pub peers: Arc<Peers>,
+    /// How the Beam servers are asked what can be played.
+    pub pace: Pace,
     /// The Beam server a sweep signs its requests as.
     pub beam: Option<peers::Beam>,
     oidc: OidcConfig,
@@ -166,6 +171,7 @@ impl Env {
             document,
             channels: Arc::default(),
             peers: Arc::default(),
+            pace: Pace::default(),
             beam: None,
             oidc,
         })
@@ -204,11 +210,18 @@ impl Env {
         TestClient::new(service).with_coverage(&self.coverage)
     }
 
+    /// Asks this server's peers what can be played, remembering nothing yet.
+    pub fn availability(&self) -> Arc<Availability> {
+        let beam = Arc::new(Beam::new(self.peers.clone()));
+        Arc::new(Availability::new(self.peers.clone(), beam, self.pace))
+    }
+
     fn app(&self, db: DatabaseConnection, auth: AuthService, settings: Settings) -> App {
         App {
             auth: Arc::new(auth),
             channels: self.channels.clone(),
             peers: self.peers.clone(),
+            availability: self.availability(),
             db,
             metadata: Arc::new(self.metadata.clone()),
             settings: Arc::new(settings),
