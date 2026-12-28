@@ -32,7 +32,7 @@ export function ConnectionsSection() {
   return (
     <SettingsSection
       title="Connections"
-      description="Your accounts on Beam servers. To connect one, start in Beam and choose to connect Stacks. A connected server can see your account name, what you have watched and where you stopped, the titles you plan to watch and your favourites, but not your scores, notes, tags or other lists."
+      description="Your accounts on Beam servers. To connect one, start in Beam and choose to connect Stacks. A connected server can see your account name, what you have watched and where you stopped, the titles you plan to watch and your favourites, but not your scores, notes, tags or other lists. To show what you can play, Stacks also asks it about titles you view, including those in your lists."
     >
       {connections.isPending ? (
         <Skeleton className="h-20" />

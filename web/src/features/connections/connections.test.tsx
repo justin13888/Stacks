@@ -310,7 +310,7 @@ describe("connections in settings", () => {
   test("says what a connected server can see", async () => {
     const { section } = await openSettings([connection({})]);
     expect(section).toHaveTextContent(
-      "A connected server can see your account name, what you have watched and where you stopped, the titles you plan to watch and your favourites, but not your scores, notes, tags or other lists.",
+      "A connected server can see your account name, what you have watched and where you stopped, the titles you plan to watch and your favourites, but not your scores, notes, tags or other lists. To show what you can play, Stacks also asks it about titles you view, including those in your lists.",
     );
   });
 });
