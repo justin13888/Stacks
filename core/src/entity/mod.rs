@@ -20,6 +20,8 @@ pub mod media_ref;
 pub mod notification_batch;
 pub mod notification_preference;
 pub mod oidc_login_state;
+pub mod peer_nonce;
+pub mod peer_status;
 pub mod play;
 pub mod season;
 pub mod session;

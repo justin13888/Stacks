@@ -52,6 +52,8 @@ async fn seed(db: &DatabaseConnection) {
         INSERT INTO notification_outbox (user_id, channel, event_type, event_key, title, body, batch_id)
             VALUES ('{U}', 'matrix', 'new_episode', 'k', 't', 'b', '{B}');
         INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) VALUES ('{U}', '@bot:x', '@u:x');
+        INSERT INTO peer_nonces (fingerprint, nonce, keep_until) VALUES ('sha256:' || repeat('a', 64), 'n', now());
+        INSERT INTO peer_status (name) VALUES ('Den');
         "#
     );
     db.execute_unprepared(&sql).await.expect("seed every table");
@@ -211,6 +213,9 @@ async fn every_enum_column_has_a_check_constraint() {
         "UPDATE imports SET findings = '{}', no_place_count = 0, unexpected_count = 0",
         "UPDATE imports SET findings = '[]', no_place_count = -1, unexpected_count = 0",
         "UPDATE imports SET findings = '[]'", // findings without their counts
+        "UPDATE peer_nonces SET fingerprint = 'aa'",
+        "UPDATE peer_status SET reachable = true", // without when it was checked
+        "UPDATE peer_status SET last_error = 'x'", // without when it failed
     ] {
         assert_rejected_by_check(db, sql).await;
     }
@@ -348,7 +353,7 @@ async fn updated_at_is_maintained_by_trigger() {
 async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(4)).await.expect("down");
+    migration::Migrator::down(db, Some(5)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)
@@ -409,7 +414,7 @@ async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
     ))
     .await
     .expect("imports of every kind");
-    migration::Migrator::down(db, Some(2)).await.expect("down");
+    migration::Migrator::down(db, Some(3)).await.expect("down");
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -468,7 +473,7 @@ async fn migration_down_drops_everything_and_reapplies() {
 async fn the_upgrade_deletes_api_tokens_and_keeps_sessions() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(1)).await.expect("down");
+    migration::Migrator::down(db, Some(2)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)

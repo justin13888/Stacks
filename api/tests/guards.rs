@@ -1,8 +1,9 @@
 //! Every operation's guard, table-driven from the document: whatever
 //! operation an area adds, this checks it.
 //!
-//! - the session cookie is the only credential the document knows, and only
-//!   the operations below may be called without it;
+//! - the document knows two credentials, a user's session cookie and a Beam
+//!   server's signature. Only the operations below may be called without one,
+//!   and each of the others refuses the credential it does not take;
 //! - a guarded operation treats a request that carries a bearer token as
 //!   signed out, and admits a signed-in caller;
 //! - an administrative operation refuses a non-administrator's session.
@@ -17,13 +18,14 @@ use stacks_core::entity::enums::Role;
 use support::Credentials;
 use support::example::Examples;
 
-/// The operations open to anyone: signing in, the reference, and the
-/// probes.
-const OPEN: [&str; 6] = [
+/// The operations open to anyone: signing in, the reference, this server's
+/// public link key, and the probes.
+const OPEN: [&str; 7] = [
     "createOidcAuthorization",
     "createSession",
     "docs_api_docs",
     "docs_api_openapi_json",
+    "getLinkKey",
     "getLiveness",
     "getReadiness",
 ];
@@ -32,6 +34,8 @@ struct Guarded {
     method: Method,
     path: String,
     admin: bool,
+    /// Whether a Beam server calls it, and no user.
+    signed: bool,
 }
 
 /// The guarded operations, and the ids of the others.
@@ -45,10 +49,14 @@ fn operations(document: &Value) -> (Vec<Guarded>, Vec<String>) {
                 open.push(id.to_owned());
                 continue;
             };
+            let signed = *security == [json!({ "PeerSignature": [] })];
             let admin = if *security == [json!({ "SessionCookie": ["admin"] })] {
                 true
             } else {
-                assert_eq!(*security, [json!({ "SessionCookie": [] })], "{id}");
+                assert!(
+                    signed || *security == [json!({ "SessionCookie": [] })],
+                    "{id}"
+                );
                 false
             };
             let mut path = template.clone();
@@ -67,6 +75,7 @@ fn operations(document: &Value) -> (Vec<Guarded>, Vec<String>) {
                     .expect("a method"),
                 path,
                 admin,
+                signed,
             });
         }
     }
@@ -75,13 +84,17 @@ fn operations(document: &Value) -> (Vec<Guarded>, Vec<String>) {
 
 #[tokio::test]
 async fn every_operation_enforces_its_guard() {
-    let env = env!();
+    let mut env = env!();
+    env.connect_beam().await;
     let client = env.client();
     let document = serde_json::to_value(&env.document).expect("JSON");
     let schemes = document["components"]["securitySchemes"]
         .as_object()
         .expect("security schemes");
-    assert_eq!(schemes.keys().collect::<Vec<_>>(), ["SessionCookie"]);
+    assert_eq!(
+        schemes.keys().collect::<Vec<_>>(),
+        ["PeerSignature", "SessionCookie"]
+    );
 
     let (guarded, mut open) = operations(&document);
     open.sort();
@@ -109,6 +122,25 @@ async fn every_operation_enforces_its_guard() {
             let response = request().bearer(token).send().await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{at}");
         }
+
+        assert_eq!(
+            op.signed,
+            op.path.starts_with("/api/v1/peer/"),
+            "{at}: a peer operation is signed, and no other is"
+        );
+        // Signed requests carry no body here: the signature covers that.
+        let signed = env.sign(request(), op.method.as_str(), &op.path, b"");
+        if op.signed {
+            for user in [&ada, &root] {
+                let response = request().session(user).send().await;
+                assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{at}");
+                response.assert_problem_type(support::peers::SIGNATURE_REFUSED);
+            }
+            admitted(signed.send().await.status(), &at);
+            continue;
+        }
+        let response = signed.send().await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{at}");
 
         let response = request().session(&ada).send().await;
         if op.admin {

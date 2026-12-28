@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::ConfigError;
+use super::models::BeamServerConfig;
 
 /// A parsed `config.toml`. Every field is optional: environment variables
 /// override anything set here, and any required value left unset is reported
@@ -28,6 +29,15 @@ pub struct FileConfig {
     pub oidc: FileOidc,
     #[serde(default)]
     pub notifications: FileNotifications,
+    #[serde(default)]
+    pub link: FileLink,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct FileLink {
+    pub key: Option<String>,
+    #[serde(default)]
+    pub beam_servers: Vec<BeamServerConfig>,
 }
 
 #[derive(Debug, Default, Deserialize)]

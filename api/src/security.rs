@@ -1,8 +1,10 @@
 //! Who is calling, and what they may do.
 //!
-//! One credential reaches the API (docs/adr/0004-auth-sessions.md): the web
-//! app's **session**, an opaque token in the httpOnly `stacks_session`
-//! cookie, minted by `POST /api/v1/sessions` after an OpenID Connect sign-in.
+//! A user has one credential (docs/adr/0004-auth-sessions.md): the web app's
+//! **session**, an opaque token in the httpOnly `stacks_session` cookie,
+//! minted by `POST /api/v1/sessions` after an OpenID Connect sign-in. A
+//! configured Beam server has another, its **signature** over each request
+//! (docs/peer-protocol.md). Neither is read where the other is expected.
 //!
 //! Each guard is a type, so what an operation demands is both enforced and
 //! declared by its first argument:
@@ -11,18 +13,30 @@
 //! | --- | --- | --- |
 //! | [`SignedIn`] | a session | `[{SessionCookie: []}]` |
 //! | [`Administrator`] | an administrator's session | `[{SessionCookie: [admin]}]` |
+//! | [`SignedPeer`] | a configured peer's signature | `[{PeerSignature: []}]` |
 //!
 //! `admin` rides on the *scheme*, as its default scope, rather than on a
 //! `Scoped` guard, so both guards destructure as `Auth(caller)`.
+//!
+//! A signature covers the body, which a guard does not see. [`SignedPeer`]
+//! checks all but the body, and names nobody; who is calling is told only by
+//! [`Signed`](crate::peers::Signed), which every peer operation takes its body
+//! in, and which checks the rest.
+
+use std::time::Duration;
 
 use kynos::error::rejection::AuthRejection;
+use kynos::http::{HeaderMap, Method, Parts, Uri};
 use kynos::prelude::*;
-use kynos::security::carrier::ApiKey;
+use kynos::security::carrier::{ApiKey, Carries};
 use kynos::security::{Authenticates, Authenticator, Authorizer, Scope as KynosScope};
 use stacks_core::entity::{session, user};
+use stacks_core::peers::{CHECK_COOLDOWN, Refusal};
+use stacks_link::RequestHead;
 use uuid::Uuid;
 
 use crate::app::App;
+use crate::peers::Exchange;
 
 /// The cookie the session travels in.
 pub const SESSION_COOKIE: &str = "stacks_session";
@@ -187,6 +201,111 @@ macro_rules! cookie_scheme {
 }
 
 cookie_scheme!(Session, AdminSession);
+
+// --------------------------------------------------------------------- peers
+
+/// The headers a signature travels with (RFC 9421 and RFC 9530).
+#[derive(Debug, HeaderParams)]
+pub struct SignatureHeaders {
+    /// What the `ed25519` and `ml-dsa-65` signatures cover, and their
+    /// parameters.
+    #[header(rename = "Signature-Input")]
+    pub signature_input: String,
+    /// The SHA-256 of the body: `sha-256=:…:`.
+    #[header(rename = "Content-Digest")]
+    pub content_digest: String,
+    /// The key fingerprint of the server the request is for.
+    #[header(rename = "Stacks-Link-Receiver")]
+    pub stacks_link_receiver: String,
+}
+
+/// A request signed by a configured Beam server.
+#[derive(SecurityScheme)]
+#[security(api_key(in = "header", name = "Signature"))]
+#[security(name = "PeerSignature", credential = HeadVerified, challenge = "Signature")]
+#[security(unavailable, forbids = false, reads = SignatureHeaders, carrier = manual)]
+#[security(
+    description = "A Beam server's hybrid Ed25519 and ML-DSA-65 signatures over the request (HTTP Message Signatures, RFC 9421), as docs/peer-protocol.md specifies. Only servers the administrator configured are accepted."
+)]
+pub struct PeerSignature;
+
+/// A Beam server calls, and everything about its request but the body holds.
+pub type SignedPeer = Auth<PeerSignature>;
+
+/// That the head was verified. It names no peer on purpose: a request is
+/// somebody's only once [`Signed`](crate::peers::Signed) has read its body.
+pub struct HeadVerified(());
+
+/// The head of a request, for the signature over it.
+pub struct SignedHead {
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    exchange: Exchange,
+}
+
+impl Carries for PeerSignature {
+    type Presented = SignedHead;
+
+    fn present(parts: &Parts) -> Result<Option<SignedHead>, AuthRejection> {
+        // An operation mounted without `Signatures` has nowhere to keep what
+        // the body is checked against, and takes no request.
+        let exchange = parts
+            .extensions
+            .get::<Exchange>()
+            .cloned()
+            .ok_or_else(AuthRejection::unauthenticated)?;
+        Ok(Some(SignedHead {
+            method: parts.method.clone(),
+            uri: parts.uri.clone(),
+            headers: parts.headers.clone(),
+            exchange,
+        }))
+    }
+}
+
+impl Authenticator<PeerSignature, App> for Verifier {
+    async fn authenticate(
+        &self,
+        presented: SignedHead,
+        context: &App,
+    ) -> Result<HeadVerified, AuthRejection> {
+        let head = RequestHead {
+            method: &presented.method,
+            uri: &presented.uri,
+        };
+        let pending = context
+            .peers
+            .verify_head(&context.db, head, &presented.headers)
+            .await
+            .map_err(|refusal| refuse(&refusal, &presented.exchange))?;
+        presented.exchange.verified(pending);
+        Ok(HeadVerified(()))
+    }
+}
+
+impl Authenticates<PeerSignature> for App {
+    type Authenticator = Verifier;
+
+    fn authenticator(&self) -> &Verifier {
+        &Verifier
+    }
+}
+
+/// How long a peer waits before it sends a request again that could not be
+/// checked.
+const RETRY_PEER_AFTER: Duration = CHECK_COOLDOWN;
+
+/// The response to a refused request: a 503 when it may be fine and could not
+/// be checked, or else a 401, for which the reason is left in `exchange`.
+pub(crate) fn refuse(refusal: &Refusal, exchange: &Exchange) -> AuthRejection {
+    if refusal.is_temporary() {
+        AuthRejection::unavailable::<PeerSignature>().with_retry_after(RETRY_PEER_AFTER)
+    } else {
+        exchange.refused(refusal.to_string());
+        AuthRejection::unauthenticated()
+    }
+}
 
 #[cfg(test)]
 mod tests {

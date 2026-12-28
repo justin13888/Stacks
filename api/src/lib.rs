@@ -20,6 +20,7 @@ pub mod observe;
 pub mod ops;
 pub mod page;
 pub mod patch;
+pub mod peers;
 pub mod problem;
 pub mod security;
 pub mod sessions;

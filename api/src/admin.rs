@@ -1,5 +1,5 @@
-//! Administering the deployment: accounts, the background job queue, and
-//! whether notifications are getting out.
+//! Administering the deployment: accounts, the background job queue, whether
+//! notifications are getting out, and how the Beam servers are doing.
 //!
 //! Every operation here takes the [`Administrator`] guard: an administrator's
 //! session.
@@ -14,7 +14,10 @@ use stacks_core::entity::enums::{JobStatus as CoreJobStatus, JobType as CoreJobT
 use stacks_core::entity::{job, user};
 use stacks_core::jobs::{JobError, repo as jobs_repo};
 use stacks_core::notifications::{Channels, outbox};
+use stacks_core::peers::{Peers, status as peer_status};
 use stacks_core::user::{PurgeConfirmation, UserError, UserService, purge};
+use stacks_link::PeerAddress;
+use stacks_link::verify::CLOCK_SKEW_SECS;
 use uuid::Uuid;
 
 use crate::account::Role;
@@ -28,7 +31,7 @@ use crate::security::Administrator;
 #[derive(Tag)]
 #[tag(
     name = "admin",
-    description = "Accounts, the background job queue and notification delivery, for administrators."
+    description = "Accounts, the background job queue, notification delivery and Beam servers, for administrators."
 )]
 pub struct Admin;
 
@@ -495,6 +498,112 @@ async fn get_notification_delivery(
     Ok(Json(NotificationDelivery { channels: found }))
 }
 
+// -------------------------------------------------------------- Beam servers
+
+/// Whether a Beam server is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerState {
+    /// Not checked yet; the first check runs at startup.
+    Unchecked,
+    /// It answered the last check with the configured key.
+    Up,
+    /// It did not; `last_error` says why.
+    Down,
+}
+
+/// A Beam server the configuration names, and how it is doing. No member is
+/// secret.
+#[derive(Clone, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+pub struct AdminPeer {
+    pub name: String,
+    /// The address its users open.
+    pub address: String,
+    /// The address this server calls.
+    pub server_address: String,
+    /// The fingerprint its key has to have.
+    pub fingerprint: String,
+    pub state: PeerState,
+    /// When it was last checked.
+    pub checked_at: Option<jiff::Timestamp>,
+    /// When it last passed a check, or sent a request that was accepted.
+    pub last_contact_at: Option<jiff::Timestamp>,
+    /// How many seconds its clock is ahead of this server's; negative when it
+    /// is behind.
+    pub clock_difference_seconds: Option<i64>,
+    /// Why the last failed check failed, and when it was. Kept once the
+    /// server is back.
+    pub last_error: Option<String>,
+    pub last_failed_at: Option<jiff::Timestamp>,
+}
+
+/// This server's link key and the Beam servers it trusts.
+#[derive(Clone, Debug, PartialEq, Eq, Schema, Serialize, Deserialize)]
+pub struct AdminPeers {
+    /// The fingerprint of this server's own key, for the administrator of a
+    /// Beam server. `null` when it has no key.
+    pub fingerprint: Option<String>,
+    /// How many seconds one server's clock may be ahead of the other's before
+    /// the server that is behind refuses its signed requests.
+    pub clock_tolerance_seconds: i64,
+    /// Every configured Beam server; empty when none is.
+    pub beam_servers: Vec<AdminPeer>,
+}
+
+/// What reading the Beam servers can fail with.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum PeersError {
+    #[error(transparent)]
+    #[problem(transparent)]
+    Internal(#[from] Internal),
+}
+
+/// An address as an administrator writes it, without the final slash.
+fn origin(address: &PeerAddress) -> String {
+    address.as_url().as_str().trim_end_matches('/').to_owned()
+}
+
+/// Read this server's link fingerprint and how each Beam server is doing.
+#[kynos::get("/admin/peers", operation_id = "getPeers")]
+async fn get_peers(
+    Auth(_caller): Administrator,
+    Inject(db): Inject<DatabaseConnection>,
+    Inject(peers): Inject<Arc<Peers>>,
+) -> Result<Json<AdminPeers>, PeersError> {
+    let mut found = peer_status::of(&db, &peers).await.map_err(Internal::log)?;
+    let beam_servers = peers.beam_servers().iter().map(|peer| {
+        let status = found.remove(peer.name());
+        let status = status.as_ref();
+        AdminPeer {
+            name: peer.name().to_owned(),
+            address: origin(peer.address()),
+            server_address: origin(peer.server_address()),
+            fingerprint: peer.fingerprint().to_string(),
+            state: match status.and_then(|s| s.reachable) {
+                None => PeerState::Unchecked,
+                Some(true) => PeerState::Up,
+                Some(false) => PeerState::Down,
+            },
+            checked_at: status
+                .and_then(|s| s.checked_at)
+                .map(crate::temporal::timestamp),
+            last_contact_at: status
+                .and_then(|s| s.last_contact_at)
+                .map(crate::temporal::timestamp),
+            clock_difference_seconds: status.and_then(|s| s.clock_difference_secs),
+            last_error: status.and_then(|s| s.last_error.clone()),
+            last_failed_at: status
+                .and_then(|s| s.last_failed_at)
+                .map(crate::temporal::timestamp),
+        }
+    });
+    Ok(Json(AdminPeers {
+        fingerprint: peers.public_key().map(|key| key.fingerprint().to_string()),
+        clock_tolerance_seconds: CLOCK_SKEW_SECS,
+        beam_servers: beam_servers.collect(),
+    }))
+}
+
 pub(crate) fn group() -> Group<App> {
     Group::new("/").tag::<Admin>().mount(kynos::routes![
         list_users,
@@ -503,5 +612,6 @@ pub(crate) fn group() -> Group<App> {
         list_jobs,
         retry_job,
         get_notification_delivery,
+        get_peers,
     ])
 }

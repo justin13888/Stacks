@@ -1,7 +1,8 @@
-# ADR 0004: Sign-in and sessions
+# ADR 0004: Sign-in, sessions and peer signatures
 
 - Status: accepted
-- Date: 2026-10-23, revised 2026-12-27 (API tokens removed, #184)
+- Date: 2026-10-23, revised 2026-12-27 (API tokens removed, #184) and
+  2026-12-28 (peer signatures, #220)
 - Issue: #6
 
 ## Context
@@ -110,18 +111,53 @@ an unsafe request whose `Sec-Fetch-Site` says it came from another site.
 
 ### Guards
 
-The session is the only credential, so there are two guards:
+The session is the only credential a user has. A peer signature, below, is a
+server's. Each has its own scheme in the OpenAPI document and its own guards:
 
 | Guard | Accepts | Used by |
 | --- | --- | --- |
 | `SignedIn` | a session | everything of the caller's own |
 | `Administrator` | an administrator's session | `/admin/*` |
+| `SignedPeer` | a configured Beam server's signature | `/peer/*`, except `/peer/key`, which anyone may read |
+
+Neither credential is read where the other is expected: a session cookie at a
+peer operation is an unsigned request, and a signed request at any other
+operation is signed out.
 
 Anyone else's session at an administrative operation gets 403
 `administrator-required`. A request without the cookie is signed out (401),
 whatever `Authorization` header it carries. A valid session of a deactivated
 account gets 403 `account-deactivated`. `api/tests/guards.rs` checks every
 operation in the document.
+
+### Peer signatures
+
+A Beam server the administrator configured calls Stacks with an HTTP Message
+Signature over each request, made with Ed25519 and ML-DSA-65 together
+([the protocol](../peer-protocol.md); #220). It holds nothing Stacks issued, so
+there is no secret to store or leak on this side.
+
+- **Who is a peer is configuration**, never something a request or a user can
+  add: a name, an address and the fingerprint of the peer's key. Stacks fetches
+  the key itself from the configured address and holds it to the fingerprint,
+  and never replaces one that matched. A peer without a known key gets a 503,
+  not a 401, because its request may be fine.
+- **A signature covers the body, and a guard does not see one.** `SignedPeer`
+  verifies the head, so a stranger is refused before its body is read. The
+  extractor every peer operation takes its body in, `Signed<_>`, then reads at
+  most 256 KiB, checks the digest, and spends the nonce. Only it names the
+  peer, so an operation cannot act for a peer whose body was not checked.
+- **Nonces are rows** in `peer_nonces` until the request could no longer be
+  accepted, so a request cannot be replayed across a restart. When one cannot
+  be written, the request is refused with a 503.
+- **The 401 has the protocol's type**, `signature-refused`, and says what was
+  wrong. A guard can only answer `about:blank`, so the interceptor on the peer
+  operations, `Signatures`, writes it.
+- These operations are mounted beside the ones browsers call, with a rate limit
+  of their own and without the Fetch Metadata check, which protects a cookie
+  they do not read.
+- A refused request is logged and counted, and is not shown against a peer: the
+  key it names is a claim until the signatures verify.
 
 The operator's `/metrics` listener is not part of this API: a scraper sends
 `WW_METRICS_TOKEN` there (ADR 0005).

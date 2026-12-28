@@ -1,7 +1,7 @@
 # ADR 0005: Logs, metrics and probes
 
 - Status: accepted
-- Date: 2026-10-23
+- Date: 2026-10-23, revised 2026-12-28 (peer metrics, #220)
 - Issue: #6
 
 ## Context
@@ -42,11 +42,21 @@ The `metrics` facade with `metrics-exporter-prometheus` 0.19.
 | `stacks_notifications_waiting` | `channel` | the notification dispatcher |
 | `stacks_notifications_delivered_total` | `channel` | the notification dispatcher (messages, each of one or more alerts) |
 | `stacks_notification_failures_total` | `channel`, `reason` | the notification dispatcher |
+| `stacks_peer_up` | `peer` | the check of each Beam server (1 when it answers with the key its fingerprint names) |
+| `stacks_peer_check_failures_total` | `peer`, `reason` | the check of each Beam server |
+| `stacks_peer_clock_difference_seconds` | `peer` | the check of each Beam server (positive when its clock is ahead) |
+| `stacks_peer_last_contact_timestamp_seconds` | `peer` | the last check that passed or signed request accepted (Unix time) |
+| `stacks_peer_requests_accepted_total` | `peer` | the signature check of peer operations |
+| `stacks_peer_requests_refused_total` | `reason` | the signature check of peer operations |
 
 HTTP series are labelled by the operation's `operationId`, which a kynos
 `Observer` receives with every response, and never by the request path: the
 label set is the API's own vocabulary and is bounded by it. A request that
 matched no operation is `operation="unmatched"`.
+
+`peer` is the name the administrator gave a Beam server, so configuration
+bounds it. A refused request is counted by reason only: until its signatures
+verify, the peer it names is a claim anyone can make.
 
 `GET /metrics` is served on a separate operator listener, `WW_METRICS_BIND`
 (default `0.0.0.0:9095`; empty disables it), from its own router and its own

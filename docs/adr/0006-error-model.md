@@ -23,6 +23,9 @@ and occasionally a header such as `Retry-After`. A client branches on
 
 - Stacks' own types are `https://github.com/justin13888/Stacks/blob/master/docs/adr/0006-error-model.md#<slug>`,
   so each one links to its entry below (`api::problem::BASE`).
+- What Beam servers call answers with the types the
+  [link protocol](../peer-protocol.md#problems) names, because both
+  servers have to know them.
 - Failures kynos itself detects carry `type: about:blank`: an unparseable
   path, query or header parameter (400), a malformed JSON body (400), a body
   that does not match its schema (422, with an `errors` list of JSON
@@ -329,6 +332,11 @@ deployment always keeps one administrator who can sign in.
 
 409. Only a failed job can be retried; this one is still queued, running,
 or done.
+
+### link-not-configured
+
+404 (`getLinkKey`). The administrator gave this server no link key
+(`WW_LINK_KEY`), so there is no public key to read.
 
 ## Alternatives rejected
 

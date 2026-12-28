@@ -1,4 +1,6 @@
 //! The `stacks-api` server.
+//!
+//! With `generate-link-key` it only prints a new link key and exits.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -15,6 +17,8 @@ use stacks_core::auth::oidc::OidcProvider;
 use stacks_core::auth::{AuthError, AuthService};
 use stacks_core::jobs::{JobContext, JobRunner};
 use stacks_core::notifications::Channels;
+use stacks_core::peers::{CHECK_INTERVAL, Peers};
+use stacks_link::{KeyError, SecretKey};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 use tracing_subscriber::{EnvFilter, fmt};
@@ -23,6 +27,19 @@ use tracing_subscriber::{EnvFilter, fmt};
 async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
     color_eyre::install()?;
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("generate-link-key") => {
+            print!("{}", new_link_key()?);
+            return Ok(());
+        }
+        Some(other) => {
+            return Err(eyre!(
+                "unknown command {other:?}: run stacks-api alone to serve, or with \
+                 generate-link-key"
+            ));
+        }
+    }
 
     // Logging starts once the configuration is known, so its `log_level`
     // (`WW_LOG_LEVEL` over config.toml) sets the filter. A configuration
@@ -48,6 +65,11 @@ async fn main() -> Result<()> {
     let channels =
         Channels::new(&config.notifications).map_err(|e| eyre!("notification channels: {e}"))?;
     let channels = Arc::new(channels);
+    let peers = Peers::new(&config.link).map_err(|e| eyre!("Beam servers: {e}"))?;
+    let peers = Arc::new(peers);
+    if let Some(key) = peers.public_key() {
+        info!(fingerprint = %key.fingerprint(), "this server's link key");
+    }
     let matrix = config.notifications.matrix.as_ref();
     let matrix_id_claim = matrix.map(|m| m.id_claim.clone());
     let oidc = stacks_core::auth::service::oidc_provider(&config.oidc, matrix_id_claim)
@@ -70,6 +92,13 @@ async fn main() -> Result<()> {
         .with_retention(config.jobs)
         .run(Duration::from_secs(10), stop_jobs.clone()),
     );
+
+    // A peer that is down is found out here, beside the server and not before
+    // it.
+    tokio::spawn({
+        let (peers, db, stop) = (peers.clone(), db.clone(), stop_jobs.clone());
+        async move { peers.watch(&db, CHECK_INTERVAL, stop).await }
+    });
 
     if !config.server.metrics_bind.trim().is_empty() {
         let addr: SocketAddr = config
@@ -102,6 +131,7 @@ async fn main() -> Result<()> {
         metadata,
         auth,
         channels,
+        peers,
         settings: Arc::new(settings),
     })?;
     let server = Server::new(service)
@@ -128,6 +158,18 @@ async fn main() -> Result<()> {
         }
         outcome => Ok(outcome?),
     }
+}
+
+/// A new link key for this server, as the administrator is told about it. The
+/// secret is shown this once and kept nowhere.
+fn new_link_key() -> Result<String, KeyError> {
+    let (key, secret) = SecretKey::generate()?;
+    Ok(format!(
+        "Secret, for WW_LINK_KEY on this server. Keep it like a password:\n\n  {}\n\n\
+         Fingerprint, for the administrator of the Beam server:\n\n  {}\n",
+        secret.expose(),
+        key.fingerprint(),
+    ))
 }
 
 /// With a client key, show its public half and refuse a provider that cannot
@@ -212,7 +254,7 @@ async fn cancel_on_signal(token: CancellationToken) {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_sign_in, log_filter, with_metrics};
+    use super::{check_sign_in, log_filter, new_link_key, with_metrics};
     use stacks_core::auth::oidc::{OidcHttp, OidcProvider};
     use stacks_core::config::models::{ClientCredential, OidcConfig};
     use stacks_core::media::{CameoProvider, ProviderSettings};
@@ -278,6 +320,19 @@ mod tests {
         check_sign_in(&keyed("http://127.0.0.1:9"))
             .await
             .expect("Stacks starts");
+    }
+
+    #[test]
+    fn a_generated_link_key_loads_and_has_the_printed_fingerprint() {
+        let printed = new_link_key().expect("a key");
+        let word = |prefix: &str| {
+            printed
+                .split_whitespace()
+                .find(|word| word.starts_with(prefix))
+                .expect("printed")
+        };
+        let key = stacks_link::SecretKey::from_encoded(word("stacks-link-sk1_")).expect("a secret");
+        assert_eq!(key.fingerprint().to_string(), word("sha256:"));
     }
 
     #[test]

@@ -176,6 +176,8 @@ The API reads environment variables, layered over an optional TOML file
 | `WW_SMTP_USERNAME` | no | — | The account to sign in with; needs the password too. Unset sends without signing in. |
 | `WW_SMTP_PASSWORD` | no | — | That account's password. |
 | `WW_SMTP_FROM` | no | — | The sender, `stacks@example.com` or `Stacks <stacks@example.com>`. |
+| `WW_LINK_KEY` | no | — | This server's secret key for links with Beam servers, from `stacks-api generate-link-key`; see [Beam servers](docs/DEPLOY.md#beam-servers). |
+| `WW_BEAM_SERVERS` | no | — | The Beam servers this server trusts, as a JSON list; see [Beam servers](docs/DEPLOY.md#beam-servers). Needs `WW_LINK_KEY`. |
 | `WW_JOB_RETENTION_DAYS` | no | `30` | Days a completed background job is kept before the daily prune deletes it; `0` keeps them forever. |
 | `WW_FAILED_JOB_RETENTION_DAYS` | no | `90` | Days a failed background job is kept; `0` keeps them forever. |
 | `WW_METADATA_CONNECT_TIMEOUT_SECS` | no | `3` | Connect timeout per TMDB / AniList attempt. |
@@ -196,9 +198,10 @@ committed as [`web/openapi.json`](web/openapi.json). Errors are RFC 9457
 problem documents ([ADR 0006](docs/adr/0006-error-model.md)). Titles are
 named by refs such as `tmdb:movie:550` or `anilist:show:21`.
 
-The session cookie a sign-in sets is the only credential. There are no API
-tokens, so nothing outside a signed-in browser is given access
-([ADR 0004](docs/adr/0004-auth-sessions.md)).
+The session cookie a sign-in sets is the only credential a user has. There
+are no API tokens. The one other caller is a Beam server the administrator
+[connected](docs/DEPLOY.md#beam-servers): it signs its requests, which reach
+only `/api/v1/peer/*` ([ADR 0004](docs/adr/0004-auth-sessions.md)).
 
 ## License
 

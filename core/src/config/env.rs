@@ -2,15 +2,16 @@ use std::env;
 
 use super::{
     ConfigError,
-    file::{FileConfig, FileMatrix, FileNotifications, FileSmtp},
+    file::{FileConfig, FileLink, FileMatrix, FileNotifications, FileSmtp},
     models::{
         AuthConfig, CameoConfig, ClientCredential, Config, DatabaseConfig, ImportConfig,
-        JobsConfig, MatrixConfig, NotificationsConfig, OidcConfig, ServerConfig, SmtpConfig,
-        SmtpSecurity,
+        JobsConfig, LinkConfig, MatrixConfig, NotificationsConfig, OidcConfig, ServerConfig,
+        SmtpConfig, SmtpSecurity,
     },
 };
 use crate::auth::oidc::ClientKey;
 use crate::notifications::Channels;
+use crate::peers::Peers;
 
 /// Required value: environment variable, else config file, else error.
 fn require(key: &'static str, file: Option<String>) -> Result<String, ConfigError> {
@@ -200,6 +201,23 @@ fn smtp(file: FileSmtp) -> Result<Option<SmtpConfig>, ConfigError> {
     }))
 }
 
+/// This server's link key and the Beam servers it trusts. `servers`, the
+/// variable's value, holds the whole list as JSON, and replaces the file's.
+fn link(file: FileLink, servers: Option<&str>) -> Result<LinkConfig, ConfigError> {
+    let beam_servers = match servers {
+        Some(json) => serde_json::from_str(json).map_err(|e| {
+            ConfigError::Invalid(format!("WW_BEAM_SERVERS is not a list of servers: {e}"))
+        })?,
+        None => file.beam_servers,
+    };
+    let config = LinkConfig {
+        key: optional_opt("WW_LINK_KEY", file.key),
+        beam_servers,
+    };
+    Peers::new(&config).map_err(ConfigError::Invalid)?;
+    Ok(config)
+}
+
 /// Build the configuration, layering environment variables over `config.toml`.
 pub fn build(file: FileConfig) -> Result<Config, ConfigError> {
     let cors_allowed_origins = parse_csv(
@@ -208,8 +226,10 @@ pub fn build(file: FileConfig) -> Result<Config, ConfigError> {
     );
     validate_cors(&cors_allowed_origins)?;
     let notifications = notifications(file.notifications)?;
+    let link = link(file.link, env_value("WW_BEAM_SERVERS").as_deref())?;
     Ok(Config {
         notifications,
+        link,
         database: DatabaseConfig {
             url: require("WW_DATABASE_URL", file.database.url)?,
         },
@@ -431,6 +451,38 @@ mod tests {
             assert!(err.contains(named), "{err}");
             assert!(!err.contains("syt_secret"), "{err}");
         }
+    }
+
+    #[test]
+    fn an_unusable_beam_server_stops_the_start_by_name() {
+        let mut file = required();
+        file.link = toml::from_str("[[beam_servers]]\nname = \"den\"").unwrap();
+        let err = build(file).unwrap_err().to_string();
+        assert!(err.contains("WW_LINK_KEY"), "{err}");
+        assert!(build(required()).unwrap().link.beam_servers.is_empty());
+    }
+
+    #[test]
+    fn the_variable_replaces_the_files_beam_servers() {
+        let entry = |name: &str| {
+            let (address, print) = (format!("https://{name}.example"), "0".repeat(64));
+            serde_json::json!({"name": name, "address": address, "fingerprint": format!("sha256:{print}")})
+        };
+        let (_, key) = stacks_link::SecretKey::generate().unwrap();
+        let file = || FileLink {
+            key: Some(key.expose().to_owned()),
+            beam_servers: serde_json::from_value(serde_json::json!([entry("filed")])).unwrap(),
+        };
+        let name = |servers| link(file(), servers).unwrap().beam_servers[0].name.clone();
+        assert_eq!(name(None), "filed");
+        let list = serde_json::json!([entry("den")]).to_string();
+        assert_eq!(name(Some(&list)), "den");
+        assert!(link(file(), Some("[]")).unwrap().beam_servers.is_empty());
+        let err = link(file(), Some("den")).unwrap_err().to_string();
+        assert!(
+            err.contains("WW_BEAM_SERVERS is not a list of servers"),
+            "{err}"
+        );
     }
 
     #[test]

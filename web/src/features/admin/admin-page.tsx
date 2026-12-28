@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { formatInstant } from "@/lib/format";
 import { NotificationDelivery } from "./notifications";
+import { Peers } from "./peers";
 import { Users } from "./users";
 
 const PAGE = 50;
@@ -34,19 +35,23 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   failed: "Failed",
 };
 
-/** `/admin`: accounts, the background job queue, and notification delivery. */
+/**
+ * `/admin`: accounts, the background job queue, notification delivery and
+ * Beam servers.
+ */
 export function AdminPage({ selfId }: { selfId: string }) {
   return (
     <>
       <PageHeader
         title="Admin"
-        description="Accounts, background jobs and notifications."
+        description="Accounts, background jobs, notifications and Beam servers."
       />
       <Tabs defaultValue="users">
         <TabsList>
           <TabsTrigger value="users">Users</TabsTrigger>
           <TabsTrigger value="jobs">Jobs</TabsTrigger>
           <TabsTrigger value="notifications">Notifications</TabsTrigger>
+          <TabsTrigger value="peers">Beam servers</TabsTrigger>
         </TabsList>
         <TabsContent value="users">
           <Users selfId={selfId} />
@@ -56,6 +61,9 @@ export function AdminPage({ selfId }: { selfId: string }) {
         </TabsContent>
         <TabsContent value="notifications">
           <NotificationDelivery />
+        </TabsContent>
+        <TabsContent value="peers">
+          <Peers />
         </TabsContent>
       </Tabs>
     </>

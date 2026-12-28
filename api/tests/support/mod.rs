@@ -21,6 +21,7 @@ pub mod db;
 pub mod example;
 pub mod idp;
 pub mod metadata;
+pub mod peers;
 pub mod sweep;
 
 use std::sync::Arc;
@@ -40,6 +41,7 @@ use stacks_core::config::models::{
 use stacks_core::entity::enums::Role;
 use stacks_core::entity::{session, user};
 use stacks_core::notifications::Channels;
+use stacks_core::peers::Peers;
 use uuid::Uuid;
 
 /// How long [`Env::stalling_client`]'s server waits for a body's next frame.
@@ -65,11 +67,12 @@ pub fn problem(slug: &str) -> String {
     format!("{PROBLEMS}{slug}")
 }
 
-/// Settings for tests: a rate limit no suite reaches.
+/// Settings for tests: rate limits no suite reaches.
 pub fn settings() -> Settings {
     Settings {
         secure_cookies: false,
         rate_limit_per_minute: 1_000_000,
+        peer_rate_limit_per_minute: 1_000_000,
         ..Settings::default()
     }
 }
@@ -100,6 +103,10 @@ pub struct Env {
     pub document: Document,
     /// None configured, until a suite sets some.
     pub channels: Arc<Channels>,
+    /// This server without a link key, until a suite configures some peers.
+    pub peers: Arc<Peers>,
+    /// The Beam server a sweep signs its requests as.
+    pub beam: Option<peers::Beam>,
     oidc: OidcConfig,
 }
 
@@ -157,6 +164,8 @@ impl Env {
             coverage: Coverage::new(),
             document,
             channels: Arc::default(),
+            peers: Arc::default(),
+            beam: None,
             oidc,
         })
     }
@@ -198,6 +207,7 @@ impl Env {
         App {
             auth: Arc::new(auth),
             channels: self.channels.clone(),
+            peers: self.peers.clone(),
             db,
             metadata: Arc::new(self.metadata.clone()),
             settings: Arc::new(settings),
@@ -265,6 +275,7 @@ impl Env {
     pub fn limited_client(&self) -> TestClient<App> {
         self.client_with(Settings {
             rate_limit_per_minute: 1,
+            peer_rate_limit_per_minute: 1,
             ..settings()
         })
     }
