@@ -29,7 +29,7 @@ with the call site and answers a fixed body.
 
 ### Metrics
 
-The `metrics` facade with `metrics-exporter-prometheus` 0.18.
+The `metrics` facade with `metrics-exporter-prometheus` 0.19.
 
 | Series | Labels | From |
 | --- | --- | --- |
