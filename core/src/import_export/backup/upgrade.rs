@@ -36,7 +36,7 @@ type Migration = fn(Value) -> Result<Value, ReadError>;
 
 /// Every upgrade step, oldest first. `MIGRATIONS[n]` turns version `n` into
 /// `n + 1`, so there are exactly [`FORMAT_VERSION`] of them.
-const MIGRATIONS: [Migration; FORMAT_VERSION as usize] = [v0_to_v1, v1_to_v2, v2_to_v3];
+const MIGRATIONS: [Migration; FORMAT_VERSION as usize] = [v0_to_v1, v1_to_v2, v2_to_v3, v3_to_v4];
 
 /// A document read and brought up to the current version.
 #[derive(Debug, Clone, PartialEq)]
@@ -297,6 +297,15 @@ fn v2_to_v3(mut doc: Value) -> Result<Value, ReadError> {
     Ok(doc)
 }
 
+/// Version 3 → 4: a play's `source` may be `beam`, which no version 3 document
+/// has. Nothing else changed.
+fn v3_to_v4(mut doc: Value) -> Result<Value, ReadError> {
+    if let Value::Object(map) = &mut doc {
+        map.insert("format_version".into(), json!(4));
+    }
+    Ok(doc)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,6 +491,16 @@ mod tests {
         assert_eq!(run.completed_on, None);
         assert!(b.entries[1].runs.is_empty());
         assert_eq!(b.titles[1].refs[0].external_id, "21");
+    }
+
+    #[test]
+    fn version_3_reads_as_version_4_unchanged() {
+        let v3 = v2_to_v3(v1_to_v2(v1(json!([]))).unwrap()).unwrap();
+        let mut expected = v3.clone();
+        expected["format_version"] = json!(4);
+        assert_eq!(v3_to_v4(v3.clone()).unwrap(), expected);
+        let read = read(v3.to_string().as_bytes()).unwrap();
+        assert_eq!((read.read_version, read.backup.format_version), (3, 4));
     }
 
     #[test]

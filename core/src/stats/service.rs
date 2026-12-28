@@ -387,19 +387,19 @@ mod tests {
                 created_at: at("2020-01-01"),
                 updated_at: at("2020-01-01"),
             };
-            for day in plays {
-                self.data.plays.push(play::Model {
-                    id: Uuid::now_v7(),
-                    run_id: run.id,
-                    episode_id: (kind == MediaKind::Show).then(Uuid::now_v7),
-                    watched_at: Some(at(day)),
-                    source: PlaySource::Manual,
-                    import_id: None,
-                    voided_at: None,
-                    created_at: at(day),
-                    updated_at: at(day),
-                });
-            }
+            let logged = |day: &&str| play::Model {
+                id: Uuid::now_v7(),
+                run_id: run.id,
+                episode_id: (kind == MediaKind::Show).then(Uuid::now_v7),
+                watched_at: Some(at(day)),
+                source: PlaySource::Manual,
+                import_id: None,
+                beam_event_id: None,
+                voided_at: None,
+                created_at: at(day),
+                updated_at: at(day),
+            };
+            self.data.plays.extend(plays.iter().map(logged));
             self.data.entries.push((entry, media));
             self.data.runs.push(run);
             self

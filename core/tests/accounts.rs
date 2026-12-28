@@ -110,6 +110,13 @@ async fn credentials_and_ops(db: &sea_orm::DatabaseConnection, user_id: uuid::Uu
          VALUES ('{user_id}', 'new_episode', true);
          INSERT INTO beam_links (user_id, peer, beam_account_id, beam_account_name) \
          VALUES ('{user_id}', 'Den', '{user_id}', 'ada');
+         INSERT INTO beam_link_sync (link_id) \
+         SELECT id FROM beam_links WHERE user_id = '{user_id}';
+         INSERT INTO beam_events (link_id, event_id, kind, at) \
+         SELECT id, id, 'play', now() FROM beam_links WHERE user_id = '{user_id}';
+         INSERT INTO beam_outbox (link_id, kind, media_id, at) \
+         SELECT l.id, 'play', m.id, now() FROM beam_links l, (SELECT id FROM media LIMIT 1) m \
+         WHERE l.user_id = '{user_id}';
          INSERT INTO beam_pairings (user_id, peer, code_hash, expires_at) \
          VALUES ('{user_id}', 'Den', '{hash}', now());
          INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) \
@@ -139,6 +146,9 @@ async fn owned(db: &sea_orm::DatabaseConnection, table: &str, user_id: uuid::Uui
         }
         "import_items" => {
             format!("import_id IN (SELECT id FROM imports WHERE user_id = '{user_id}')")
+        }
+        "beam_events" | "beam_link_sync" | "beam_outbox" => {
+            format!("link_id IN (SELECT id FROM beam_links WHERE user_id = '{user_id}')")
         }
         "jobs" => format!(
             "payload->>'import_id' IN \
@@ -183,6 +193,9 @@ async fn user_tables(db: &sea_orm::DatabaseConnection) -> Vec<String> {
         "plays",
         "list_items",
         "import_items",
+        "beam_events",
+        "beam_link_sync",
+        "beam_outbox",
         "jobs",
     ] {
         tables.push(child.to_owned());

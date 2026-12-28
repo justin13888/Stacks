@@ -41,10 +41,11 @@ use crate::entity::{
     blocklist, entry_event, entry_tag, import, library_entry, list, list_item, media_ref,
     notification_preference, play, tag, user, watch_run,
 };
-use crate::library::events;
+use crate::library::{events, plays};
 use crate::lists::fractional_index;
 use crate::media::catalog;
 use crate::media::{MediaId, Provider};
+use crate::streaming::outbox;
 
 use super::format::{self, Backup};
 use super::upgrade::{self, LeftOutChannel, ReadError};
@@ -173,6 +174,7 @@ pub async fn restore(
         mode: options.mode,
         ids: HashMap::new(),
         claimed_events: HashSet::new(),
+        voided: Vec::new(),
         report: RestoreReport {
             read_version: read.read_version,
             mode: options.mode,
@@ -182,6 +184,7 @@ pub async fn restore(
         },
     };
     run.restore(&read.backup).await?;
+    outbox::backup_restored(&txn, user_id, &run.voided).await?;
     let report = run.report;
     if options.dry_run {
         txn.rollback().await?;
@@ -199,6 +202,7 @@ struct Restorer<'t> {
     ids: HashMap<Uuid, Uuid>,
     /// Local events this restore inserted or matched to a backup event.
     claimed_events: HashSet<Uuid>,
+    voided: Vec<play::Model>,
     report: RestoreReport,
 }
 
@@ -722,6 +726,7 @@ impl Restorer<'_> {
             watched_at: Set(p.watched_at),
             source: Set(p.source),
             import_id: Set(import_id),
+            beam_event_id: Set(None),
             voided_at: Set(p.voided_at),
             created_at: Set(p.created_at),
             updated_at: Set(p.updated_at),
@@ -765,13 +770,8 @@ impl Restorer<'_> {
             && let Some(voided_at) = p.voided_at
             && !self.restored_since(local.id, voided_at).await?
         {
-            play::ActiveModel {
-                id: Unchanged(local.id),
-                voided_at: Set(p.voided_at),
-                ..Default::default()
-            }
-            .update(self.txn)
-            .await?;
+            self.voided
+                .push(plays::void_play(self.txn, local.id, voided_at).await?);
             self.report.plays.updated += 1;
             return Ok(true);
         }

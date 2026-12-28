@@ -133,7 +133,7 @@ text_enum! {
 
 text_enum! {
     /// How a play was recorded.
-    PlaySource { Manual = "manual", Bulk = "bulk", Import = "import" }
+    PlaySource { Manual = "manual", Bulk = "bulk", Import = "import", Beam = "beam" }
 }
 
 text_enum! {
@@ -220,12 +220,42 @@ text_enum! {
         Import = "import",
         MetadataRefresh = "metadata_refresh",
         LinkEnd = "link_end",
+        LinkMerge = "link_merge",
     }
 }
 
 text_enum! {
     /// Whether a link with a Beam server is in use.
     LinkState { Active = "active", Ended = "ended" }
+}
+
+text_enum! {
+    /// What a change shared with a Beam server says of a movie or an episode.
+    WatchChangeKind { Play = "play", Unwatched = "unwatched" }
+}
+
+text_enum! {
+    /// What became of an event a Beam server sent.
+    BeamEventOutcome {
+        Applied = "applied",
+        /// It changed nothing: the title is in the trash, or the play is
+        /// there already.
+        Ignored = "ignored",
+        /// Its title matches nothing exactly, so it waits.
+        Held = "held",
+    }
+}
+
+text_enum! {
+    /// Why an event's title matches nothing exactly.
+    HeldReason {
+        /// No id the event has names a title.
+        NoMatch = "no_match",
+        /// Its ids name different titles.
+        SeveralMatches = "several_matches",
+        /// The title is known, but numbers its episodes in another way.
+        Numbering = "numbering",
+    }
 }
 
 text_enum! {

@@ -239,6 +239,8 @@ pub enum JobType {
     MetadataRefresh,
     /// Tells a Beam server that a link was ended here.
     LinkEnd,
+    /// Telling a Beam server what the user of a new link had watched.
+    LinkMerge,
 }
 
 impl From<CoreJobType> for JobType {
@@ -247,6 +249,7 @@ impl From<CoreJobType> for JobType {
             CoreJobType::Import => Self::Import,
             CoreJobType::MetadataRefresh => Self::MetadataRefresh,
             CoreJobType::LinkEnd => Self::LinkEnd,
+            CoreJobType::LinkMerge => Self::LinkMerge,
         }
     }
 }
@@ -257,6 +260,7 @@ impl From<JobType> for CoreJobType {
             JobType::Import => Self::Import,
             JobType::MetadataRefresh => Self::MetadataRefresh,
             JobType::LinkEnd => Self::LinkEnd,
+            JobType::LinkMerge => Self::LinkMerge,
         }
     }
 }

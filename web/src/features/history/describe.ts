@@ -115,10 +115,11 @@ export function describeChange(
         ],
       };
     case "play_logged": {
+      const where = change.play.source === "beam" ? " on Beam" : "";
       const undone =
         change.play.voided_at != null || voided.has(change.play.id);
       return {
-        lines: [`Watched ${playWords(change.play, name)}`],
+        lines: [`Watched ${playWords(change.play, name)}${where}`],
         undo: undone
           ? undefined
           : { kind: "void-play", playId: change.play.id },

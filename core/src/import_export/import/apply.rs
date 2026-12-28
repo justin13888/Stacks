@@ -23,6 +23,7 @@ use crate::entity::enums::{EntryEventKind, EntryStatus, PlaySource};
 use crate::entity::{entry_tag, library_entry, play, tag, watch_run};
 use crate::library::{events, plays, repo};
 use crate::media::catalog;
+use crate::streaming::outbox::{self, Queued, To};
 use crate::tags;
 
 /// Writes the plans of one import, all for different titles.
@@ -175,11 +176,13 @@ impl Adoption<'_> {
         Ok(runs.iter().map(|r| (r.entry_id, r.id)).collect())
     }
 
-    /// The plays, linked to the import.
+    /// The plays, linked to the import, and queued for the user's linked
+    /// servers.
     async fn log(&self, logging: &[Logging<'_>]) -> Result<(), DbErr> {
         let episodes = self.episodes(logging).await?;
         let at = now();
         let mut logged: Vec<(Uuid, play::Model)> = Vec::new();
+        let mut queued = Vec::new();
         for Logging {
             media_id,
             entry_id,
@@ -206,16 +209,19 @@ impl Adoption<'_> {
                     watched_at: plan.writes.watched_at,
                     source: PlaySource::Import,
                     import_id: Some(self.import_id),
+                    beam_event_id: None,
                     voided_at: None,
                     created_at: at,
                     updated_at: at,
                 };
+                queued.push(Queued::play(*media_id, &play));
                 (*entry_id, play)
             }));
         }
         let rows: Vec<play::Model> = logged.iter().map(|(_, p)| p.clone()).collect();
         plays::insert_plays(self.txn, &rows).await?;
-        self.record(EntryEventKind::PlayLogged, &logged).await
+        self.record(EntryEventKind::PlayLogged, &logged).await?;
+        outbox::queue(self.txn, self.user_id, To::AllBut(None), queued).await
     }
 
     /// The ids of the season 1 episodes the plans log, by title and number,

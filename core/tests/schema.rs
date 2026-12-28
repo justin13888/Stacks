@@ -3,63 +3,15 @@
 //! and undeletable user data.
 
 mod common;
+#[path = "schema/seed.rs"]
+mod seed;
 
 use migration::MigratorTrait;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, Iterable, Statement, TransactionTrait,
 };
+use seed::*;
 use stacks_core::entity::enums::*;
-
-const U: &str = "00000000-0000-7000-8000-000000000001";
-const M: &str = "00000000-0000-7000-8000-000000000002";
-const S: &str = "00000000-0000-7000-8000-000000000003";
-const E: &str = "00000000-0000-7000-8000-000000000004";
-const I: &str = "00000000-0000-7000-8000-000000000005";
-const LE: &str = "00000000-0000-7000-8000-000000000006";
-const R: &str = "00000000-0000-7000-8000-000000000007";
-const L: &str = "00000000-0000-7000-8000-000000000008";
-const T: &str = "00000000-0000-7000-8000-000000000009";
-const B: &str = "00000000-0000-7000-8000-00000000000a";
-const P: &str = "00000000-0000-7000-8000-00000000000b";
-const EV: &str = "00000000-0000-7000-8000-00000000000c";
-
-/// One valid row in every table.
-async fn seed(db: &DatabaseConnection) {
-    let sql = format!(
-        r#"
-        INSERT INTO users (id, oidc_issuer, oidc_subject, display_name) VALUES ('{U}', 'iss', 'sub', 'u');
-        INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ('{U}', repeat('a', 64), now() + interval '1 day');
-        INSERT INTO oidc_login_states (state, nonce, pkce_verifier, expires_at) VALUES ('st', 'n', 'v', now());
-        INSERT INTO media (id, kind, category, title) VALUES ('{M}', 'show', 'series', 'T');
-        INSERT INTO media_refs (media_id, provider, kind, external_id, is_primary) VALUES ('{M}', 'tmdb', 'show', '1', true);
-        INSERT INTO seasons (id, media_id, number) VALUES ('{S}', '{M}', 1);
-        INSERT INTO episodes (id, media_id, season_id, number) VALUES ('{E}', '{M}', '{S}', 1);
-        INSERT INTO imports (id, user_id, source, original_size) VALUES ('{I}', '{U}', 'mal_xml', 0);
-        INSERT INTO import_items (import_id, row_number, raw) VALUES ('{I}', 1, '{{}}');
-        INSERT INTO library_entries (id, user_id, media_id, status) VALUES ('{LE}', '{U}', '{M}', 'planning');
-        INSERT INTO watch_runs (id, entry_id, run_number) VALUES ('{R}', '{LE}', 1);
-        INSERT INTO plays (id, run_id, episode_id, source) VALUES ('{P}', '{R}', '{E}', 'manual');
-        INSERT INTO entry_events (id, entry_id, user_id, kind) VALUES ('{EV}', '{LE}', '{U}', 'entry_created');
-        INSERT INTO lists (id, user_id, name) VALUES ('{L}', '{U}', 'l');
-        INSERT INTO list_items (list_id, media_id, position) VALUES ('{L}', '{M}', 'V');
-        INSERT INTO tags (id, user_id, name) VALUES ('{T}', '{U}', 'x');
-        INSERT INTO entry_tags (entry_id, tag_id) VALUES ('{LE}', '{T}');
-        INSERT INTO blocklist (user_id, media_id) VALUES ('{U}', '{M}');
-        INSERT INTO jobs (job_type) VALUES ('import');
-        INSERT INTO notification_preferences (user_id, event_type, enabled) VALUES ('{U}', 'new_episode', true);
-        INSERT INTO notification_batches (id, user_id, channel, title, body, next_attempt_at)
-            VALUES ('{B}', '{U}', 'matrix', 't', 'b', now());
-        INSERT INTO notification_outbox (user_id, channel, event_type, event_key, title, body, batch_id)
-            VALUES ('{U}', 'matrix', 'new_episode', 'k', 't', 'b', '{B}');
-        INSERT INTO matrix_rooms (user_id, bot_id, matrix_id) VALUES ('{U}', '@bot:x', '@u:x');
-        INSERT INTO peer_nonces (fingerprint, nonce, keep_until) VALUES ('sha256:' || repeat('a', 64), 'n', now());
-        INSERT INTO peer_status (name) VALUES ('Den');
-        INSERT INTO beam_links (user_id, peer, beam_account_id, beam_account_name) VALUES ('{U}', 'Den', '1', 'u');
-        INSERT INTO beam_pairings (user_id, peer, code_hash, expires_at) VALUES ('{U}', 'Den', repeat('a', 64), now());
-        "#
-    );
-    db.execute_unprepared(&sql).await.expect("seed every table");
-}
 
 /// Run `sql` in a transaction that is always rolled back; return its error.
 async fn try_sql(db: &DatabaseConnection, sql: &str) -> Result<(), String> {
@@ -189,6 +141,31 @@ async fn every_enum_column_has_a_check_constraint() {
                 .collect(),
             "UPDATE notification_outbox SET event_type = '{v}'".into(),
         ),
+        (
+            WatchChangeKind::iter()
+                .map(WatchChangeKind::as_str)
+                .collect(),
+            "UPDATE beam_events SET kind = '{v}'".into(),
+        ),
+        (
+            WatchChangeKind::iter()
+                .map(WatchChangeKind::as_str)
+                .collect(),
+            "UPDATE beam_outbox SET kind = '{v}'".into(),
+        ),
+        (
+            BeamEventOutcome::iter()
+                .map(BeamEventOutcome::as_str)
+                .collect(),
+            "UPDATE beam_events SET outcome = '{v}', \
+             held = CASE WHEN '{v}' = 'held' THEN '{}'::jsonb END, \
+             held_reason = CASE WHEN '{v}' = 'held' THEN 'no_match' END"
+                .into(),
+        ),
+        (
+            HeldReason::iter().map(HeldReason::as_str).collect(),
+            "UPDATE beam_events SET outcome = 'held', held = '{}', held_reason = '{v}'".into(),
+        ),
     ];
 
     for (values, template) in &cases {
@@ -228,6 +205,10 @@ async fn every_enum_column_has_a_check_constraint() {
         "UPDATE beam_pairings SET code_hash = 'a'",
         "UPDATE beam_pairings SET confirmation_hash = repeat('b', 64)", // without the account
         "UPDATE beam_pairings SET confirmed_at = now()",                // without a confirmation
+        "UPDATE beam_events SET held = '{}', held_reason = 'no_match'", // while it is not held
+        "UPDATE beam_events SET outcome = 'held'",                      // without what is held
+        "UPDATE beam_outbox SET kind = 'unwatched', by_hand = true",
+        "UPDATE beam_outbox SET play_count = 0",
     ] {
         assert_rejected_by_check(db, sql).await;
     }
@@ -301,6 +282,7 @@ async fn append_only_and_undeletable_tables() {
         "UPDATE entry_events SET after = '{}'".to_string(),
         "UPDATE plays SET watched_at = now()".to_string(),
         "UPDATE plays SET episode_id = NULL".to_string(),
+        "UPDATE plays SET beam_event_id = NULL".to_string(),
         format!("UPDATE plays SET run_id = run_id, source = 'bulk' WHERE id = '{P}'"),
     ] {
         let err = try_sql(db, &sql)
@@ -365,7 +347,7 @@ async fn updated_at_is_maintained_by_trigger() {
 async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(6)).await.expect("down");
+    migration::Migrator::down(db, Some(7)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)
@@ -426,7 +408,7 @@ async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
     ))
     .await
     .expect("imports of every kind");
-    migration::Migrator::down(db, Some(4)).await.expect("down");
+    migration::Migrator::down(db, Some(5)).await.expect("down");
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -443,6 +425,20 @@ async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
             "{failed}; {failed}; {failed}; tmdb_json adopted; tmdb_json discarded; mal_xml planned"
         )
     );
+    migration::Migrator::up(db, None).await.expect("up");
+}
+
+/// Going back past the Beam sync keeps its plays, as ones the user logged.
+#[tokio::test]
+async fn going_back_keeps_the_plays_from_beam() {
+    let t = test_db!();
+    let db = &t.db;
+    seed(db).await;
+    migration::Migrator::down(db, Some(1)).await.expect("down");
+    assert_eq!(common::count(db, "plays WHERE source = 'manual'").await, 2);
+    try_sql(db, "UPDATE plays SET watched_at = now()")
+        .await
+        .expect_err("plays are append-only again");
     migration::Migrator::up(db, None).await.expect("up");
 }
 
@@ -485,7 +481,7 @@ async fn migration_down_drops_everything_and_reapplies() {
 async fn the_upgrade_deletes_api_tokens_and_keeps_sessions() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(3)).await.expect("down");
+    migration::Migrator::down(db, Some(4)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)

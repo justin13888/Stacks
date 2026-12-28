@@ -422,8 +422,14 @@ A [Beam](https://github.com/justin13888/Beam) server can exchange what users
 watched with Stacks. You name the servers Stacks trusts; no other can connect,
 and a user cannot add one. Once you have, users link their own accounts: they
 choose to connect Stacks in Beam, and approve it here. Settings lists their
-connections and ends them. This release makes and ends links; it does not yet
-exchange anything over one.
+connections and ends them.
+
+From then on, what a user finishes or marks in one shows in the other within
+seconds, and so does undoing it. A new link first shares what each side already
+has as watched, one play per title. Undoing a title in Beam takes back only the
+plays that came from that Beam server, and they can be restored from the
+history. A play whose title Stacks cannot match by an exact id is kept, but not
+shown yet.
 
 Each server proves itself with a key of its own, and each administrator gives
 the other one the key's **fingerprint**, over a channel you both trust.
@@ -479,7 +485,8 @@ plain `http://`, whoever is on the way reads what your users watch. Set
 `allow_http` only when the network between the servers encrypts by itself.
 
 **When a server is down**, or shows another key than the one you configured,
-Stacks starts and serves as usual. It checks every server once a minute, and
+Stacks starts and serves as usual, and keeps what its users watch until the
+server is back. It checks every server once a minute, and
 the Beam servers tab says which are reachable, when each was last heard from,
 how far its clock is off, and why the last check failed. Keep both clocks
 right: when one is more than 30 seconds ahead of the other, the server that is
