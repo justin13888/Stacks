@@ -420,6 +420,19 @@ fn a_manga_list_is_refused_whatever_says_so() {
     assert!(why.contains("<export>"), "{why}");
 }
 
+#[test]
+fn a_malformed_xml_file_is_refused_with_what_is_wrong_in_it() {
+    for (xml, wrong) in [
+        ("<myanimelist><anime></myanimelist>", "`</anime>`"),
+        ("<myanimelist>&#0;</myanimelist>", "0x0"),
+        ("<myanimelist>&#xzz;</myanimelist>", "invalid digit"),
+        ("<myanimelist><!-- ", "comment"),
+    ] {
+        let why = refusal(mal::parse_mal_xml(xml.as_bytes()));
+        assert!(why.starts_with("MAL XML: ") && why.contains(wrong), "{why}");
+    }
+}
+
 fn mal_page(id: i32, previous: Option<&str>, next: Option<&str>) -> Value {
     let mut paging = serde_json::Map::new();
     for (name, link) in [("previous", previous), ("next", next)] {

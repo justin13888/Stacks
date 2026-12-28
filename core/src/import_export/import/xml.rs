@@ -31,6 +31,18 @@ fn refuse(e: impl std::fmt::Display) -> ImportExportError {
     ImportExportError::ParseError(format!("MAL XML: {e}"))
 }
 
+/// Refuse what the reader refused. Its errors name only the kind of failure;
+/// what was wrong is in their sources.
+fn malformed(e: quick_xml::Error) -> ImportExportError {
+    let causes = std::iter::successors(Some(&e as &dyn std::error::Error), |e| e.source());
+    refuse(
+        causes
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(": "),
+    )
+}
+
 /// The root element of an XML file.
 pub fn document(data: &[u8]) -> Result<Element<'_>, ImportExportError> {
     let xml = std::str::from_utf8(data).map_err(refuse)?;
@@ -43,7 +55,7 @@ pub fn document(data: &[u8]) -> Result<Element<'_>, ImportExportError> {
     let mut root = None;
     loop {
         let start = position(&reader);
-        let event = reader.read_event().map_err(refuse)?;
+        let event = reader.read_event().map_err(malformed)?;
         let end = position(&reader);
         match event {
             Event::Start(tag) => {
@@ -67,7 +79,7 @@ pub fn document(data: &[u8]) -> Result<Element<'_>, ImportExportError> {
             Event::CData(text) => say(&mut open, &text.xml10_content())?,
             Event::GeneralRef(entity) => {
                 let name = entity.xml10_content();
-                match entity.resolve_char_ref().map_err(refuse)? {
+                match entity.resolve_char_ref().map_err(malformed)? {
                     Some(c) => say(&mut open, c.encode_utf8(&mut [0; 4]))?,
                     None => say(
                         &mut open,

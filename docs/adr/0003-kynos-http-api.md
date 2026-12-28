@@ -24,7 +24,7 @@ survives orval 8 and strict TypeScript with configuration alone.
 
 **kynos from crates.io** (0.4 when this was decided, 0.6 now), features
 `openapi31, macros, server, http1, http2, json, multipart, cookie,
-compression, trace, uuid1, time-jiff02, docs` (and `test-util` in tests).
+compression, trace, uuid1, time-jiff1, docs` (and `test-util` in tests).
 The API edge carries jiff instants and dates, which `api/src/temporal.rs`
 converts from core's chrono values: kynos 0.6 deprecates its chrono mapping. `openapi32` stays off, so a construct only 3.2 can
 describe does not compile, and `gen-openapi` exports with
