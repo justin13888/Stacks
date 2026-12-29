@@ -24,14 +24,22 @@ const OpenersContext = createContext<Openers>([]);
 /** The openers of each dialog on the page, by its content element. */
 const openersOf = new WeakMap<Element, Openers>();
 
-/** The element with focus, or the menu's trigger when that is a menu item. */
+/**
+ * The element with focus or, when that is a menu item or a `Select` option,
+ * the trigger of its popup.
+ */
 function currentOpeners(): Openers {
   let opener = document.activeElement;
-  // The item goes away with its menu, which Radix labels by its trigger.
-  const menu = opener?.closest("[role=menu]");
-  if (menu) {
+  // The item goes away with its popup. Radix labels a menu by its trigger, and
+  // points a select's trigger at the listbox while that is open.
+  const popup = opener?.closest("[role=menu], [role=listbox]");
+  if (popup?.matches("[role=menu]")) {
     opener = document.getElementById(
-      menu.getAttribute("aria-labelledby") ?? "",
+      popup.getAttribute("aria-labelledby") ?? "",
+    );
+  } else if (popup) {
+    opener = document.querySelector(
+      `[role=combobox][aria-controls="${popup.id}"]`,
     );
   }
   if (!(opener instanceof HTMLElement) || opener === document.body) return [];

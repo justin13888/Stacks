@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "./dropdown-menu";
+import { Select } from "./select";
 
 function Harness() {
   return (
@@ -89,6 +90,15 @@ function StateHarness() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <Select
+        label="Role"
+        value="user"
+        options={[
+          { value: "user", label: "User" },
+          { value: "admin", label: "Admin" },
+        ]}
+        onValueChange={() => setOpen("first")}
+      />
       <Dialog open={open === "first"} onOpenChange={close}>
         <DialogContent title="First">
           <Button onClick={() => setOpen("second")}>Next</Button>
@@ -146,6 +156,34 @@ describe("A Dialog opened from state", () => {
       await userEvent.keyboard("{Escape}");
       await closed();
       await waitFor(() => expect(button("More")).toHaveFocus());
+    },
+  );
+
+  test.each(["pointer", "keyboard"])(
+    "returns focus to the select when choosing an option opened it by %s",
+    async (how) => {
+      render(<StateHarness />);
+      const select = screen.getByRole("combobox", { name: "Role" });
+      if (how === "pointer") {
+        await userEvent.click(select);
+        await userEvent.click(screen.getByRole("option", { name: "Admin" }));
+      } else {
+        select.focus();
+        await userEvent.keyboard("{Enter}");
+        await screen.findByRole("option", { name: "Admin" });
+        await userEvent.keyboard("{ArrowDown}");
+        await waitFor(() =>
+          expect(screen.getByRole("option", { name: "Admin" })).toHaveFocus(),
+        );
+        await userEvent.keyboard("[Space]");
+      }
+      const dialog = await screen.findByRole("dialog", { name: "First" });
+      await waitFor(() =>
+        expect(dialog).toContainElement(document.activeElement as HTMLElement),
+      );
+      await userEvent.keyboard("{Escape}");
+      await closed();
+      await waitFor(() => expect(select).toHaveFocus());
     },
   );
 
