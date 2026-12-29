@@ -37,8 +37,8 @@ msrv = false
 semver = false
 powerset = false
 unused-deps = false
-# No `coverage`: it gates one percentage over the whole workspace; the coverage
-# commands below hold api, core and link to 80% each.
+# No `coverage`: it gates one percentage over the workspace, or over the packages
+# it lists; the coverage commands below hold api, core and link to 80% each.
 
 [js]
 package-manager = "bun"
@@ -94,7 +94,8 @@ command = ["mise", "run", "check:env-docs"]
 name = "compose"
 command = ["mise", "run", "check:compose"]
 
-# Against FILE_LENGTH_BASE, so that the allow-list only shrinks.
+# Against FILE_LENGTH_BASE, so that the allow-list only shrinks. Not `{base}`: on
+# a push to master the merge base is the pushed head, so nothing is compared.
 [[repo.command]]
 name = "file-length"
 command = ["mise", "run", "check:file-length"]

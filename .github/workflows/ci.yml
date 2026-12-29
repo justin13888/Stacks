@@ -34,8 +34,8 @@ env:
 jobs:
   # --- vibe-check (vibe-check.toml) ---
   # Every static check, unit test and coverage gate. The other jobs are what
-  # vibe-check cannot do, or not as strictly: the report-only cargo audit, the
-  # composed stack and the ci-ok aggregate. The PR title is pr-title.yml's.
+  # vibe-check cannot do: the composed stack and the ci-ok aggregate. The PR
+  # title is pr-title.yml's.
   vibe-check:
     name: vibe-check
     runs-on: ubuntu-latest
@@ -79,9 +79,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # The runner image ships a `stable` that may be a release behind, and
-      # `rustup toolchain install` can keep it as is, so every Rust job updates
-      # it first, then adds the components rust-toolchain.toml lists. Here it
-      # also keeps vibe-check's parallel checks from racing rustup for them.
+      # `rustup toolchain install` can keep it as is, so this updates it
+      # first, then adds the components rust-toolchain.toml lists. It also
+      # keeps vibe-check's parallel checks from racing rustup for them.
       - name: Install the toolchain
         run: |
           rustup update stable
@@ -101,7 +101,7 @@ jobs:
       # The contract command's packages: vibe-check installs only its scopes'.
       - name: Install the contract harness's dependencies
         run: cd web/contract && bun install --frozen-lockfile
-      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
+      - uses: getkono/vibe-check@a83081ac680d53e407ebea9f0b6d20432becc075 # v0.3.0
       # Absent (a warning) when the coverage results came from vibe-check's
       # result cache, which replays the verdict and not the files.
       - name: Upload coverage artifacts
@@ -111,24 +111,6 @@ jobs:
           path: |
             coverage-api.lcov
             coverage-core.lcov
-
-  # --- Security scanning ---
-  audit:
-    name: Security audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install the toolchain
-        run: |
-          rustup update stable
-          rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: "aqua:rustsec/rustsec/cargo-audit"
-      # Reports without failing; the gate is vibe-check's cargo-deny.
-      - name: cargo audit
-        run: mise run audit:vuln
 
   # --- Images + the composed stack, end to end (docs/QA.md) ---
   # Builds both images (amd64 only: the multi-arch build is release.yml's),
@@ -217,7 +199,7 @@ jobs:
     # Without it a failed job would skip ci-ok, and a skipped check passes.
     if: always()
     timeout-minutes: 10
-    needs: [vibe-check, audit, e2e]
+    needs: [vibe-check, e2e]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

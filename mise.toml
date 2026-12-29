@@ -515,6 +515,7 @@ depends = ["audit:deny", "audit:vuln"]
 [tasks."audit:deny"]
 run = "cargo deny check"
 
-# RustSec advisories — surfaces findings without failing the build (matches CI).
+# RustSec advisories, for local use: reports findings without failing. CI does
+# not run it; its gate is cargo-deny (vibe-check.toml's rust.advisories).
 [tasks."audit:vuln"]
 run = "cargo audit || true"

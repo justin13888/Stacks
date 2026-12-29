@@ -67,9 +67,9 @@ Router/Query stack with an orval-generated typed client.
   `cargo-mutants` for mutation testing of `core` (weekly, non-blocking), a
   per-package file-length gate (`scripts/check-file-length`), the latest
   stable toolchain via `rust-toolchain.toml` (`rust-version` is only a floor).
-  In CI, [vibe-check](https://github.com/getkono/vibe-check) 0.2, configured
-  by `vibe-check.toml`, runs every check except the PR title, the report-only
-  cargo audit and the composed stack.
+  In CI, [vibe-check](https://github.com/getkono/vibe-check) 0.3, configured
+  by `vibe-check.toml`, runs every check except the PR title and the composed
+  stack.
 - **No CLI.** Earlier scaffolding had one; it was dropped. Operator surface
   is the admin API.
 
