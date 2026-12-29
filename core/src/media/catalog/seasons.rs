@@ -1,13 +1,13 @@
-//! Writing a title's seasons and episodes into the snapshot. Every write
+//! A title's seasons and episodes in the snapshot. Every write
 //! only adds or fills in: a field the provider left empty keeps its stored
 //! value.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveValue::NotSet, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbBackend, DbErr,
-    EntityTrait, QueryFilter, Statement, TransactionSession, TransactionTrait,
+    EntityTrait, QueryFilter, QueryOrder, Statement, TransactionSession, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -175,4 +175,24 @@ where
         .into_iter()
         .filter(|e| !existing.contains(&e.number))
         .collect())
+}
+
+/// Every stored season of the given titles, keyed by title.
+pub async fn seasons_of_many<C: ConnectionTrait>(
+    db: &C,
+    media_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<season::Model>>, DbErr> {
+    let mut out: HashMap<Uuid, Vec<season::Model>> = HashMap::new();
+    if media_ids.is_empty() {
+        return Ok(out);
+    }
+    for s in season::Entity::find()
+        .filter(season::Column::MediaId.is_in(media_ids.to_vec()))
+        .order_by_asc(season::Column::Number)
+        .all(db)
+        .await?
+    {
+        out.entry(s.media_id).or_default().push(s);
+    }
+    Ok(out)
 }

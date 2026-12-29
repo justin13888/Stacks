@@ -13,9 +13,8 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use stacks_core::entity::enums::{Category, MediaFormat};
 use stacks_core::media::anilist;
 use stacks_core::media::catalog::MediaSnapshot;
-use stacks_core::media::models::{
-    EpisodeInfo, Freshness, MediaDetails, MediaWithUserState, SeasonInfo,
-};
+use stacks_core::media::credits::{CreditedPerson, Credits};
+use stacks_core::media::models::{EpisodeInfo, MediaDetails, MediaWithUserState, SeasonInfo};
 use stacks_core::media::provider::MetadataFuture;
 use stacks_core::media::{
     DiscoverCategory, MediaId, MediaKind, MetadataError, MetadataErrorKind, MetadataPage,
@@ -44,6 +43,9 @@ pub const ONE_PIECE: &str = "anilist:show:21";
 /// An AniList show's episode total: its one season holds episodes 1 to 6,
 /// synthesised as the adapter does, with no titles or air dates.
 pub const ANIME_EPISODES: u32 = 6;
+
+/// The company behind every scripted title.
+pub const COMPANY: &str = "A Studio";
 
 pub fn id(raw: &str) -> MediaId {
     MediaId::parse(raw).expect("a valid fixture id")
@@ -186,6 +188,19 @@ impl MockMetadata {
             .collect()
     }
 
+    /// Who made every scripted title.
+    fn credits() -> Credits {
+        let person = |name: &str, role: &str| CreditedPerson {
+            name: name.into(),
+            roles: vec![role.into()],
+            photo_url: Some(format!("https://img.example.test/{role}.jpg")),
+        };
+        Credits {
+            cast: vec![person("An Actor", "Hero")],
+            crew: vec![person("A Director", "Director")],
+        }
+    }
+
     fn details_of(&self, id: &MediaId) -> Result<TitleDetails, MetadataError> {
         self.check(id.provider, Operation::Details)?;
         if self.script().missing.contains(id) {
@@ -211,18 +226,17 @@ impl MockMetadata {
             MediaKind::Show => MediaFormat::Tv,
         });
         snapshot.romaji_title = (id.provider == Provider::AniList).then(|| "ONE PIECE".into());
+        snapshot.raw = Some(serde_json::json!({ "production_companies": [{ "name": COMPANY }] }));
+        snapshot.credits = Some(Self::credits());
         Ok(TitleDetails {
             detail: MediaDetails {
-                media: Self::item(id),
-                format: None,
                 tagline: Some("A tagline.".into()),
                 runtime_minutes: Some(if id.kind == MediaKind::Movie { 139 } else { 47 }),
                 status: Some("Ended".into()),
-                homepage: None,
-                imdb_id: None,
                 number_of_seasons: u32::try_from(seasons.len()).ok(),
                 in_production: Some(false),
-                freshness: Freshness::live(),
+                companies: vec![COMPANY.into()],
+                ..MediaDetails::new(Self::item(id))
             },
             snapshot,
             seasons,

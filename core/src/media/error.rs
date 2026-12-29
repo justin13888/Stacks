@@ -46,6 +46,8 @@ pub enum Operation {
     /// next episode to air), the lookup of a title by its MAL id, and the
     /// entries a show's seasons are matched to.
     Extras,
+    /// The cast and crew of a TMDB title (AniList's come with its extras).
+    Credits,
 }
 
 impl Operation {
@@ -58,6 +60,7 @@ impl Operation {
             Operation::Recommendations => "recommendations",
             Operation::Feed => "feed",
             Operation::Extras => "extras",
+            Operation::Credits => "credits",
         }
     }
 }

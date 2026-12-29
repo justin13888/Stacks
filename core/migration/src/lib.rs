@@ -13,6 +13,7 @@ mod m20270102_000001_beam_links;
 mod m20270103_000001_beam_sync;
 mod m20270104_000001_anime_matches;
 mod m20270105_000001_resume_positions;
+mod m20270106_000001_title_credits;
 
 pub struct Migrator;
 
@@ -31,6 +32,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270103_000001_beam_sync::Migration),
             Box::new(m20270104_000001_anime_matches::Migration),
             Box::new(m20270105_000001_resume_positions::Migration),
+            Box::new(m20270106_000001_title_credits::Migration),
         ]
     }
 }

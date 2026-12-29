@@ -191,6 +191,27 @@ impl CameoProvider {
             err
         })
     }
+
+    /// The outcome of a request that adds to a title's details, or `None`
+    /// when it failed: the title is complete without it, and
+    /// [`call`](Self::call) has counted and logged the failure. A job's is an
+    /// error when the provider only asks for patience: the job comes back
+    /// once the limit allows, rather than store the title without it.
+    pub(super) fn supplement<T>(
+        &self,
+        result: Result<T, MetadataError>,
+    ) -> Result<Option<T>, MetadataError> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(e)
+                if self.priority == Priority::Background
+                    && matches!(e.kind, MetadataErrorKind::RateLimited { .. }) =>
+            {
+                Err(e)
+            }
+            Err(_) => Ok(None),
+        }
+    }
 }
 
 /// Count and log one classified failure.

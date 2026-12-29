@@ -9,9 +9,7 @@ use chrono::{DateTime, Days, NaiveDate, Utc};
 use stacks_core::entity::enums::{Category, MediaFormat};
 use stacks_core::media::anilist::{AnimeEntry, NextAiring};
 use stacks_core::media::catalog::MediaSnapshot;
-use stacks_core::media::models::{
-    EpisodeInfo, Freshness, MediaDetails, MediaWithUserState, SeasonInfo,
-};
+use stacks_core::media::models::{EpisodeInfo, MediaDetails, MediaWithUserState, SeasonInfo};
 use stacks_core::media::provider::MetadataFuture;
 use stacks_core::media::{
     DiscoverCategory, MediaId, MediaKind, MetadataError, MetadataErrorKind, MetadataPage,
@@ -263,18 +261,7 @@ impl MetadataProvider for Providers {
                 snapshot.origin_countries = vec!["JP".into()];
             }
             Ok(TitleDetails {
-                detail: MediaDetails {
-                    media: item(id, &title, anime),
-                    format: None,
-                    tagline: None,
-                    runtime_minutes: None,
-                    status: None,
-                    homepage: None,
-                    imdb_id: None,
-                    number_of_seasons: None,
-                    in_production: None,
-                    freshness: Freshness::live(),
-                },
+                detail: MediaDetails::new(item(id, &title, anime)),
                 snapshot,
                 seasons,
             })

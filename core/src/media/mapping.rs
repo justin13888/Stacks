@@ -7,23 +7,21 @@
 //! list) rather than dropped silently.
 
 use cameo::{
-    AlternativeTitle, Genre, Page, PartialDate, SeriesStatus, SeriesType, TitleKind,
-    UnifiedEpisode, UnifiedMovie, UnifiedMovieDetails, UnifiedSeason, UnifiedSeasonDetails,
-    UnifiedTvShow, UnifiedTvShowDetails,
+    AlternativeTitle, Creator, Genre, Page, PartialDate, SeriesStatus, SeriesType, TitleKind,
+    UnifiedCredits, UnifiedEpisode, UnifiedMovie, UnifiedMovieDetails, UnifiedSeason,
+    UnifiedSeasonDetails, UnifiedTvShow, UnifiedTvShowDetails,
 };
 use chrono::NaiveDate;
 
 use crate::entity::enums::{MediaFormat, RefProvider};
 
+use super::anilist::anilist_format;
 use super::catalog::MediaSnapshot;
 use super::category::{CategoryInput, derive_category, normalize_release_status};
+use super::credits::{Credit, Credits, company_names};
 use super::id::{MediaId, MediaIdError, MediaKind, Provider};
-use super::models::{
-    EpisodeInfo, Freshness, MediaDetails, MediaWithUserState, SeasonInfo, in_production,
-};
+use super::models::{EpisodeInfo, MediaDetails, MediaWithUserState, SeasonInfo, in_production};
 use super::provider::{MetadataPage, SeasonDetails, TitleDetails};
-
-pub use super::anilist::AniListExtras;
 
 /// Parse a provider `YYYY-MM-DD` date; anything else is dropped rather than
 /// failing the snapshot (the original survives in `raw`).
@@ -242,16 +240,14 @@ pub fn movie_title(d: &UnifiedMovieDetails) -> Result<TitleDetails, MediaIdError
         &origin_countries,
     );
     let detail = MediaDetails {
-        media: movie_base(m)?,
         format: Some(MediaFormat::Movie),
         tagline: d.tagline.clone(),
         runtime_minutes: d.runtime,
         status: d.status.clone(),
         homepage: d.homepage.clone(),
         imdb_id: d.imdb_id.clone(),
-        number_of_seasons: None,
-        in_production: None,
-        freshness: Freshness::live(),
+        companies: company_names(d.production_companies.iter().map(|c| c.name.as_str())),
+        ..MediaDetails::new(movie_base(m)?)
     };
     let snapshot = MediaSnapshot {
         id,
@@ -273,6 +269,7 @@ pub fn movie_title(d: &UnifiedMovieDetails) -> Result<TitleDetails, MediaIdError
         season_count: None,
         episode_count: None,
         raw: serde_json::to_value(d).ok(),
+        credits: None,
         extra_refs,
     };
     Ok(TitleDetails {
@@ -335,10 +332,6 @@ pub fn show_title(d: &UnifiedTvShowDetails) -> Result<TitleDetails, MediaIdError
         &s.origin_country,
     );
     let detail = MediaDetails {
-        media: MediaWithUserState {
-            episode_count: d.number_of_episodes,
-            ..tv_base(s)?
-        },
         format: Some(format),
         tagline: d.tagline.clone(),
         // `UnifiedTvShowDetails` carries a list of episode runtimes; surface
@@ -346,14 +339,17 @@ pub fn show_title(d: &UnifiedTvShowDetails) -> Result<TitleDetails, MediaIdError
         runtime_minutes: d.episode_run_time.first().copied(),
         status: status_word,
         homepage: d.homepage.clone(),
-        imdb_id: None,
+        companies: company_names(d.production_companies.iter().map(|c| c.name.as_str())),
         number_of_seasons: d.number_of_seasons,
         // From the release status, not cameo's `in_production`: TMDB's flag
         // is `false` between seasons of a returning show, AniList's (cameo
         // derives it) is `false` on hiatus, and a stale snapshot, which has
         // no flag, must say what a live read says.
         in_production: in_production(status),
-        freshness: Freshness::live(),
+        ..MediaDetails::new(MediaWithUserState {
+            episode_count: d.number_of_episodes,
+            ..tv_base(s)?
+        })
     };
     let snapshot = MediaSnapshot {
         id,
@@ -378,6 +374,7 @@ pub fn show_title(d: &UnifiedTvShowDetails) -> Result<TitleDetails, MediaIdError
         season_count: d.number_of_seasons.and_then(|n| i32::try_from(n).ok()),
         episode_count: d.number_of_episodes.and_then(|n| i32::try_from(n).ok()),
         raw: serde_json::to_value(d).ok(),
+        credits: None,
         extra_refs: Vec::new(),
     };
     Ok(TitleDetails {
@@ -385,6 +382,32 @@ pub fn show_title(d: &UnifiedTvShowDetails) -> Result<TitleDetails, MediaIdError
         snapshot,
         seasons: d.seasons.iter().map(season_summary).collect(),
     })
+}
+
+/// A TMDB title's cast and crew. A show's `creators` are in its details, not
+/// its credits.
+pub fn tmdb_credits(credits: UnifiedCredits, creators: &[Creator]) -> Credits {
+    let cast = credits.cast.into_iter().map(|c| Credit {
+        person: c.person_id,
+        name: c.name,
+        role: c.character,
+        photo_url: c.profile_url,
+    });
+    let creators = creators.iter().filter_map(|c| {
+        Some(Credit {
+            person: cameo::MediaId::tmdb(c.id?),
+            name: c.name.clone(),
+            role: Some("Creator".to_owned()),
+            photo_url: c.profile_url.clone(),
+        })
+    });
+    let crew = credits.crew.into_iter().map(|c| Credit {
+        person: c.person_id,
+        name: c.name,
+        role: c.job,
+        photo_url: c.profile_url,
+    });
+    Credits::from_jobs(cast, creators.chain(crew).collect())
 }
 
 /// A season summary from a show's detail payload.
@@ -435,33 +458,6 @@ pub fn episode_info(e: &UnifiedEpisode, season_number: u32) -> EpisodeInfo {
         runtime_minutes: e.runtime,
         still_url: e.still_url.clone(),
         rating: e.vote_average,
-    }
-}
-
-/// An AniList `MediaFormat` as a Stacks [`MediaFormat`].
-pub(super) fn anilist_format(raw: &str) -> Option<MediaFormat> {
-    Some(match raw.to_ascii_uppercase().as_str() {
-        "TV" => MediaFormat::Tv,
-        "TV_SHORT" => MediaFormat::TvShort,
-        "MOVIE" => MediaFormat::Movie,
-        "OVA" => MediaFormat::Ova,
-        "ONA" => MediaFormat::Ona,
-        "SPECIAL" => MediaFormat::Special,
-        _ => return None,
-    })
-}
-
-/// Fold the extras into a snapshot: the MAL id, as a ref.
-pub fn apply_anilist_extras(snap: &mut MediaSnapshot, extras: &AniListExtras) {
-    if let Some(mal) = extras.id_mal.filter(|id| *id > 0) {
-        let mal = mal.to_string();
-        if !snap
-            .extra_refs
-            .iter()
-            .any(|(p, v)| *p == RefProvider::Mal && *v == mal)
-        {
-            snap.extra_refs.push((RefProvider::Mal, mal));
-        }
     }
 }
 
@@ -519,32 +515,6 @@ mod tests {
             vec!["ワンピース".to_owned(), "OP".to_owned()]
         );
         assert_eq!(romaji_title(&[]), None);
-    }
-
-    #[test]
-    fn extras_add_the_mal_ref_once() {
-        let mut snap =
-            MediaSnapshot::placeholder(&MediaId::new(Provider::AniList, MediaKind::Show, 21));
-        let extras = AniListExtras {
-            id_mal: Some(21),
-            next_airing_episode: None,
-        };
-        apply_anilist_extras(&mut snap, &extras);
-        assert_eq!(snap.extra_refs, vec![(RefProvider::Mal, "21".to_owned())]);
-        // Applying twice does not duplicate the MAL ref.
-        apply_anilist_extras(&mut snap, &extras);
-        assert_eq!(snap.extra_refs.len(), 1);
-        // A non-positive MAL id is no ref.
-        let mut snap =
-            MediaSnapshot::placeholder(&MediaId::new(Provider::AniList, MediaKind::Show, 21));
-        apply_anilist_extras(
-            &mut snap,
-            &AniListExtras {
-                id_mal: Some(0),
-                next_airing_episode: None,
-            },
-        );
-        assert!(snap.extra_refs.is_empty());
     }
 
     #[test]

@@ -28,9 +28,9 @@ use std::sync::Arc;
 use cameo::providers::anilist::{AnimeSort, AnimeStatus};
 use cameo::providers::tmdb::TvSortBy;
 use cameo::{
-    AniListClient, AniListConfig, DetailProvider, DiscoveryProvider, MatchKind, ProviderError,
-    RateLimit, RecommendationProvider, RetryPolicy, SearchProvider, SeasonProvider, TimeWindow,
-    TmdbClient, TmdbConfig, UnifiedSearchResult,
+    AniListClient, AniListConfig, Creator, CreditsProvider, DetailProvider, DiscoveryProvider,
+    MatchKind, ProviderError, RateLimit, RecommendationProvider, RetryPolicy, SearchProvider,
+    SeasonProvider, TimeWindow, TmdbClient, TmdbConfig, UnifiedSearchResult,
 };
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
@@ -39,6 +39,7 @@ use thiserror::Error;
 use super::anilist::AnimeEntry;
 use super::breaker::BreakerState;
 use super::catalog::MediaSnapshot;
+use super::credits::Credits;
 use super::error::{MetadataError, MetadataErrorKind, Operation, UnavailableCause};
 use super::id::{MediaId, MediaKind, Provider};
 use super::models::{EpisodeInfo, MediaDetails, MediaWithUserState, SeasonInfo};
@@ -413,7 +414,9 @@ impl CameoProvider {
                             .and_then(|d| titled(d, |d| &d.movie.title))
                     })
                     .await?;
-                map_title(id, mapping::movie_title(&d))?
+                let mut title = map_title(id, mapping::movie_title(&d))?;
+                title.snapshot.credits = self.tmdb_credits(id, &[]).await?;
+                title
             }
             (Provider::Tmdb, MediaKind::Show) => {
                 let d = self
@@ -424,7 +427,9 @@ impl CameoProvider {
                             .and_then(|d| titled(d, |d| &d.show.name))
                     })
                     .await?;
-                map_title(id, mapping::show_title(&d))?
+                let mut title = map_title(id, mapping::show_title(&d))?;
+                title.snapshot.credits = self.tmdb_credits(id, &d.created_by).await?;
+                title
             }
             (Provider::AniList, MediaKind::Movie) => {
                 let d = self
@@ -448,32 +453,46 @@ impl CameoProvider {
             }
         };
         if id.provider == Provider::AniList {
-            // Best effort: the title is complete without the extras, and a
-            // failure here is already counted and logged by `call`.
             let extras = self
                 .call(id.provider, Operation::Extras, || {
                     self.anilist_extras(id.numeric)
                 })
                 .await;
-            // A job comes back once the limit allows, rather than store the
-            // title without them.
-            if self.priority == Priority::Background
-                && let Err(e) = &extras
-                && matches!(e.kind, MetadataErrorKind::RateLimited { .. })
-            {
-                return Err(e.clone());
-            }
-            if let Ok(extras) = &extras {
-                mapping::apply_anilist_extras(&mut title.snapshot, extras);
+            let extras = self.supplement(extras)?;
+            if let Some(extras) = &extras {
+                extras.apply(&mut title.snapshot);
             }
             if id.kind == MediaKind::Show {
                 // AniList lists no seasons: a show has one, synthesised.
-                let next = extras.ok().and_then(|e| e.next_airing_episode);
+                let next = extras.and_then(|e| e.next_airing_episode);
                 let count = anilist::episode_count(title.snapshot.episode_count, next);
                 title.seasons = vec![anilist::season_summary(count)];
             }
         }
         Ok(title)
+    }
+
+    /// The cast and crew of a TMDB title, which its details do not carry (an
+    /// AniList title's come with its extras), or `None` when TMDB did not
+    /// answer.
+    async fn tmdb_credits(
+        &self,
+        id: &MediaId,
+        creators: &[Creator],
+    ) -> Result<Option<Credits>, MetadataError> {
+        let cid = cameo_id(id);
+        let client: &dyn CreditsProvider = &self.tmdb;
+        let credits = self
+            .call(id.provider, Operation::Credits, || async {
+                match id.kind {
+                    MediaKind::Movie => client.movie_credits(&cid).await,
+                    MediaKind::Show => client.tv_show_credits(&cid).await,
+                }
+                .map_err(classify)
+            })
+            .await;
+        let credits = self.supplement(credits)?;
+        Ok(credits.map(|c| mapping::tmdb_credits(c, creators)))
     }
 
     async fn season_impl(&self, id: &MediaId, season: u32) -> Result<SeasonDetails, MetadataError> {
@@ -838,26 +857,5 @@ mod tests {
         assert!(CameoProvider::new("0123456789abcdef0123456789abcdef", &s).is_ok());
         assert!(CameoProvider::new("eyJhbGciOiJIUzI1NiJ9.e30.sig", &s).is_ok());
         assert!(CameoProvider::new("", &s).is_err());
-    }
-
-    #[test]
-    fn configured_base_urls_reach_the_provider_settings() {
-        let config = crate::config::models::CameoConfig {
-            tmdb_api_key: "k".to_owned(),
-            connect_timeout_secs: 0,
-            request_timeout_secs: 7,
-            tmdb_base_url: Some("http://fixtures:8080".to_owned()),
-            anilist_base_url: Some("http://fixtures:8080/graphql".to_owned()),
-        };
-        let s = ProviderSettings::from_config(&config);
-        assert_eq!(s.tmdb_base_url.as_deref(), Some("http://fixtures:8080"));
-        assert_eq!(
-            s.anilist_base_url.as_deref(),
-            Some("http://fixtures:8080/graphql")
-        );
-        // A zero timeout would fail every call, so it is raised to a second.
-        assert_eq!(s.connect_timeout, Duration::from_secs(1));
-        assert_eq!(s.request_timeout, Duration::from_secs(7));
-        assert!(CameoProvider::new("0123456789abcdef0123456789abcdef", &s).is_ok());
     }
 }

@@ -360,7 +360,7 @@ async fn updated_at_is_maintained_by_trigger() {
 async fn the_upgrade_turns_channels_into_switches_and_deletes_them() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(9)).await.expect("down");
+    migration::Migrator::down(db, Some(10)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name, email)
@@ -421,7 +421,7 @@ async fn going_back_relabels_mydramalist_imports_and_fails_open_ones() {
     ))
     .await
     .expect("imports of every kind");
-    migration::Migrator::down(db, Some(7)).await.expect("down");
+    migration::Migrator::down(db, Some(8)).await.expect("down");
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -447,7 +447,7 @@ async fn going_back_keeps_the_plays_from_beam() {
     let t = test_db!();
     let db = &t.db;
     seed(db).await;
-    migration::Migrator::down(db, Some(3)).await.expect("down");
+    migration::Migrator::down(db, Some(4)).await.expect("down");
     assert_eq!(common::count(db, "plays WHERE source = 'manual'").await, 2);
     try_sql(db, "UPDATE plays SET watched_at = now()")
         .await
@@ -494,7 +494,7 @@ async fn migration_down_drops_everything_and_reapplies() {
 async fn the_upgrade_deletes_api_tokens_and_keeps_sessions() {
     let t = test_db!();
     let db = &t.db;
-    migration::Migrator::down(db, Some(6)).await.expect("down");
+    migration::Migrator::down(db, Some(7)).await.expect("down");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, oidc_issuer, oidc_subject, display_name)

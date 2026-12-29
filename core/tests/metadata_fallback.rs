@@ -21,9 +21,7 @@ use stacks_core::jobs::handlers::metadata_refresh::{self, MetadataRefreshPayload
 use stacks_core::jobs::{JobContext, JobRunner};
 use stacks_core::library::{EntryPatch, LibraryFilter, LibraryService, LibrarySort};
 use stacks_core::media::catalog::{self, MediaSnapshot};
-use stacks_core::media::models::{
-    EpisodeInfo, Freshness, MediaDetails, MediaWithUserState, SeasonInfo,
-};
+use stacks_core::media::models::{EpisodeInfo, MediaDetails, MediaWithUserState, SeasonInfo};
 use stacks_core::media::{
     DiscoverCategory, MediaError, MediaId, MediaKind, MediaService, MetadataError,
     MetadataErrorKind, MetadataPage, MetadataProvider, Operation, Provider, SeasonDetails,
@@ -136,16 +134,9 @@ impl MockProvider {
         snapshot.raw = Some(serde_json::json!({ "tagline": "live tagline" }));
         Ok(TitleDetails {
             detail: MediaDetails {
-                media: Self::item(id, &name),
-                format: None,
                 tagline: Some("live tagline".into()),
-                runtime_minutes: None,
-                status: None,
-                homepage: None,
-                imdb_id: None,
                 number_of_seasons: u32::try_from(seasons.len()).ok(),
-                in_production: None,
-                freshness: Freshness::live(),
+                ..MediaDetails::new(Self::item(id, &name))
             },
             snapshot,
             seasons,

@@ -4,9 +4,8 @@
 use chrono::{Months, NaiveDate};
 use serde::Deserialize;
 
-use super::{MAX_EPISODES, NextAiring};
+use super::{MAX_EPISODES, NextAiring, anilist_format};
 use crate::entity::enums::MediaFormat;
-use crate::media::mapping::anilist_format;
 
 /// Stacks' own query for the entries an anime's seasons are matched to.
 /// `relationType` names what the *other* entry is.

@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::entity::media;
 
 use super::catalog;
+use super::credits::Credits;
 use super::id::{MediaId, MediaKind, Provider};
 use super::models::{
     EpisodeInfo, EpisodeList, Freshness, Listing, MediaDetails, MediaWithUserState, SeasonInfo,
@@ -74,7 +75,14 @@ impl MediaService {
                     self.refresh_snapshot(row, &title.snapshot, &title.seasons)
                         .await;
                 }
-                with_snapshot_fields(title.detail, &title.snapshot)
+                let mut detail = with_snapshot_fields(title.detail, &title.snapshot);
+                // A credits request that failed leaves the stored ones standing.
+                detail.credits = title
+                    .snapshot
+                    .credits
+                    .or_else(|| Credits::from_snapshot(stored.as_ref()?))
+                    .unwrap_or_default();
+                detail
             }
             Err(e) => match &stored {
                 Some(row) => {

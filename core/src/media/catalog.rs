@@ -22,11 +22,14 @@ use crate::entity::enums::{MediaFormat, RefProvider, ReleaseStatus};
 use crate::entity::{episode, media, media_ref, season};
 
 use super::category::{CategoryInput, derive_category};
+use super::credits::Credits;
 use super::id::{MediaId, MediaKind, Provider};
 
 mod seasons;
 mod stale;
-pub use seasons::{EPISODE_BATCH, ensure_first_seasons, upsert_season_episodes, upsert_seasons};
+pub use seasons::{
+    EPISODE_BATCH, ensure_first_seasons, seasons_of_many, upsert_season_episodes, upsert_seasons,
+};
 pub use stale::stale_snapshots;
 
 /// Everything stored about a title, independent of where it came from.
@@ -52,6 +55,8 @@ pub struct MediaSnapshot {
     pub season_count: Option<i32>,
     pub episode_count: Option<i32>,
     pub raw: Option<serde_json::Value>,
+    /// The cast and crew; `None` when the provider did not say.
+    pub credits: Option<Credits>,
     /// Further external ids for the same title (e.g. its IMDb id).
     pub extra_refs: Vec<(RefProvider, String)>,
 }
@@ -80,6 +85,7 @@ impl MediaSnapshot {
             season_count: None,
             episode_count: None,
             raw: None,
+            credits: None,
             extra_refs: Vec::new(),
         }
     }
@@ -120,6 +126,7 @@ impl MediaSnapshot {
             season_count: Set(self.season_count),
             episode_count: Set(self.episode_count),
             raw: Set(self.raw.clone()),
+            credits: Set(self.credits.as_ref().map(|c| serde_json::json!(c))),
             fetched_at: NotSet,
             refresh_error: NotSet,
             refresh_failures: NotSet,
@@ -229,13 +236,16 @@ where
     let stored = match find_by_ref(&txn, &snap.id).await? {
         Some(existing) => {
             let mut am = snap.fields();
-            // Titles only Stacks' supplementary AniList query supplies are
-            // kept when a refresh ran without it.
+            // What only a supplementary request supplies is kept when a
+            // refresh ran without it.
             if snap.romaji_title.is_none() {
                 am.romaji_title = Set(existing.romaji_title.clone());
             }
             if snap.alt_titles.is_empty() {
                 am.alt_titles = Set(existing.alt_titles.clone());
+            }
+            if snap.credits.is_none() {
+                am.credits = NotSet;
             }
             am.id = Set(existing.id);
             am.fetched_at = Set(Some(now()));
@@ -577,26 +587,6 @@ pub async fn episode_numbers<C: ConnectionTrait>(
         .into_iter()
         .filter_map(|e| Some((e.id, (*seasons.get(&e.season_id)?, e.number))))
         .collect())
-}
-
-/// Every stored season of the given titles, keyed by title.
-pub async fn seasons_of_many<C: ConnectionTrait>(
-    db: &C,
-    media_ids: &[Uuid],
-) -> Result<HashMap<Uuid, Vec<season::Model>>, DbErr> {
-    let mut out: HashMap<Uuid, Vec<season::Model>> = HashMap::new();
-    if media_ids.is_empty() {
-        return Ok(out);
-    }
-    for s in season::Entity::find()
-        .filter(season::Column::MediaId.is_in(media_ids.to_vec()))
-        .order_by_asc(season::Column::Number)
-        .all(db)
-        .await?
-    {
-        out.entry(s.media_id).or_default().push(s);
-    }
-    Ok(out)
 }
 
 /// Every stored episode of the given titles with its season number, keyed by
