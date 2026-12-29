@@ -326,6 +326,11 @@ async fn a_title_carries_its_romaji_format_and_episode_totals() {
     assert_eq!(film.summary.romaji_title, None);
     assert_eq!(film.format, Some(Format::Movie));
     assert_eq!(film.summary.episode_count, None, "a movie has no count");
+    assert_eq!(film.companies, [metadata::COMPANY]);
+    assert_eq!(film.cast[0].name, "An Actor");
+    assert_eq!(film.cast[0].roles, ["Hero"]);
+    assert!(film.cast[0].photo_url.is_some());
+    assert_eq!(film.crew[0].roles, ["Director"]);
 
     // Stale: the same fields, from the stored row.
     snapshot(&env, ONE_PIECE).await;
@@ -335,6 +340,9 @@ async fn a_title_carries_its_romaji_format_and_episode_totals() {
     assert_eq!(stale.summary.romaji_title.as_deref(), Some("ONE PIECE"));
     assert_eq!(stale.format, Some(Format::Tv));
     assert_eq!(stale.summary.episode_count, Some(6));
+    assert_eq!(stale.companies, anime.companies);
+    assert_eq!(stale.cast, anime.cast);
+    assert_eq!(stale.crew, anime.crew);
     env.metadata.set_all_down(None);
 
     // An AniList title runs continuously: its episodes are numbered across
