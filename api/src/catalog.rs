@@ -17,7 +17,7 @@ use stacks_core::entity::enums::{
     Category as CoreCategory, EntryStatus as CoreStatus, MediaFormat as CoreFormat,
 };
 use stacks_core::media::models::{
-    EpisodeInfo, Freshness as CoreFreshness, Listing, MediaDetails, MediaWithUserState, SeasonInfo,
+    EpisodeInfo, Freshness as CoreFreshness, Listing, MediaWithUserState, SeasonInfo,
 };
 use stacks_core::media::{
     DiscoverCategory, DramaRegion, MediaId, MediaKind, MediaService, MetadataError,
@@ -28,7 +28,10 @@ use crate::app::App;
 use crate::ids::TitleRef;
 use crate::page::{self, InvalidCursor};
 use crate::problem::{CatalogError, Internal, TitleNotFound, Upstream};
+
+mod detail;
 use crate::security::{Caller, SignedIn};
+pub use detail::{CreditedPerson, TitleDetail};
 
 /// Browsing titles.
 #[derive(Tag)]
@@ -376,44 +379,6 @@ impl From<CoreFreshness> for Freshness {
             stale: f.stale,
             fetched_at: f.fetched_at.map(crate::temporal::timestamp),
         }
-    }
-}
-
-/// Everything known about one title.
-#[derive(Clone, Debug, PartialEq, Schema, Serialize, Deserialize)]
-pub struct TitleDetail {
-    #[serde(flatten)]
-    pub summary: TitleSummary,
-    /// How the title was released, when known.
-    pub format: Option<Format>,
-    pub tagline: Option<String>,
-    /// The film's runtime, or a show's typical episode runtime, in minutes.
-    pub runtime_minutes: Option<u32>,
-    /// The release status, as the provider words it.
-    pub release_status: Option<String>,
-    pub homepage: Option<String>,
-    pub imdb_id: Option<String>,
-    /// Shows only.
-    pub season_count: Option<u32>,
-    /// Shows only: whether new episodes are still being made.
-    pub in_production: Option<bool>,
-    pub freshness: Freshness,
-}
-
-impl TitleDetail {
-    fn from_details(d: MediaDetails) -> Option<Self> {
-        Some(Self {
-            summary: TitleSummary::from_media(d.media)?,
-            format: d.format.map(Into::into),
-            tagline: d.tagline,
-            runtime_minutes: d.runtime_minutes,
-            release_status: d.status,
-            homepage: d.homepage,
-            imdb_id: d.imdb_id,
-            season_count: d.number_of_seasons,
-            in_production: d.in_production,
-            freshness: d.freshness.into(),
-        })
     }
 }
 

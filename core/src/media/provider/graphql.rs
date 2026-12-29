@@ -21,16 +21,21 @@ use crate::media::id::{MediaId, Provider};
 use crate::media::pacer::Reported;
 
 impl CameoProvider {
-    /// Stacks' own AniList query for the two fields cameo's details lack:
-    /// the MAL id and the next episode to air. One request for both, where
-    /// cameo would take one for the MAL id and has none for the next episode
-    /// (justin13888/cameo#192, justin13888/cameo#193).
+    /// Stacks' own AniList query for what cameo's details lack: the MAL id,
+    /// the next episode to air, and the cast and crew. One request for all,
+    /// where cameo would take one for the MAL id and up to 20 for the credits,
+    /// and has none for the next episode (justin13888/cameo#192,
+    /// justin13888/cameo#193).
     pub(super) async fn anilist_extras(
         &self,
         numeric: i32,
     ) -> Result<AniListExtras, MetadataErrorKind> {
-        const QUERY: &str = "query StacksMediaExtras($id: Int) { Media(id: $id, type: ANIME) { \
-            idMal nextAiringEpisode { episode } } }";
+        const QUERY: &str = concat!(
+            "query StacksMediaExtras($id: Int) { Media(id: $id, type: ANIME) { ",
+            "idMal nextAiringEpisode { episode } ",
+            anilist::credits_selection!(),
+            " } }",
+        );
         self.anilist_graphql(
             QUERY,
             serde_json::json!({ "id": numeric }),

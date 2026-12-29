@@ -14,22 +14,22 @@ threshold link 571
 threshold web 317
 
 api/examples/contract.rs 897
-api/src/catalog.rs 825
+api/src/catalog.rs 790
 api/src/lists.rs 848
 api/tests/library.rs 1303
 
 core/migration/src/m20261101_000001_baseline.rs 579
 core/src/import_export/backup/restore.rs 1058
 core/src/library/service.rs 637
-core/src/media/catalog.rs 632
-core/src/media/mapping.rs 573
-core/src/media/provider.rs 863
-core/src/stats/service.rs 555
+core/src/media/catalog.rs 622
+core/src/media/mapping.rs 543
+core/src/media/provider.rs 861
+core/src/stats/service.rs 554
 core/tests/backup.rs 830
-core/tests/imports.rs 1188
+core/tests/imports.rs 1178
 core/tests/library.rs 1297
-core/tests/metadata_fallback.rs 682
-core/tests/metadata_fault_injection.rs 1242
+core/tests/metadata_fallback.rs 673
+core/tests/metadata_fault_injection.rs 1241
 
 web/src/components/search/command-palette.tsx 385
 web/src/features/calendar/calendar-page.tsx 342

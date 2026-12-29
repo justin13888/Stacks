@@ -3,6 +3,7 @@ pub mod anime_match;
 pub mod breaker;
 pub mod catalog;
 pub mod category;
+pub mod credits;
 pub mod enrichment;
 pub mod error;
 pub mod filter;

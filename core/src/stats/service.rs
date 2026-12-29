@@ -324,6 +324,7 @@ mod tests {
             season_count: None,
             episode_count: None,
             raw: None,
+            credits: None,
             fetched_at: None,
             refresh_error: None,
             refresh_failures: 0,
@@ -528,11 +529,9 @@ mod tests {
             (NaiveDate::from_ymd_opt(2024, 12, 30).unwrap(), 1)
         );
         // Within 2025 the year's own days count, not the run into it.
-        assert_eq!(compute(&f.data, Some(2025)).longest_streak.unwrap().days, 3);
-        assert_eq!(
-            compute(&f.data, Some(2025)).longest_streak.unwrap().start,
-            NaiveDate::from_ymd_opt(2025, 5, 1).unwrap()
-        );
+        let own = compute(&f.data, Some(2025)).longest_streak.unwrap();
+        assert_eq!(own.days, 3);
+        assert_eq!(own.start, NaiveDate::from_ymd_opt(2025, 5, 1).unwrap());
     }
 
     #[test]

@@ -32856,6 +32856,32 @@
         ],
         "description": "How a title was released: AniList's vocabulary, which subsumes TMDB's."
       },
+      "CreditedPerson": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "The characters they play or voice, or the jobs they did. Empty when\nthe provider names none."
+          },
+          "photo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "roles"
+        ],
+        "description": "A person credited on a title."
+      },
       "Freshness": {
         "properties": {
           "stale": {
@@ -32947,12 +32973,36 @@
             ],
             "description": "Shows only: whether new episodes are still being made."
           },
+          "companies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "The production companies, or an anime's main studios."
+          },
+          "cast": {
+            "items": {
+              "$ref": "#/components/schemas/CreditedPerson"
+            },
+            "type": "array",
+            "description": "The leading cast, in billing order. Empty when unknown."
+          },
+          "crew": {
+            "items": {
+              "$ref": "#/components/schemas/CreditedPerson"
+            },
+            "type": "array",
+            "description": "The key crew, such as the creators and directors. Empty when unknown."
+          },
           "freshness": {
             "$ref": "#/components/schemas/Freshness"
           }
         },
         "type": "object",
         "required": [
+          "companies",
+          "cast",
+          "crew",
           "freshness"
         ],
         "description": "Everything known about one title."

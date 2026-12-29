@@ -26,6 +26,7 @@ import { TitleHistory } from "@/features/history/history-page";
 import { entryQueryOptions } from "@/features/library/entry";
 import { TagList } from "@/features/tags/tag-chip";
 import { formatInstant } from "@/lib/format";
+import { Companies, Credits } from "./credits";
 import { LibraryControls } from "./library-controls";
 import { Overview } from "./overview";
 import { displayTitle, usePreferences } from "./preferences";
@@ -98,6 +99,7 @@ export function TitlePage({ titleRef }: { titleRef: TitleRef }) {
             entry={entryData}
           />
         ))}
+      <Credits title={title.data} />
       {entryData && <TitleHistory title={title.data} />}
       <Recommendations titleRef={titleRef} />
     </article>
@@ -232,6 +234,7 @@ function Hero({
               ))}
             </ul>
           )}
+          <Companies title={title} />
           {title.tagline && (
             <p className="text-sm italic text-fg-muted">{title.tagline}</p>
           )}

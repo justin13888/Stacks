@@ -25,9 +25,7 @@ use stacks_core::library::{EntryPatch, LibraryService};
 use stacks_core::links::Links;
 use stacks_core::links::pairing::ConfirmError;
 use stacks_core::media::catalog::MediaSnapshot;
-use stacks_core::media::models::{
-    EpisodeInfo, Freshness, MediaDetails, MediaWithUserState, SeasonInfo,
-};
+use stacks_core::media::models::{EpisodeInfo, MediaDetails, MediaWithUserState, SeasonInfo};
 use stacks_core::media::provider::MetadataFuture;
 use stacks_core::media::{
     DiscoverCategory, MediaId, MediaKind, MetadataError, MetadataErrorKind, MetadataPage,
@@ -219,7 +217,8 @@ impl MetadataProvider for Mock {
             snapshot.season_count = Some(1);
             Ok(TitleDetails {
                 detail: MediaDetails {
-                    media: MediaWithUserState {
+                    number_of_seasons: Some(1),
+                    ..MediaDetails::new(MediaWithUserState {
                         cameo_media_id: id.to_string(),
                         title: "A Show".into(),
                         original_title: None,
@@ -237,16 +236,7 @@ impl MetadataProvider for Mock {
                         rewatching: false,
                         score: None,
                         is_favorite: false,
-                    },
-                    format: None,
-                    tagline: None,
-                    runtime_minutes: None,
-                    status: None,
-                    homepage: None,
-                    imdb_id: None,
-                    number_of_seasons: Some(1),
-                    in_production: None,
-                    freshness: Freshness::live(),
+                    })
                 },
                 snapshot,
                 seasons: vec![self.season_info()],

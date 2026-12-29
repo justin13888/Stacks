@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::entity::enums::{Category, EntryStatus, MediaFormat, ReleaseStatus};
 use crate::entity::{episode, media, season};
 
+use super::credits::{Credits, company_names};
 use super::error::MetadataError;
 use super::id::{MediaId, MediaKind};
 
@@ -80,6 +81,13 @@ fn raw_vote_average(raw: &serde_json::Value) -> Option<f64> {
         .find_map(|k| raw.get(k)?.get("vote_average")?.as_f64())
 }
 
+/// The company names kept inside a snapshot's `raw` payload.
+fn raw_companies(raw: &serde_json::Value) -> Vec<String> {
+    let companies = raw.get("production_companies").and_then(|c| c.as_array());
+    let companies = companies.into_iter().flatten();
+    company_names(companies.filter_map(|c| c.get("name")?.as_str()))
+}
+
 /// Whether a read came live from the provider or from the stored snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Freshness {
@@ -134,11 +142,33 @@ pub struct MediaDetails {
     /// Whether the show is still in production (shows only), derived from its
     /// release status; `None` when the status is unknown.
     pub in_production: Option<bool>,
+    /// The production companies, or an AniList title's main studios.
+    pub companies: Vec<String>,
+    /// The cast and crew; empty when unknown.
+    pub credits: Credits,
     /// Whether this came live from the provider or from the snapshot.
     pub freshness: Freshness,
 }
 
 impl MediaDetails {
+    /// A live detail of which only `media` is known.
+    pub fn new(media: MediaWithUserState) -> Self {
+        Self {
+            media,
+            format: None,
+            tagline: None,
+            runtime_minutes: None,
+            status: None,
+            homepage: None,
+            imdb_id: None,
+            number_of_seasons: None,
+            in_production: None,
+            companies: Vec::new(),
+            credits: Credits::default(),
+            freshness: Freshness::live(),
+        }
+    }
+
     /// Detail rebuilt from a stored snapshot, for when the provider cannot be
     /// reached. The fields the snapshot has no column for come from the
     /// provider payload kept in `raw`.
@@ -169,6 +199,8 @@ impl MediaDetails {
             } else {
                 None
             },
+            companies: m.raw.as_ref().map(raw_companies).unwrap_or_default(),
+            credits: Credits::from_snapshot(m).unwrap_or_default(),
             freshness: Freshness::stale(m.fetched_at),
         }
     }

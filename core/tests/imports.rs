@@ -28,7 +28,7 @@ use stacks_core::import_export::import::plan::{PlanField, Side};
 use stacks_core::jobs::{JobContext, JobRunner};
 use stacks_core::library::{EntryPatch, LibraryService};
 use stacks_core::media::catalog::{self, MediaSnapshot};
-use stacks_core::media::models::{Freshness, MediaDetails, MediaWithUserState};
+use stacks_core::media::models::{MediaDetails, MediaWithUserState};
 use stacks_core::media::provider::MetadataFuture;
 use stacks_core::media::{
     DiscoverCategory, MediaId, MediaKind, MetadataError, MetadataErrorKind, MetadataPage,
@@ -177,6 +177,7 @@ impl Mock {
                 season_count: None,
                 episode_count: None,
                 raw: None,
+                credits: None,
                 fetched_at: None,
                 refresh_error: None,
                 refresh_failures: 0,
@@ -245,18 +246,7 @@ impl MetadataProvider for Mock {
             snapshot.start_date = NaiveDate::from_ymd_opt(known.1, 1, 1);
             snapshot.episode_count = known.2;
             Ok(TitleDetails {
-                detail: MediaDetails {
-                    media: Self::item(id, known),
-                    format: None,
-                    tagline: None,
-                    runtime_minutes: None,
-                    status: None,
-                    homepage: None,
-                    imdb_id: None,
-                    number_of_seasons: None,
-                    in_production: None,
-                    freshness: Freshness::live(),
-                },
+                detail: MediaDetails::new(Self::item(id, known)),
                 snapshot,
                 seasons: Vec::new(),
             })

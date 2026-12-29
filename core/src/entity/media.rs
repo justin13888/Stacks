@@ -33,6 +33,9 @@ pub struct Model {
     pub season_count: Option<i32>,
     pub episode_count: Option<i32>,
     pub raw: Option<Json>,
+    /// The cast and crew ([`Credits`](crate::media::credits::Credits)), or
+    /// `None` when they were never fetched.
+    pub credits: Option<Json>,
     pub fetched_at: Option<DateTimeWithTimeZone>,
     pub refresh_error: Option<String>,
     pub refresh_failures: i32,

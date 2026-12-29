@@ -85,7 +85,11 @@ provider was down.
   feeds (its TMDB discover builder). cameo's details carry no
   `nextAiringEpisode`, so Stacks sends its own AniList GraphQL for it (and
   the MAL id, in the same request) on a detail call, and for an AniList
-  show's episode count. Each such gap is tracked as an issue in the cameo
+  show's episode count. The cast and crew are in that request too: cameo's
+  credits call walks up to 20 pages, each a request the limiter would not
+  see. TMDB's credits come from cameo, in one request after the details. A
+  title is served without its credits when only they fail, and its snapshot
+  keeps the ones it had. Each such gap is tracked as an issue in the cameo
   repository and named where it is worked around.
 - **Anime seasons are matched from live data** (added for #223;
   [`core/src/media/anime_match.rs`](../../core/src/media/anime_match.rs)).

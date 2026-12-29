@@ -12,15 +12,20 @@
 //! air, dated from its broadcast time when AniList has one. What has aired
 //! is read from that next episode, not from dates (see [`aired`]).
 
+mod credits;
 mod entries;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 
+pub(super) use credits::credits_selection;
+pub use credits::{CharacterEdge, Edges, StaffEdge};
 pub use entries::{AniListEntry, AnimeEntry, ENTRIES_QUERY, MAX_ENTRIES, PageData};
 
+use super::catalog::MediaSnapshot;
 use super::models::{EpisodeInfo, SeasonInfo};
 use super::provider::SeasonDetails;
+use crate::entity::enums::{MediaFormat, RefProvider};
 
 /// The one season of an AniList show.
 pub const SEASON: u32 = 1;
@@ -42,15 +47,36 @@ pub struct MediaData<T> {
     pub media: Option<T>,
 }
 
-/// The fields Stacks' own AniList query adds to a title, the two cameo's
+/// The fields Stacks' own AniList query adds to a title, which cameo's
 /// details lack: the MAL id (cameo answers it only from a request of its
-/// own) and the next episode to air (justin13888/cameo#192,
-/// justin13888/cameo#193).
+/// own), the next episode to air (justin13888/cameo#192,
+/// justin13888/cameo#193), and the cast and crew (see
+/// [`credits`](Self::credits)).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AniListExtras {
     pub id_mal: Option<i64>,
     pub next_airing_episode: Option<NextAiring>,
+    pub characters: Option<Edges<CharacterEdge>>,
+    pub staff: Option<Edges<StaffEdge>>,
+}
+
+impl AniListExtras {
+    /// Fold the extras into a snapshot: the cast and crew, and the MAL id, as a
+    /// ref.
+    pub fn apply(&self, snap: &mut MediaSnapshot) {
+        snap.credits = self.credits();
+        if let Some(mal) = self.id_mal.filter(|id| *id > 0) {
+            let mal = mal.to_string();
+            if !snap
+                .extra_refs
+                .iter()
+                .any(|(p, v)| *p == RefProvider::Mal && *v == mal)
+            {
+                snap.extra_refs.push((RefProvider::Mal, mal));
+            }
+        }
+    }
 }
 
 /// AniList's next episode to air, for a show still airing.
@@ -117,6 +143,19 @@ impl AniListEpisodes {
         }
         season
     }
+}
+
+/// An AniList `MediaFormat` as a Stacks [`MediaFormat`].
+pub(super) fn anilist_format(raw: &str) -> Option<MediaFormat> {
+    Some(match raw.to_ascii_uppercase().as_str() {
+        "TV" => MediaFormat::Tv,
+        "TV_SHORT" => MediaFormat::TvShort,
+        "MOVIE" => MediaFormat::Movie,
+        "OVA" => MediaFormat::Ova,
+        "ONA" => MediaFormat::Ona,
+        "SPECIAL" => MediaFormat::Special,
+        _ => return None,
+    })
 }
 
 /// The numbers of a synthesised season's episodes that have aired by `now`.
@@ -186,6 +225,7 @@ pub fn season_details(count: Option<u32>) -> SeasonDetails {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::id::{MediaId, MediaKind, Provider};
 
     fn next(episode: i32) -> Option<NextAiring> {
         Some(NextAiring {
@@ -207,6 +247,30 @@ mod tests {
                 airing_at,
             }),
         }
+    }
+
+    #[test]
+    fn extras_add_the_mal_ref_once() {
+        let mut snap =
+            MediaSnapshot::placeholder(&MediaId::new(Provider::AniList, MediaKind::Show, 21));
+        let extras = AniListExtras {
+            id_mal: Some(21),
+            ..Default::default()
+        };
+        extras.apply(&mut snap);
+        assert_eq!(snap.extra_refs, vec![(RefProvider::Mal, "21".to_owned())]);
+        // Applying twice does not duplicate the MAL ref.
+        extras.apply(&mut snap);
+        assert_eq!(snap.extra_refs.len(), 1);
+        // A non-positive MAL id is no ref.
+        let mut snap =
+            MediaSnapshot::placeholder(&MediaId::new(Provider::AniList, MediaKind::Show, 21));
+        let extras = AniListExtras {
+            id_mal: Some(0),
+            ..Default::default()
+        };
+        extras.apply(&mut snap);
+        assert!(snap.extra_refs.is_empty());
     }
 
     #[test]
