@@ -1,13 +1,65 @@
 import { X } from "lucide-react";
 import { Dialog as DialogPrimitive, VisuallyHidden } from "radix-ui";
-import type { ReactNode } from "react";
+import {
+  type ComponentProps,
+  createContext,
+  type ReactNode,
+  useContext,
+  useState,
+} from "react";
 import { cn } from "@/lib/cn";
 
-// Radix Dialog: focus is trapped while open and returned to the trigger on
-// close, Escape and an outside click dismiss, and the content is labelled by
-// its title and described by its description.
+// Radix Dialog: focus is trapped while open and returned on close to what
+// opened it, Escape and an outside click dismiss, and the content is labelled
+// by its title and described by its description.
 
-export const Dialog = DialogPrimitive.Root;
+/**
+ * What to return focus to, best first: the element that opened the dialog,
+ * then, if that sits in another dialog, whatever opened that one.
+ */
+type Openers = readonly HTMLElement[];
+
+const OpenersContext = createContext<Openers>([]);
+
+/** The openers of each dialog on the page, by its content element. */
+const openersOf = new WeakMap<Element, Openers>();
+
+/** The element with focus, or the menu's trigger when that is a menu item. */
+function currentOpeners(): Openers {
+  let opener = document.activeElement;
+  // The item goes away with its menu, which Radix labels by its trigger.
+  const menu = opener?.closest("[role=menu]");
+  if (menu) {
+    opener = document.getElementById(
+      menu.getAttribute("aria-labelledby") ?? "",
+    );
+  }
+  if (!(opener instanceof HTMLElement) || opener === document.body) return [];
+  const dialog = opener.closest("[role=dialog]");
+  return [opener, ...((dialog && openersOf.get(dialog)) ?? [])];
+}
+
+/**
+ * Radix returns focus only to its own `DialogTrigger`. A dialog opened from
+ * state has none, so this remembers what had focus when `open` turned true.
+ */
+export function Dialog(props: ComponentProps<typeof DialogPrimitive.Root>) {
+  const open = props.open ?? false;
+  const [wasOpen, setWasOpen] = useState(false);
+  const [openers, setOpeners] = useState<Openers>([]);
+  // Read while rendering: by the time an effect runs, a menu item is gone and
+  // an `autoFocus` field in the dialog has taken focus.
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setOpeners(currentOpeners());
+  }
+  return (
+    <OpenersContext value={openers}>
+      <DialogPrimitive.Root {...props} />
+    </OpenersContext>
+  );
+}
+
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
@@ -38,6 +90,7 @@ export function DialogContent({
   className,
   onOpenAutoFocus,
 }: DialogContentProps) {
+  const openers = useContext(OpenersContext);
   const titleNode = (
     <DialogPrimitive.Title className="text-lg font-semibold text-fg">
       {title}
@@ -53,7 +106,17 @@ export function DialogContent({
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className={overlayClass} />
       <DialogPrimitive.Content
+        ref={(node) => {
+          if (node) openersOf.set(node, openers);
+        }}
         onOpenAutoFocus={onOpenAutoFocus}
+        onCloseAutoFocus={(event) => {
+          const opener = openers.find((element) => element.isConnected);
+          if (!opener) return;
+          event.preventDefault();
+          // Focus is elsewhere only when something took it, like a next dialog.
+          if (document.activeElement === document.body) opener.focus();
+        }}
         // Without a description Radix warns unless told there is none.
         {...(description ? {} : { "aria-describedby": undefined })}
         className={cn(
