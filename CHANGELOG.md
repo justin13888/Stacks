@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.2.0-rc.3](https://github.com/justin13888/Stacks/compare/v0.2.0-rc.2...v0.2.0-rc.3) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* keep resume positions from linked Beam servers ([#234](https://github.com/justin13888/Stacks/issues/234))
+
+### Features
+
+* connect Beam servers by address and key ([#230](https://github.com/justin13888/Stacks/issues/230)) ([87038b8](https://github.com/justin13888/Stacks/commit/87038b85f6cecdfb1edf07e666c2b1240fc79f5b))
+* keep resume positions from linked Beam servers ([#234](https://github.com/justin13888/Stacks/issues/234)) ([5d42a6f](https://github.com/justin13888/Stacks/commit/5d42a6f599f2f6d569bde19de61a82f395fb4b6e))
+* link Stacks and Beam accounts in the browser ([#231](https://github.com/justin13888/Stacks/issues/231)) ([28164d4](https://github.com/justin13888/Stacks/commit/28164d43d9289bb4b99a935e78972120e7c099cc))
+* **link:** define the Stacks and Beam link protocol ([#228](https://github.com/justin13888/Stacks/issues/228)) ([cb61365](https://github.com/justin13888/Stacks/commit/cb613659370447254e6ec3885a0c33a6d6e59375))
+* **link:** sync plays and unwatching with linked Beam servers ([#232](https://github.com/justin13888/Stacks/issues/232)) ([bfd9128](https://github.com/justin13888/Stacks/commit/bfd9128b675c424780b9ccd3c30217f1b82a68bd))
+* match anime seasons between TMDB and AniList ([#233](https://github.com/justin13888/Stacks/issues/233)) ([e3a0236](https://github.com/justin13888/Stacks/commit/e3a0236bdcd119ceb4b0fa3b2febdaf9d67f705f))
+* serve a linked user's planned titles to Beam ([#238](https://github.com/justin13888/Stacks/issues/238)) ([079aba1](https://github.com/justin13888/Stacks/commit/079aba145d3f95d0d1b1beac7d47ca55c2b2bba1))
+* show cast, crew and companies on the title page ([#251](https://github.com/justin13888/Stacks/issues/251)) ([54570d8](https://github.com/justin13888/Stacks/commit/54570d86b33c72cca1ae0be5e4f89b154234211d))
+* show what a linked user can play on Beam ([#236](https://github.com/justin13888/Stacks/issues/236)) ([3806124](https://github.com/justin13888/Stacks/commit/3806124e1bdfd6be78b3b65726f786081df883fa))
+* **web:** put dates in plain sight on the library card ([#248](https://github.com/justin13888/Stacks/issues/248)) ([b631838](https://github.com/justin13888/Stacks/commit/b631838018bf3b90d9b37fab56216b982f836349))
+
+
+### Bug Fixes
+
+* **web:** count up only big stats, in whole numbers ([#243](https://github.com/justin13888/Stacks/issues/243)) ([d315eaa](https://github.com/justin13888/Stacks/commit/d315eaa8165e9d2cdb951fef24bd990bc8927201))
+* **web:** keep the dialog a Select choice opens with Enter ([#252](https://github.com/justin13888/Stacks/issues/252)) ([6df2ed7](https://github.com/justin13888/Stacks/commit/6df2ed7065331cebfb26d93d09e917c2691db283))
+* **web:** render inline formatting in AniList synopses ([#244](https://github.com/justin13888/Stacks/issues/244)) ([d52028b](https://github.com/justin13888/Stacks/commit/d52028b19348862de34b07f47e89ac087bd37f3c))
+* **web:** return focus to what opened a dialog ([#249](https://github.com/justin13888/Stacks/issues/249)) ([775287f](https://github.com/justin13888/Stacks/commit/775287f127f3fbc16c93e13cf090f411026ccd22))
+
+
+### Documentation
+
+* describe how Stacks uses the link crate ([5d19005](https://github.com/justin13888/Stacks/commit/5d19005c9df2f48a26dad1863e9ffeabb0fba236))
+
+
+### Continuous Integration
+
+* stop PR edits and mutation tests from delaying merges ([db8368f](https://github.com/justin13888/Stacks/commit/db8368f3c0a72628d89ffe62d28447cb76eca90c))
+* upgrade vibe-check to 0.3.0 and drop the cargo audit job ([#246](https://github.com/justin13888/Stacks/issues/246)) ([e16822f](https://github.com/justin13888/Stacks/commit/e16822f5a4eedc257c3284960b69fe847113c818))
+
 ## [0.2.0-rc.2](https://github.com/justin13888/Stacks/compare/v0.2.0-rc.1...v0.2.0-rc.2) (2026-12-28)
 
 
