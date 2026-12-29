@@ -281,9 +281,9 @@ describe("count-up", () => {
   });
 
   test("announces the final figure while it animates", () => {
-    render(<CountUp value={42} />);
+    render(<CountUp value={1234} />);
     expect(
-      screen.getByText("42", { selector: ".sr-only" }),
+      screen.getByText("1,234", { selector: ".sr-only" }),
     ).toBeInTheDocument();
   });
 });
