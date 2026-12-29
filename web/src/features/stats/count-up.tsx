@@ -23,7 +23,11 @@ export function CountUp({
   const animated = !reduced && value >= COUNT_UP_MIN;
   const [shown, setShown] = useState(0);
   useEffect(() => {
-    if (!animated) return;
+    if (!animated) {
+      // The next big value counts up from 0, not from the last one animated.
+      setShown(0);
+      return;
+    }
     const controls = animate(0, value, {
       duration: durationSeconds,
       ease: [0.22, 1, 0.36, 1],

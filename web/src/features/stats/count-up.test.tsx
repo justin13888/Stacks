@@ -51,4 +51,29 @@ describe("count-up", () => {
     rerender(count(1));
     expect(visible).toHaveTextContent(/^1 days$/);
   });
+
+  test("counts up from zero again after a small value", async () => {
+    let shown: number[] = [];
+    const count = (value: number) => (
+      <CountUp
+        value={value}
+        durationSeconds={0.05}
+        format={(n) => {
+          shown.push(n);
+          return `${n} days`;
+        }}
+      />
+    );
+    const { container, rerender } = render(count(500));
+    const visible = container.querySelector("[aria-hidden]");
+    await waitFor(() => expect(visible).toHaveTextContent(/^500 days$/));
+    rerender(count(5));
+    expect(visible).toHaveTextContent(/^5 days$/);
+    shown = [];
+    rerender(count(800));
+    // The figure from before the small one is not shown again.
+    expect(shown[0]).toBe(0);
+    expect(visible).toHaveTextContent(/^0 days$/);
+    await waitFor(() => expect(visible).toHaveTextContent(/^800 days$/));
+  });
 });
