@@ -26,6 +26,7 @@ import { TitleHistory } from "@/features/history/history-page";
 import { entryQueryOptions } from "@/features/library/entry";
 import { formatInstant } from "@/lib/format";
 import { LibraryControls } from "./library-controls";
+import { Overview } from "./overview";
 import { displayTitle, usePreferences } from "./preferences";
 import { Progress, RunHistory } from "./progress";
 import { ResumePositions } from "./resume-positions";
@@ -228,11 +229,7 @@ function Hero({
           {title.tagline && (
             <p className="text-sm italic text-fg-muted">{title.tagline}</p>
           )}
-          {title.overview && (
-            <p className="max-w-prose text-sm leading-relaxed text-fg">
-              {title.overview}
-            </p>
-          )}
+          {title.overview && <Overview text={title.overview} />}
         </div>
       </div>
     </header>
