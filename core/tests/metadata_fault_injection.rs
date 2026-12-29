@@ -672,12 +672,11 @@ async fn the_rate_limit_paces_requests() {
     for _ in 0..4 {
         p.details(&id).await.expect("ok");
     }
-    // Two in the burst, then one every 500ms.
-    assert!(
-        started.elapsed() >= Duration::from_millis(900),
-        "4 requests at 2/s took {:?}",
-        started.elapsed()
-    );
+    let took = started.elapsed();
+    // Each read asks for details and credits: two in the burst, then one every 500ms.
+    let sent = tmdb.received_requests().await.expect("recorded").len();
+    assert_eq!(sent, 8);
+    assert!(took.as_millis() >= 2900, "8 requests took {took:?}");
 }
 
 /// Stacks' own AniList queries (here the episode count a season read

@@ -189,6 +189,25 @@ async fn anilist_credits_come_with_the_extras_in_one_request() {
     );
     let requests = server.received_requests().await.expect("recorded");
     assert_eq!(requests.len(), 2, "cameo's details and Stacks' extras");
+    // The mock answers with credits whatever is asked, so check the asking.
+    let queries: Vec<String> = requests
+        .iter()
+        .map(|r| r.body_json::<Value>().expect("JSON")["query"].to_string())
+        .collect();
+    let extras = queries
+        .iter()
+        .find(|q| q.contains("StacksMediaExtras"))
+        .expect("the extras query");
+    for selection in [
+        "characters(page: 1, perPage: 25, sort: [ROLE, RELEVANCE, ID]) { edges { \
+         node { name { full } } \
+         voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) { \
+         id name { full } image { large } } } }",
+        "staff(page: 1, perPage: 25, sort: [RELEVANCE, ID]) { edges { \
+         role node { id name { full } image { large } } } }",
+    ] {
+        assert!(extras.contains(selection), "{selection} not in {extras}");
+    }
 }
 
 /// A person gets the title without its credits; a job told to be patient

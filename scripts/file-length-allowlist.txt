@@ -29,7 +29,7 @@ core/tests/backup.rs 830
 core/tests/imports.rs 1178
 core/tests/library.rs 1297
 core/tests/metadata_fallback.rs 673
-core/tests/metadata_fault_injection.rs 1242
+core/tests/metadata_fault_injection.rs 1241
 
 web/src/components/search/command-palette.tsx 385
 web/src/features/calendar/calendar-page.tsx 342
