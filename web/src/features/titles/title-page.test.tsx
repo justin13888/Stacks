@@ -12,9 +12,15 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ScoreFormat } from "@/api/schemas";
+import { today } from "@/lib/format";
 import { expectNoSeriousA11yViolations } from "@/test/axe";
-import { fakeApi, makeEpisodes, makeTitle } from "@/test/fake-api";
-import { json, mockApi, problem, renderApp } from "@/test/utils";
+import {
+  type FakeApiOptions,
+  fakeApi,
+  makeEpisodes,
+  makeTitle,
+} from "@/test/fake-api";
+import { json, makeSession, mockApi, problem, renderApp } from "@/test/utils";
 import { NOTES_AUTOSAVE_MS } from "./library-controls";
 
 // Toasts here stay until dismissed. A confirmation closes itself after 4 s of
@@ -30,6 +36,13 @@ vi.mock("@/components/ui/toast", async (importOriginal) => {
   };
 });
 
+const MOVIE = makeTitle({
+  ref: "tmdb:movie:550",
+  title: "Fight Club",
+  kind: "movie",
+  category: "movie",
+  format: "movie",
+});
 const SHOW = makeTitle({
   ref: "tmdb:show:1396",
   title: "Breaking Bad",
@@ -58,6 +71,21 @@ function showSeasons() {
   };
 }
 
+/** Opens the show's page, with `entry` as the caller's entry for it. */
+function openShow(
+  entry: NonNullable<FakeApiOptions["entries"]>[string],
+  options: Partial<FakeApiOptions> = {},
+) {
+  const fake = fakeApi({
+    titles: [SHOW],
+    seasons: showSeasons(),
+    entries: { [SHOW.ref]: entry },
+    ...options,
+  });
+  const user = userEvent.setup();
+  return { fake, user, ...renderApp(`/titles/${SHOW.ref}`) };
+}
+
 function episodeButton(name: string) {
   return screen.findByRole("button", { name: new RegExp(`^${name}\\b`) });
 }
@@ -68,20 +96,12 @@ afterEach(() => {
 
 describe("title page", () => {
   test("+1 episode logs the next episode, across a season boundary", async () => {
-    const fake = fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: {
-        [SHOW.ref]: {
-          watched: [
-            { season: 1, episode: 1 },
-            { season: 1, episode: 2 },
-          ],
-        },
-      },
+    const { fake, user } = openShow({
+      watched: [
+        { season: 1, episode: 1 },
+        { season: 1, episode: 2 },
+      ],
     });
-    const user = userEvent.setup();
-    renderApp(`/titles/${SHOW.ref}`);
 
     await user.click(await screen.findByRole("button", { name: "+1 episode" }));
 
@@ -100,13 +120,7 @@ describe("title page", () => {
   });
 
   test("mark up to S2E5 issues one bulk play", async () => {
-    const fake = fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: { [SHOW.ref]: {} },
-    });
-    const user = userEvent.setup();
-    renderApp(`/titles/${SHOW.ref}`);
+    const { fake, user } = openShow({});
 
     await user.click(await screen.findByRole("tab", { name: "Season 2" }));
     await user.click(
@@ -126,14 +140,8 @@ describe("title page", () => {
   });
 
   test("un-watch voids the episode's plays, and the toast's undo restores them", async () => {
-    const fake = fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: { [SHOW.ref]: { watched: [{ season: 1, episode: 1 }] } },
-    });
+    const { fake, user } = openShow({ watched: [{ season: 1, episode: 1 }] });
     const [played] = fake.entry(SHOW.ref)?.watched[0]?.play_ids ?? [];
-    const user = userEvent.setup();
-    renderApp(`/titles/${SHOW.ref}`);
 
     const tile = await episodeButton("S1E1");
     await waitFor(() => expect(tile).toHaveAttribute("aria-pressed", "true"));
@@ -175,35 +183,35 @@ describe("title page", () => {
   });
 
   test("a rewatch starts run 2 with no progress, and run 1 stays listed", async () => {
-    const fake = fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: {
-        [SHOW.ref]: {
-          status: "completed",
-          runs: [
-            {
-              number: 1,
-              started: { date: "2026-01-02", precision: "day" },
-              completed: { date: "2026-02-03", precision: "day" },
-            },
-          ],
-          watched: [
-            { season: 1, episode: 1 },
-            { season: 1, episode: 2 },
-          ],
+    const { fake, user } = openShow({
+      status: "completed",
+      runs: [
+        {
+          number: 1,
+          started: { date: "2026-01-02", precision: "day" },
+          completed: { date: "2026-02-03", precision: "day" },
         },
-      },
+      ],
+      watched: [
+        { season: 1, episode: 1 },
+        { season: 1, episode: 2 },
+      ],
     });
-    const user = userEvent.setup();
-    renderApp(`/titles/${SHOW.ref}`);
 
     await screen.findByText("2 of 7 episodes");
     await user.click(screen.getByRole("button", { name: "Start a rewatch" }));
+    // One more click starts it today.
+    await user.click(
+      await screen.findByRole("button", { name: /^Start rewatch/ }),
+    );
 
     await screen.findByText("Rewatch started (run 2)");
     expect(fake.writesTo("/library/")).toEqual([
-      { method: "POST", path: `/library/${SHOW.ref}/runs`, body: {} },
+      {
+        method: "POST",
+        path: `/library/${SHOW.ref}/runs`,
+        body: { started: { date: today(), precision: "day" } },
+      },
     ]);
     await screen.findByText("0 of 7 episodes");
     const history = screen.getByRole("region", { name: "Watch history" });
@@ -216,14 +224,27 @@ describe("title page", () => {
     );
   });
 
-  test("specials are shown last and can be logged", async () => {
-    const fake = fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: { [SHOW.ref]: {} },
+  test("a run the server finished tomorrow (UTC) can be rewatched today", async () => {
+    const date = today(new Date(Date.now() + 36 * 3_600_000));
+    const completed = { date, precision: "day" } as const;
+    const { fake, user } = openShow({
+      runs: [{ number: 1, started: null, completed }],
     });
-    const user = userEvent.setup();
-    renderApp(`/titles/${SHOW.ref}`);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Start a rewatch" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /^Start rewatch/ }),
+    );
+
+    // The server dates it, by the clock that finished the run before.
+    await screen.findByText("Rewatch started (run 2)");
+    expect(fake.writesTo("/library/")[0]?.body).toEqual({});
+  });
+
+  test("specials are shown last and can be logged", async () => {
+    const { fake, user } = openShow({});
 
     const tabs = await screen.findAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual([
@@ -249,14 +270,57 @@ describe("title page", () => {
     );
   });
 
+  test("an empty note is one button, and the field stays once it is opened", async () => {
+    const fake = fakeApi({ titles: [MOVIE], entries: { [MOVIE.ref]: {} } });
+    const user = userEvent.setup();
+    renderApp(`/titles/${MOVIE.ref}`);
+
+    const add = await screen.findByRole("button", { name: "Add a note" });
+    expect(screen.queryByLabelText("Notes")).not.toBeInTheDocument();
+    await user.click(add);
+    const notes = screen.getByRole("textbox", { name: "Notes" });
+    expect(notes).toHaveFocus();
+    await user.type(notes, "Twice");
+    await user.tab();
+    await waitFor(() => expect(fake.entry(MOVIE.ref)?.notes).toBe("Twice"));
+    await user.clear(notes);
+    await user.tab();
+    await waitFor(() => expect(fake.entry(MOVIE.ref)?.notes).toBeNull());
+    expect(notes).toBeInTheDocument();
+  });
+
+  test("every library action is named in visible text, the rest under More", async () => {
+    fakeApi({ titles: [MOVIE], entries: { [MOVIE.ref]: {} } });
+    const user = userEvent.setup();
+    const { container } = renderApp(`/titles/${MOVIE.ref}`);
+    const more = await screen.findByRole("button", {
+      name: "More for Fight Club",
+    });
+    const card = more.closest<HTMLElement>("section")?.parentElement;
+    const shown = within(card as HTMLElement).getAllByRole("button");
+    expect(shown.map((button) => button.textContent)).toEqual([
+      "Mark watched",
+      "On another date…",
+      "Start a rewatch",
+      "Favourite",
+      "More",
+      "Add a note",
+      "Finish…",
+    ]);
+    await expectNoSeriousA11yViolations(container);
+
+    await user.click(more);
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Add to list…",
+      "Tags…",
+      "Remove from library",
+    ]);
+  });
+
   test("editing notes sends a PATCH with only notes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const fake = fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: { [SHOW.ref]: { notes: "Season 1 was slow", score: 80 } },
-    });
-    renderApp(`/titles/${SHOW.ref}`);
+    const { fake } = openShow({ notes: "Season 1 was slow", score: 80 });
 
     const notes = await screen.findByLabelText("Notes");
     fireEvent.change(notes, { target: { value: "Season 2 is great" } });
@@ -280,13 +344,10 @@ describe("title page", () => {
   test("a failed notes save is not shown as saved, and leaving the field sends it again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let refusing = true;
-    const fake = fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: { [SHOW.ref]: { notes: "Season 1 was slow" } },
-      refuse: (method) => refusing && method === "PATCH",
-    });
-    renderApp(`/titles/${SHOW.ref}`);
+    const { fake } = openShow(
+      { notes: "Season 1 was slow" },
+      { refuse: (method) => refusing && method === "PATCH" },
+    );
 
     const notes = await screen.findByLabelText("Notes");
     fireEvent.change(notes, { target: { value: "Season 2 is great" } });
@@ -300,33 +361,21 @@ describe("title page", () => {
     refusing = false;
     fireEvent.blur(notes);
     await screen.findByText("Saved");
-    expect(fake.writesTo("/library/")).toEqual([
-      {
-        method: "PATCH",
-        path: `/library/${SHOW.ref}`,
-        body: { notes: "Season 2 is great" },
-      },
-      {
-        method: "PATCH",
-        path: `/library/${SHOW.ref}`,
-        body: { notes: "Season 2 is great" },
-      },
-    ]);
+    const patch = {
+      method: "PATCH",
+      path: `/library/${SHOW.ref}`,
+      body: { notes: "Season 2 is great" },
+    };
+    expect(fake.writesTo("/library/")).toEqual([patch, patch]);
     await waitFor(() =>
       expect(fake.entry(SHOW.ref)?.notes).toBe("Season 2 is great"),
     );
   });
 
   test("status and favourite are PATCHed alone, and a title not tracked can be added", async () => {
-    const movie = makeTitle({
-      ref: "tmdb:movie:550",
-      title: "Fight Club",
-      kind: "movie",
-      category: "movie",
-    });
-    const fake = fakeApi({ titles: [movie] });
+    const fake = fakeApi({ titles: [MOVIE] });
     const user = userEvent.setup();
-    renderApp(`/titles/${movie.ref}`);
+    renderApp(`/titles/${MOVIE.ref}`);
 
     await user.click(
       await screen.findByRole("combobox", { name: "Add to library" }),
@@ -337,15 +386,15 @@ describe("title page", () => {
     expect(
       fake.writesTo("/library/").map((w) => `${w.method} ${w.path}`),
     ).toEqual([
-      `POST /library/${movie.ref}/restorations`,
-      `PUT /library/${movie.ref}`,
+      `POST /library/${MOVIE.ref}/restorations`,
+      `PUT /library/${MOVIE.ref}`,
     ]);
 
     await user.click(await screen.findByRole("button", { name: "Favourite" }));
     await waitFor(() =>
       expect(fake.writesTo("/library/").at(-1)).toEqual({
         method: "PATCH",
-        path: `/library/${movie.ref}`,
+        path: `/library/${MOVIE.ref}`,
         body: { favourite: true },
       }),
     );
@@ -358,15 +407,10 @@ describe("title page", () => {
   });
 
   test("a failed write rolls the optimistic change back", async () => {
-    fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: { [SHOW.ref]: {} },
-      refuse: (method) => method === "PATCH",
-      writeLatencyMs: 100,
-    });
-    const user = userEvent.setup();
-    renderApp(`/titles/${SHOW.ref}`);
+    const { user } = openShow(
+      {},
+      { refuse: (method) => method === "PATCH", writeLatencyMs: 100 },
+    );
     const favourite = await screen.findByRole("button", { name: "Favourite" });
 
     await user.click(favourite);
@@ -398,7 +442,7 @@ describe("title page", () => {
     let fail = true;
     const api = mockApi((request) => {
       const path = new URL(request.url).pathname.replace(/^\/api\/v1/, "");
-      if (path === "/sessions/current") return fakeSession();
+      if (path === "/sessions/current") return json(makeSession());
       if (path === `/titles/${SHOW.ref}`) {
         return fail ? problem(503, "upstream-unavailable") : json(SHOW);
       }
@@ -457,18 +501,11 @@ describe("title page", () => {
       category: "anime",
       format: "ova",
     });
-    const film = makeTitle({
-      ref: "tmdb:movie:550",
-      title: "Fight Club",
-      kind: "movie",
-      category: "movie",
-      format: "movie",
-    });
-    fakeApi({ titles: [ova, film] });
+    fakeApi({ titles: [ova, MOVIE] });
     const { unmount } = renderApp(`/titles/${ova.ref}`);
     expect(await screen.findByText(/Anime · OVA/)).toBeInTheDocument();
     unmount();
-    renderApp(`/titles/${film.ref}`);
+    renderApp(`/titles/${MOVIE.ref}`);
     expect(await screen.findByText("2020 · Movie")).toBeInTheDocument();
   });
 
@@ -521,40 +558,11 @@ describe("title page", () => {
   });
 
   test("the page has no serious accessibility violations", async () => {
-    fakeApi({
-      titles: [SHOW],
-      seasons: showSeasons(),
-      entries: { [SHOW.ref]: { watched: [{ season: 1, episode: 1 }] } },
-    });
-    const { container } = renderApp(`/titles/${SHOW.ref}`);
+    const { container } = openShow({ watched: [{ season: 1, episode: 1 }] });
     await episodeButton("S1E1");
     await expectNoSeriousA11yViolations(container);
   });
 });
-
-function fakeSession() {
-  return json({
-    user: {
-      id: "0190a8e0-0000-7000-8000-000000000001",
-      display_name: "Ada",
-      role: "user",
-      created_at: "2026-01-01T00:00:00Z",
-      preferences: {
-        score_format: "point_10_decimal",
-        title_language: "english",
-        spoilers: "hide",
-        theme: "system",
-      },
-    },
-    session: {
-      id: "0190a8e0-0000-7000-8000-0000000000aa",
-      current: true,
-      created_at: "2026-01-01T00:00:00Z",
-      last_seen_at: "2026-01-01T00:00:00Z",
-      expires_at: "2026-02-01T00:00:00Z",
-    },
-  });
-}
 
 describe("score input in the title page", () => {
   test.each<[ScoreFormat, number, string, number]>([
@@ -564,14 +572,10 @@ describe("score input in the title page", () => {
   ])(
     "%s shows a stored %i as %s and stores %i",
     async (format, stored, shown, next) => {
-      const fake = fakeApi({
-        titles: [SHOW],
-        seasons: showSeasons(),
-        entries: { [SHOW.ref]: { score: stored } },
-        preferences: { score_format: format },
-      });
-      const user = userEvent.setup();
-      renderApp(`/titles/${SHOW.ref}`);
+      const { fake, user } = openShow(
+        { score: stored },
+        { preferences: { score_format: format } },
+      );
       const input = await screen.findByRole("spinbutton", { name: /Score/ });
       expect(input).toHaveValue(Number(shown));
       const typed =
@@ -596,14 +600,10 @@ describe("score input in the title page", () => {
   ])(
     "%s shows a stored %i as %s and stores %s as %i",
     async (format, stored, checked, pick, next) => {
-      const fake = fakeApi({
-        titles: [SHOW],
-        seasons: showSeasons(),
-        entries: { [SHOW.ref]: { score: stored } },
-        preferences: { score_format: format },
-      });
-      const user = userEvent.setup();
-      renderApp(`/titles/${SHOW.ref}`);
+      const { fake, user } = openShow(
+        { score: stored },
+        { preferences: { score_format: format } },
+      );
       expect(await screen.findByRole("radio", { name: checked })).toBeChecked();
       await user.click(screen.getByRole("radio", { name: pick }));
       await waitFor(() =>

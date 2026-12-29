@@ -1,5 +1,5 @@
-import { Heart } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Heart, NotebookPen } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { LibraryEntryDetail, Status, TitleRef } from "@/api/schemas";
 import { Button } from "@/components/ui/button";
 import { inputClass } from "@/components/ui/input";
@@ -36,16 +36,18 @@ const NOTES_STATUS_LABELS = {
 
 /**
  * The entry's own settings: status, score, favourite and notes. A title not
- * in the library offers only "add with a status".
+ * in the library offers only "add with a status". `actions` ends the row.
  */
 export function LibraryControls({
   titleRef,
   entry,
   scoreFormat,
+  actions,
 }: {
   titleRef: TitleRef;
   entry: LibraryEntryDetail | null;
   scoreFormat: ScoreFormat;
+  actions?: ReactNode;
 }) {
   const update = useUpdateEntry(titleRef);
   const add = useAddEntry(titleRef);
@@ -54,7 +56,7 @@ export function LibraryControls({
     return (
       <section
         aria-label="Your library"
-        className="flex flex-wrap items-end gap-3"
+        className="flex flex-wrap items-end gap-3 border-t border-line pt-4"
       >
         <Select
           label="Add to library"
@@ -65,12 +67,16 @@ export function LibraryControls({
           disabled={add.isPending}
           className="w-56"
         />
+        {actions}
       </section>
     );
   }
 
   return (
-    <section aria-label="Your library" className="flex flex-col gap-4">
+    <section
+      aria-label="Your library"
+      className="flex flex-col gap-4 border-t border-line pt-4"
+    >
       <div className="flex flex-wrap items-end gap-4">
         <Select
           label="Status"
@@ -100,8 +106,9 @@ export function LibraryControls({
           />
           Favourite
         </Button>
+        {actions}
       </div>
-      <NotesEditor
+      <Notes
         notes={entry.notes ?? ""}
         onSave={(notes) =>
           update
@@ -110,6 +117,38 @@ export function LibraryControls({
         }
       />
     </section>
+  );
+}
+
+interface NotesProps {
+  notes: string;
+  onSave: (notes: string) => Promise<void>;
+}
+
+/**
+ * The notes, or "Add a note" while there are none. Once shown, the editor
+ * stays: clearing the text does not take the field away from its writer.
+ */
+function Notes({ notes, onSave }: NotesProps) {
+  const [adding, setAdding] = useState(false);
+  const [shown, setShown] = useState(notes !== "");
+  if (notes !== "" && !shown) setShown(true);
+  if (shown) {
+    return <NotesEditor notes={notes} onSave={onSave} autoFocus={adding} />;
+  }
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => {
+        setAdding(true);
+        setShown(true);
+      }}
+      className="self-start"
+    >
+      <NotebookPen aria-hidden className="size-4" />
+      Add a note
+    </Button>
   );
 }
 
@@ -126,11 +165,16 @@ export function LibraryControls({
 export function NotesEditor({
   notes,
   onSave,
-}: {
-  notes: string;
-  onSave: (notes: string) => Promise<void>;
+  autoFocus = false,
+}: NotesProps & {
+  /** Puts the cursor in the field when it appears. */
+  autoFocus?: boolean;
 }) {
   const id = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (autoFocus) field.current?.focus();
+  }, [autoFocus]);
   const [text, setText] = useState(notes);
   // The text the server last accepted (or that was loaded).
   const saved = useRef(notes);
@@ -206,6 +250,7 @@ export function NotesEditor({
         </span>
       </div>
       <textarea
+        ref={field}
         id={id}
         value={text}
         rows={3}

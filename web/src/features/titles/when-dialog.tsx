@@ -1,7 +1,6 @@
-import { CalendarDays } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { RunDate } from "@/api/schemas";
-import { Button, IconButton } from "@/components/ui/button";
+import { Button, type ButtonVariant } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import {
   formatRunDate,
@@ -87,20 +86,19 @@ function WhenForm({
 }
 
 /**
- * An action that happens now, with a calendar button beside it that does it
- * on a date the user picks instead.
+ * A button that asks for a date and then acts on it. The button says so in
+ * words: a date is never behind an icon alone.
  */
 export function DatedAction({
   children,
-  label,
+  variant,
   dialog,
   onConfirm,
   pending,
 }: {
-  /** The undated action's button. */
+  /** The button's visible label, e.g. "On another date…". */
   children: ReactNode;
-  /** The calendar button's name, e.g. "Mark watched on a date…". */
-  label: string;
+  variant: ButtonVariant;
   dialog: Omit<
     WhenDialogProps,
     "open" | "onOpenChange" | "onConfirm" | "pending"
@@ -111,14 +109,10 @@ export function DatedAction({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="inline-flex items-center gap-1">
-      {children}
-      <IconButton
-        label={label}
-        variant="secondary"
-        icon={<CalendarDays aria-hidden className="size-4" />}
-        onClick={() => setOpen(true)}
-      />
+    <>
+      <Button variant={variant} onClick={() => setOpen(true)}>
+        {children}
+      </Button>
       <WhenDialog
         {...dialog}
         open={open}
@@ -132,6 +126,6 @@ export function DatedAction({
           );
         }}
       />
-    </div>
+    </>
   );
 }

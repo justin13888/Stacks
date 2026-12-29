@@ -24,6 +24,7 @@ import {
 import { TitleCard } from "@/features/discover/title-card";
 import { TitleHistory } from "@/features/history/history-page";
 import { entryQueryOptions } from "@/features/library/entry";
+import { TagList } from "@/features/tags/tag-chip";
 import { formatInstant } from "@/lib/format";
 import { LibraryControls } from "./library-controls";
 import { Overview } from "./overview";
@@ -69,8 +70,13 @@ export function TitlePage({ titleRef }: { titleRef: TitleRef }) {
             titleRef={titleRef}
             entry={entryData}
             scoreFormat={preferences.score_format}
+            actions={
+              <TitleActions title={title.data} name={name} entry={entryData} />
+            }
           />
-          <TitleActions title={title.data} name={name} entry={entryData} />
+          {entryData && (
+            <TagList tags={entryData.tags} label={`Tags on ${name}`} />
+          )}
           {entryData && entryData.runs.length > 0 && (
             <RunHistory titleRef={titleRef} runs={entryData.runs} />
           )}

@@ -255,7 +255,10 @@ describe("adding to a list", () => {
     const user = userEvent.setup();
     renderApp(`/titles/${dune.ref}`);
     await user.click(
-      await screen.findByRole("button", { name: "Add to list" }),
+      await screen.findByRole("button", { name: "More for Dune" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Add to list…" }),
     );
     const dialog = await screen.findByRole("dialog", { name: "Add to a list" });
     expect(
