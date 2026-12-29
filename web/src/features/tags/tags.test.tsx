@@ -92,16 +92,21 @@ function tagServer() {
   });
 }
 
+/** The tag's toggle in the tag dialog. */
+const findTag = (dialog: HTMLElement, name: string) =>
+  within(dialog).findByRole("button", { name });
+
 describe("tags", () => {
   test("the title page shows its title's tags as toggles", async () => {
     const fake = tagServer();
     const user = userEvent.setup();
     renderApp(`/titles/${FRIEREN.ref}`);
-    await user.click(await screen.findByRole("button", { name: "Tags" }));
+    await user.click(
+      await screen.findByRole("button", { name: "More for Frieren" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Tags…" }));
     const dialog = await screen.findByRole("dialog", { name: "Tags" });
-    const comfort = await within(dialog).findByRole("button", {
-      name: "Comfort",
-    });
+    const comfort = await findTag(dialog, "Comfort");
     expect(comfort).toHaveAttribute("aria-pressed", "false");
     await user.click(comfort);
     await waitFor(() =>
@@ -142,10 +147,11 @@ describe("tags", () => {
     const other = makeTitle({ ref: "tmdb:show:1", title: "Other" });
     fakeApi({ titles: [other] });
     renderApp(`/titles/${other.ref}`);
-    await screen.findByRole("button", { name: "Add to list" });
-    expect(
-      screen.queryByRole("button", { name: "Tags" }),
-    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More for Other" }),
+    );
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual(["Add to list…"]);
   });
 
   test("the Library's list view tags its selection in bulk", async () => {
@@ -163,9 +169,7 @@ describe("tags", () => {
       within(toolbar).getByRole("button", { name: "Tag selected" }),
     );
     const dialog = await screen.findByRole("dialog", { name: "Tags" });
-    await user.click(
-      await within(dialog).findByRole("button", { name: "Spooky" }),
-    );
+    await user.click(await findTag(dialog, "Spooky"));
     await waitFor(() =>
       expect(
         fake.writes
@@ -191,9 +195,7 @@ describe("tags", () => {
     await user.click(screen.getByRole("checkbox", { name: "Select Dune" }));
     await user.click(screen.getByRole("button", { name: "Tag selected" }));
     const dialog = await screen.findByRole("dialog", { name: "Tags" });
-    const comfort = await within(dialog).findByRole("button", {
-      name: "Comfort",
-    });
+    const comfort = await findTag(dialog, "Comfort");
     expect(comfort).toHaveAttribute("aria-pressed", "mixed");
     expect(
       within(dialog).getByRole("button", { name: "Spooky" }),
@@ -237,9 +239,7 @@ describe("tags", () => {
     await user.click(screen.getByRole("checkbox", { name: "Select Dune" }));
     await user.click(screen.getByRole("button", { name: "Tag selected" }));
     const dialog = await screen.findByRole("dialog", { name: "Tags" });
-    const comfort = await within(dialog).findByRole("button", {
-      name: "Comfort",
-    });
+    const comfort = await findTag(dialog, "Comfort");
     expect(comfort).toHaveAttribute("aria-pressed", "true");
     await user.click(comfort);
     await waitFor(() =>

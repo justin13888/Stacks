@@ -3,6 +3,7 @@ import { Flag, Play, Plus, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import type {
   LibraryEntryDetail,
+  RunDate,
   Season,
   TitleDetail,
   TitleRef,
@@ -12,8 +13,9 @@ import { Button } from "@/components/ui/button";
 import { reportFailure } from "@/components/ui/error-state";
 import { ProgressRing } from "@/components/ui/progress-ring";
 import { toast } from "@/components/ui/toast";
-import { formatRunDate } from "@/components/ui/when-field";
+import { formatRunDate, runDateBefore } from "@/components/ui/when-field";
 import { currentRun, resolveNextEpisode } from "@/features/library/entry";
+import { today } from "@/lib/format";
 import { episodeLabel } from "./episodes";
 import { useFinishRun, useMarkWatchedOn } from "./use-run-dates";
 import { useLogPlays, useStartRewatch } from "./use-tracking";
@@ -21,8 +23,8 @@ import { DatedAction, WhenDialog } from "./when-dialog";
 
 /**
  * Progress in the current run, "+1 episode" (or "mark watched"), and
- * rewatch. Marking a movie watched and starting a rewatch each happen now,
- * or on a date picked from the calendar button beside them.
+ * rewatch. A movie is marked watched now, or on another date; a rewatch asks
+ * when it started, and offers today.
  */
 export function Progress({
   title,
@@ -47,6 +49,11 @@ export function Progress({
   const previousFinished = current?.completed
     ? null
     : entry?.runs.find((r) => r.number === run - 1)?.completed;
+  // The server dates a run it finishes itself by the UTC day, which can be
+  // tomorrow here. No day here can follow that one, so today is accepted, and
+  // a date before that finish, however precise, is left to the server too.
+  const now: RunDate = { date: today(), precision: "day" };
+  const finishedAhead = lastFinished ? runDateBefore(now, lastFinished) : false;
   const watchedCount = isShow
     ? (entry?.watched.filter((w) => w.season > 0).length ?? 0)
     : (entry?.progress.current_run_plays ?? 0);
@@ -107,21 +114,7 @@ export function Progress({
             +1 episode
           </Button>
         ) : (
-          <DatedAction
-            label={`${markLabel} on a date…`}
-            dialog={{
-              title: "When did you watch it?",
-              description:
-                "Pick the day, or just the month or year if that's all you remember.",
-              label: "Watched",
-              confirmLabel: "Mark watched",
-              notBefore: previousFinished
-                ? { date: previousFinished, reason: "the last run finished" }
-                : null,
-            }}
-            pending={markOn.isPending}
-            onConfirm={(date) => markOn.mutateAsync(date)}
-          >
+          <>
             <Button
               onClick={() =>
                 log.mutate({
@@ -135,11 +128,28 @@ export function Progress({
               <Play aria-hidden className="size-4" />
               {markLabel}
             </Button>
-          </DatedAction>
+            <DatedAction
+              variant="ghost"
+              dialog={{
+                title: "When did you watch it?",
+                description:
+                  "Pick the day, or just the month or year if that's all you remember.",
+                label: "Watched",
+                confirmLabel: "Mark watched",
+                notBefore: previousFinished
+                  ? { date: previousFinished, reason: "the last run finished" }
+                  : null,
+              }}
+              pending={markOn.isPending}
+              onConfirm={(date) => markOn.mutateAsync(date)}
+            >
+              On another date…
+            </DatedAction>
+          </>
         )}
         {entry && (
           <DatedAction
-            label="Start a rewatch on a date…"
+            variant="secondary"
             dialog={{
               title: "When did the rewatch start?",
               description:
@@ -147,20 +157,21 @@ export function Progress({
               label: "Started",
               confirmLabel: "Start rewatch",
               notBefore: lastFinished
-                ? { date: lastFinished, reason: "the last run finished" }
+                ? {
+                    date: finishedAhead ? now : lastFinished,
+                    reason: "the last run finished",
+                  }
                 : null,
             }}
             pending={rewatch.isPending}
-            onConfirm={(date) => rewatch.mutateAsync(date)}
+            onConfirm={(date) =>
+              rewatch.mutateAsync(
+                lastFinished && runDateBefore(date, lastFinished) ? null : date,
+              )
+            }
           >
-            <Button
-              variant="secondary"
-              onClick={() => rewatch.mutate(null)}
-              loading={rewatch.isPending}
-            >
-              <RotateCcw aria-hidden className="size-4" />
-              Start a rewatch
-            </Button>
+            <RotateCcw aria-hidden className="size-4" />
+            Start a rewatch
           </DatedAction>
         )}
       </div>
@@ -193,7 +204,10 @@ export function RunHistory({
   // A run cannot finish before it started.
   const startedOn = runs.find((r) => r.number === finishing)?.started;
   return (
-    <section aria-labelledby="runs-heading" className="flex flex-col gap-2">
+    <section
+      aria-labelledby="runs-heading"
+      className="flex flex-col gap-2 border-t border-line pt-4"
+    >
       <h2 id="runs-heading" className="text-sm font-semibold text-fg">
         Watch history
       </h2>

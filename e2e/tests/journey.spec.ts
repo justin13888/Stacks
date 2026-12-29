@@ -8,7 +8,13 @@ import { expect, test } from "@playwright/test";
 import { signIn, signOut } from "./support/auth.ts";
 import { type Backup, summarize } from "./support/backup.ts";
 import { titles, users } from "./support/stack.ts";
-import { choose, expectToast, progress, searchAndOpen } from "./support/ui.ts";
+import {
+  choose,
+  chooseFromMore,
+  expectToast,
+  progress,
+  searchAndOpen,
+} from "./support/ui.ts";
 
 const LIST = "Weekend picks";
 const TAG = "Comfort watch";
@@ -60,6 +66,7 @@ test("track, organise, back up and restore into a fresh account", async ({
     });
     await favourite.click();
     await expect(favourite).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Add a note" }).click();
     await page.getByRole("textbox", { name: "Notes" }).fill(NOTES);
     await page.getByRole("textbox", { name: "Notes" }).blur();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -69,13 +76,17 @@ test("track, organise, back up and restore into a fresh account", async ({
     await page
       .getByRole("button", { name: "Start a rewatch", exact: true })
       .click();
+    await page
+      .getByRole("dialog", { name: "When did the rewatch start?" })
+      .getByRole("button", { name: /^Start rewatch/ })
+      .click();
     await expect(page.getByText("Rewatch 1", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "+1 episode" }).click();
     await expect(progress(page)).toHaveText("1 of 4 episodes");
   });
 
   await test.step("tag the show", async () => {
-    await page.getByRole("button", { name: "Tags", exact: true }).click();
+    await chooseFromMore(page, titles.show.name, "Tags…");
     await page.getByRole("button", { name: "Manage tags" }).click();
     const manage = page.getByRole("dialog", { name: "Manage tags" });
     await manage
@@ -86,7 +97,7 @@ test("track, organise, back up and restore into a fresh account", async ({
       manage.getByRole("textbox", { name: `Name of ${TAG}` }),
     ).toBeVisible();
     await manage.getByRole("button", { name: "Close" }).click();
-    await page.getByRole("button", { name: "Tags", exact: true }).click();
+    await chooseFromMore(page, titles.show.name, "Tags…");
     const assign = page.getByRole("dialog", { name: "Tags" });
     const chip = assign.getByRole("button", { name: TAG, exact: true });
     await chip.click();
@@ -114,7 +125,7 @@ test("track, organise, back up and restore into a fresh account", async ({
 
     for (const title of [titles.show, titles.movie]) {
       await page.goto(`/titles/${encodeURIComponent(title.ref)}`);
-      await page.getByRole("button", { name: "Add to list" }).click();
+      await chooseFromMore(page, title.name, "Add to list…");
       await page
         .getByRole("dialog", { name: "Add to a list" })
         .getByRole("button", { name: new RegExp(LIST) })

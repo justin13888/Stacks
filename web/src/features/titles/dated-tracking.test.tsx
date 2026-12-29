@@ -50,7 +50,7 @@ describe("dated actions on the title page", () => {
       const fake = fakeApi({ titles: [MOVIE], entries });
       renderApp(`/titles/${MOVIE.ref}`);
 
-      const { user, dialog } = await openDialog("Mark watched on a date…");
+      const { user, dialog } = await openDialog("On another date…");
       expect(within(dialog).getByLabelText("Date")).toHaveValue(
         new Date().toLocaleDateString("sv"),
       );
@@ -97,7 +97,7 @@ describe("dated actions on the title page", () => {
     });
     renderApp(`/titles/${MOVIE.ref}`);
 
-    const { user, dialog } = await openDialog("Mark watched on a date…");
+    const { user, dialog } = await openDialog("On another date…");
     fireEvent.change(within(dialog).getByLabelText("Date"), {
       target: { value: "2024-05-17" },
     });
@@ -125,7 +125,7 @@ describe("dated actions on the title page", () => {
     });
     renderApp(`/titles/${SHOW.ref}`);
 
-    const { user, dialog } = await openDialog("Start a rewatch on a date…");
+    const { user, dialog } = await openDialog("Start a rewatch");
     await user.click(within(dialog).getByRole("radio", { name: "Month" }));
     await user.click(within(dialog).getByRole("combobox", { name: "Month" }));
     await user.click(await screen.findByRole("option", { name: "March" }));
@@ -223,8 +223,8 @@ describe("dated actions on the title page", () => {
   const rewatch = { number: 2, started: null, completed: null };
   test.each([
     ["Finish run 1…", SHOW, [{ number: 1, started: may, completed: null }]],
-    ["Start a rewatch on a date…", SHOW, [finished]],
-    ["Mark watched on a date…", MOVIE, [finished, rewatch]],
+    ["Start a rewatch", SHOW, [finished]],
+    ["On another date…", MOVIE, [finished, rewatch]],
   ])("%s refuses a date before the bound", async (opener, title, runs) => {
     const fake = fakeApi({
       titles: [title],
@@ -275,7 +275,7 @@ describe("dated actions on the title page", () => {
   test("the date dialog has no serious accessibility violations", async () => {
     fakeApi({ titles: [MOVIE], entries: { [MOVIE.ref]: {} } });
     renderApp(`/titles/${MOVIE.ref}`);
-    const { user, dialog } = await openDialog("Mark watched on a date…");
+    const { user, dialog } = await openDialog("On another date…");
     await user.click(within(dialog).getByRole("radio", { name: "Month" }));
     await expectNoSeriousA11yViolations(document.body);
   });
@@ -291,7 +291,10 @@ describe("removing a title", () => {
     renderApp(`/titles/${SHOW.ref}`);
 
     await user.click(
-      await screen.findByRole("button", { name: "Remove from library" }),
+      await screen.findByRole("button", { name: "More for Breaking Bad" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Remove from library" }),
     );
 
     await screen.findByText("Removed from your library");
