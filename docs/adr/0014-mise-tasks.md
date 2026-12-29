@@ -3,7 +3,8 @@
 - Status: accepted
 - Date: 2026-10-29
 - Amended: 2026-12-27 (#168: CI's `vibe-check` job runs every check it can,
-  some with its own commands)
+  some with its own commands); 2026-12-28 (#212: CI no longer runs the
+  report-only `cargo audit`)
 
 ## Context
 
@@ -40,8 +41,9 @@ source of truth for every command and the tools they need:
   change there. Every other gate is a `[[repo.command]]` that calls its task. A
   check moves there only when it blocks on everything its task blocks on.
   Outside it stay the PR title (linted again on an edit, without a full run),
-  `cargo audit` (reports without failing), the composed stack, and the `ci-ok`
-  aggregate.
+  the composed stack, and the `ci-ok` aggregate. CI does not run `cargo audit`:
+  `mise run audit:vuln` reports without failing, and `rust.advisories` blocks
+  on every advisory `deny.toml` does not ignore.
 - **Bash lives in `scripts/`.** mise renders inline `run` strings as Tera
   templates, so bash syntax such as `${#x}` cannot appear there. A task
   whose body needs more than a short POSIX command calls a script, as the
