@@ -36,6 +36,11 @@ describe("synopsis", () => {
     ["an unclosed tag", "a <i>b<br>c", "a <em>b</em><br><em>c</em>"],
     ["a stray closing tag", "a</i> <i>b</i>", "a <em>b</em>"],
     ["character references", "it&rsquo;s &#39;ok&#x27;", "it’s 'ok'"],
+    [
+      "whitespace references",
+      "a&#10;b&#13;c&#32;d&Tab;e&NewLine;f",
+      "a\nb\rc d\te\nf",
+    ],
     ["plain text", "1 < 2 & 3 > 2", "1 &lt; 2 &amp; 3 &gt; 2"],
   ])("renders %s", async (_, overview, html) => {
     const synopsis = await renderOverview(overview);

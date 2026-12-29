@@ -8,12 +8,15 @@ const TAG = /<(\/?)(br|i|em|b|strong)(?:\s[^<>]*)?\/?>/gi;
 
 const ENTITY = /&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/gi;
 
-/** `&rsquo;` as `’`. The result is only ever used as text. */
+/**
+ * `&rsquo;` as `’`. The result is only ever used as text. The parser drops
+ * whitespace that starts a body, so each reference is read after an `x`.
+ */
 function decodeEntities(text: string): string {
-  return text.replace(
-    ENTITY,
-    (entity) =>
-      new DOMParser().parseFromString(entity, "text/html").body.textContent,
+  return text.replace(ENTITY, (entity) =>
+    new DOMParser()
+      .parseFromString(`x${entity}`, "text/html")
+      .body.textContent.slice(1),
   );
 }
 
