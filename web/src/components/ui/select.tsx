@@ -65,6 +65,20 @@ export function Select<V extends string>({
           <SelectPrimitive.Content
             position="popper"
             sideOffset={6}
+            // An item picks on keydown, and Radix stops only Space's default
+            // action. Left alone, the same Enter press activates whatever the
+            // choice moved focus to, such as a dialog's Cancel. It is stopped
+            // here, not on the item, where it would also stop Radix's pick.
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.preventDefault();
+            }}
+            // Radix returns focus to the trigger after the choice is handled,
+            // which would pull it out of a dialog the choice opened.
+            onCloseAutoFocus={(event) => {
+              if (document.activeElement !== document.body) {
+                event.preventDefault();
+              }
+            }}
             className={cn(
               "z-50 max-h-72 min-w-(--radix-select-trigger-width) overflow-hidden rounded-md border border-line",
               "bg-surface p-1 text-fg shadow-overlay animate-fade-in",
