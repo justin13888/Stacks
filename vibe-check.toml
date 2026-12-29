@@ -61,8 +61,8 @@ test = "script"
 [repo]
 # CI lints the PR title and the commits a push adds to master, never a PR's own
 # commits: the squash discards them. vibe-check lints exactly those, so the
-# commit-lint-range command below covers the push. The title stays in ci.yml's
-# pr-title job: an edited title must be linted again without a full run.
+# commit-lint-range command below covers the push. The title has a
+# workflow of its own, pr-title.yml: an edit lints it again without a full run.
 commits = "none"
 # Never gated here: actionlint, zizmor, shellcheck, taplo, typos, dependable.
 actions = []

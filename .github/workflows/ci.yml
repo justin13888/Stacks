@@ -3,24 +3,19 @@ name: CI
 on:
   push:
     branches: [master]
+  # Not `edited`: pr-title.yml checks the title, and nothing here depends on it.
   pull_request:
-    # `edited` re-checks the title, which becomes the squash commit on master.
-    # An edit runs only the title check; see the edit concurrency group below
-    # and ci-ok's carry-forward step.
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, synchronize, reopened]
   # By hand, on any branch.
   workflow_dispatch:
 
-# A title or body edit runs in its own group, so it never cancels the full
-# run of the same head.
-#
 # Each push to master gets a group of its own (its SHA). A group holds one
 # running and one pending run, and a newer pending run cancels the older one
 # whatever `cancel-in-progress` says; a shared master group would therefore
 # drop a queued push's run, and with it the only lint of that push's commits
 # (`vibe-check` lints `before..sha` of its own push). ci-ok checks this.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'edit' || 'full' }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -37,34 +32,12 @@ env:
 # should only orchestrate runners + toolchains.
 
 jobs:
-  # --- Commit messages (rule: .versionrc + `mise run commit-lint`) ---
-  # Every merge is a squash, so the PR title is the commit that lands.
-  pr-title:
-    name: PR title
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: "github:convco/convco"
-      # The squash header GitHub writes is the title plus " (#N)", and that
-      # header is what the master push lint and the 72-character cap see.
-      - name: Lint PR title
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          printf '%s (#%s)\n' "$PR_TITLE" "$PR_NUMBER" > "$RUNNER_TEMP/pr-title"
-          mise run commit-lint "$RUNNER_TEMP/pr-title"
-
   # --- vibe-check (vibe-check.toml) ---
   # Every static check, unit test and coverage gate. The other jobs are what
-  # vibe-check cannot do, or not as strictly: the PR title, the report-only
-  # cargo audit, the composed stack and the ci-ok aggregate.
+  # vibe-check cannot do, or not as strictly: the report-only cargo audit, the
+  # composed stack and the ci-ok aggregate. The PR title is pr-title.yml's.
   vibe-check:
     name: vibe-check
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services:
@@ -142,7 +115,6 @@ jobs:
   # --- Security scanning ---
   audit:
     name: Security audit
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -167,7 +139,6 @@ jobs:
   # themes are uploaded for review.
   e2e:
     name: E2E (composed stack)
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -238,27 +209,16 @@ jobs:
         run: mise run e2e:down
 
   # --- Aggregate ---
-  # The one check the master ruleset requires. It must `need` every other job
-  # in this file: add new jobs here too. `skipped` passes because pr-title only
-  # runs on pull_request and every other job skips on an edit; anything else
-  # (failure, cancelled) fails.
-  #
-  # An edit's run checks only the title, so its ci-ok must not pass on jobs
-  # it skipped: it carries forward the verdict of the latest full run of the
-  # same head, waiting while that run is unfinished. It never fails for an
-  # unfinished run: GitHub would keep that failed ci-ok as the head's verdict
-  # even after the full run's own ci-ok passed.
+  # The master ruleset requires this check, and pr-title.yml's. It must `need`
+  # every other job in this file: add new jobs here too. No job here is ever
+  # skipped, so anything but success (failure, cancelled, skipped) fails.
   ci-ok:
     name: ci-ok
+    # Without it a failed job would skip ci-ok, and a skipped check passes.
     if: always()
-    # Room for the edit path's wait on a full run (its bound is 80 minutes).
-    timeout-minutes: 90
-    needs: [pr-title, vibe-check, audit, e2e]
+    timeout-minutes: 10
+    needs: [vibe-check, audit, e2e]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      checks: read
-      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -281,64 +241,14 @@ jobs:
               exit 1
               ;;
           esac
-      - name: Every required job succeeded or was skipped
+      - name: Every required job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          failed="$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"' <<< "$NEEDS")"
+          failed="$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")"
           if [ -n "$failed" ]; then
             echo "::error::Required jobs did not succeed:"
             echo "$failed"
             exit 1
           fi
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-      - name: On an edit, carry forward the full run's verdict
-        if: github.event.action == 'edited'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          THIS_RUN: ${{ github.run_id }}
-        run: |
-          # A failing ci-ok here would outlive the full run's passing one and
-          # keep blocking the merge, so while the full run is unfinished this
-          # step waits for it instead of failing. The bound sits inside the
-          # job's timeout-minutes; past it the step fails and says why.
-          deadline=$(( $(date +%s) + 80 * 60 ))
-          while :; do
-            # The latest run of this workflow on the head that ran the full
-            # set: its vibe-check run did not skip. The run id comes from the
-            # details URL: .../actions/runs/RUN/job/JOB.
-            full="$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/check-runs?check_name=vibe-check&per_page=100" \
-              --jq '.check_runs[] | select(.conclusion != "skipped") | (try ((.details_url // "") | capture("/actions/runs/(?<id>[0-9]+)/").id) catch empty)' \
-              | grep -vx "$THIS_RUN" | sort -n | tail -n 1 || true)"
-            if [ -n "$full" ]; then
-              # The full run's own status covers exactly the jobs that run
-              # has, whatever this run's ci.yml lists.
-              [ "$(gh api "repos/${REPO}/actions/runs/${full}" --jq .status)" = completed ] && break
-              waiting="full run ${full} to finish"
-            else
-              waiting="a full CI run of ${HEAD_SHA} to start"
-            fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::Gave up waiting for ${waiting}; re-run this job once it has."
-              exit 1
-            fi
-            echo "Waiting for ${waiting}."
-            sleep 30
-          done
-          # The verdict is the full run's latest-attempt jobs minus its PR
-          # title and ci-ok: an edit exists to fix the title, and a re-run of
-          # the full run would replay the old one, so its failed title (and
-          # the ci-ok that failed with it) must not decide this one. This
-          # run's own title check passed in the step above.
-          jobs="$(gh api --paginate "repos/${REPO}/actions/runs/${full}/jobs?filter=latest&per_page=100" \
-            --jq '.jobs[] | select(.name != "PR title" and .name != "ci-ok") | "\(.name): \(.conclusion)"')"
-          echo "$jobs"
-          failed="$(grep -Ev ': (success|skipped)$' <<< "$jobs" || true)"
-          if [ -z "$jobs" ] || [ -n "$failed" ]; then
-            echo "::error::Full run ${full} did not pass:"
-            echo "${failed:-no jobs reported}"
-            exit 1
-          fi
-          echo "Full run ${full} passed; the title check passed above."

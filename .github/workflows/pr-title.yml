@@ -1,0 +1,45 @@
+# The PR title check (rule: .versionrc + `mise run commit-lint`).
+#
+# Every merge is a squash, so the PR title is the commit that lands. It is a
+# workflow of its own, and a required check beside ci-ok, so that an edit
+# checks the title again without touching the head's CI run or its verdict.
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+# Only the latest title matters.
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # As in ci.yml: the job installs the one tool it needs.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
+jobs:
+  # The master ruleset requires this job by name. Never skip it with an `if`,
+  # not even for an edit that left the title alone: a skipped check counts as
+  # passed, and would replace the failure of a bad title.
+  pr-title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: "github:convco/convco"
+      # The squash header GitHub writes is the title plus " (#N)", and that
+      # header is what the master push lint and the 72-character cap see.
+      - name: Lint PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          printf '%s (#%s)\n' "$PR_TITLE" "$PR_NUMBER" > "$RUNNER_TEMP/pr-title"
+          mise run commit-lint "$RUNNER_TEMP/pr-title"

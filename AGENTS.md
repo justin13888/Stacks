@@ -182,7 +182,8 @@ lefthook.yml          pre-commit (format-fix + lint-fix), commit-msg (commit-lin
 .versionrc            convco commit rule (types, scopes)
 vibe-check.toml       the checks CI's vibe-check job runs, and why the rest stay in ci.yml
 release-please-config.json / .release-please-manifest.json   release automation
-.github/workflows/    ci.yml (ci-ok aggregate) + release.yml (release-please, images, assets)
+.github/workflows/    ci.yml (ci-ok aggregate) + pr-title.yml (the title, on every edit)
+                      + release.yml (release-please, images, assets)
                       + mutants.yml (weekly cargo-mutants, gates nothing)
 scripts/              check-env-docs, check-compose, check-file-length + its
                       shrink-only allow-list; compose (podman or docker),
@@ -277,7 +278,7 @@ and on every push to `master` CI runs it on each pushed commit
   merge whose commit is the PR title alone: the repository squashes with
   the title as the commit title and a blank message, so neither the PR body
   nor the branch's commit messages reach `master`. The PR title must pass
-  `mise run commit-lint` (CI's `pr-title` job checks it, including after edits).
+  `mise run commit-lint` (`pr-title.yml` checks it, including after edits).
   GitHub appends ` (#N)` to the squash header, and CI lints the title with
   that suffix, so a title leaves room for it: at most 66 characters for a
   two-digit PR number.
@@ -295,7 +296,8 @@ and on every push to `master` CI runs it on each pushed commit
   the edit.
 - **History on `master` is linear.** No merge commits, rebase merges,
   force-pushes or direct pushes; everything lands through a squash-merged
-  PR. The required check is `ci-ok`, which aggregates every CI job.
+  PR. The required checks are `ci-ok`, which aggregates every job of `ci.yml`,
+  and `PR title`.
 - **`CHANGELOG.md` is generated.** release-please writes it from the squash
   commits; never edit it by hand. A wrong entry is fixed at its commit, not in the file: when a merged PR's squash
   commit is wrong, put the corrected message in the PR's body between
@@ -314,7 +316,7 @@ and on every push to `master` CI runs it on each pushed commit
   a `feat` or a `!` bumps the minor version, anything else the patch).
   A GitHub App opens the release PR (the `RELEASE_APP_CLIENT_ID` variable
   and the `RELEASE_APP_PRIVATE_KEY` secret), so CI runs on it like on any
-  other PR: merge it once `ci-ok` passes.
+  other PR: merge it once `ci-ok` and `PR title` pass.
 - **Release candidates.** While `prerelease` is `true` in
   `release-please-config.json`, the release PR proposes `X.Y.Z-rc.1`, and
   changes merged after that candidate is released propose `-rc.2`, and so on.
