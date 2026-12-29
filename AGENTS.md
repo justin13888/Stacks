@@ -45,8 +45,11 @@ Router/Query stack with an orval-generated typed client.
   client. Beam uses it as a git dependency pinned by `rev`, so it depends on
   neither `core` nor `api`, and [`docs/peer-protocol.md`](docs/peer-protocol.md)
   is the reference both repositories follow
-  ([ADR 0015](docs/adr/0015-stacks-beam-link-protocol.md)). Nothing in Stacks
-  calls it yet.
+  ([ADR 0015](docs/adr/0015-stacks-beam-link-protocol.md)). In `core`,
+  `peers/` knows the Beam servers the administrator named, `links/` pairs
+  accounts, and `streaming/` keeps plays and resume positions in step; in
+  `api`, `peers.rs`, `sync.rs` and `peer_lists.rs` answer Beam's signed
+  requests.
 - **Web:** Bun (package manager and scripts) + Vite 8 + React 19,
   TypeScript 7, TanStack Router + Query, Tailwind 4 design tokens, Radix
   primitives (`radix-ui`), `motion`, `@dnd-kit`, `recharts`. Tests are
@@ -99,7 +102,11 @@ api/                  stacks-api binary + library (kynos HTTP)
                       dto.rs, entries.rs (entries + watch runs), plays.rs,
                       feeds.rs (events, history, up next, calendar),
                       positions.rs (where to resume)
-    peer_lists.rs     The planned titles and favourites Beam servers read
+    connections.rs    Linking an account to Beam, unlinking, unmatched titles
+    availability.rs   What the user can play on the Beam servers they linked
+    peers.rs          What Beam servers call: the public key, signed requests
+    sync.rs           Signed: what linked Beam servers say was watched
+    peer_lists.rs     Signed: the planned titles and favourites they read
   tests/              TestClient suites per area; support/ is the harness
                       (ephemeral DB, mock metadata, mock OIDC provider,
                       the generic status sweep), also the
@@ -131,6 +138,12 @@ core/                 stacks-core domain library (no HTTP)
                       user, event and channel), dispatcher (folds, sends,
                       retries), channels/{matrix,email}, address,
                       preferences (a switch per event)
+    peers/            the Beam servers the administrator named: keys, nonces,
+                      status
+    links/            links between Stacks and Beam accounts, and pairing
+    streaming/        plays and resume positions in step with linked servers:
+                      receive, outbox, sender, merge, matching; beam.rs is
+                      the only file here that names stacks-link
     stats/            counts, activity, genre breakdown
     import_export/    backup/ (the lossless stacks-backup format: export,
                       versioned upgrade, restore), import/ (MAL XML, MAL
