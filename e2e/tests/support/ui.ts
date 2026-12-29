@@ -26,6 +26,18 @@ export async function choose(
   await page.getByRole("option", { name: option, exact: true }).click();
 }
 
+/** Picks `item` in the "More" menu of the title page of the title `name`. */
+export async function chooseFromMore(
+  page: Page,
+  name: string,
+  item: string,
+): Promise<void> {
+  await page
+    .getByRole("button", { name: `More for ${name}`, exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+
 /** The episode progress line on a show's title page ("3 of 4 episodes"). */
 export function progress(page: Page) {
   return page.getByText(/^\d+ of \d+ episodes$/);
