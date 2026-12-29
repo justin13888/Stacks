@@ -2,13 +2,17 @@ import { animate } from "motion/react";
 import { useEffect, useState } from "react";
 import { usePrefersReducedMotion } from "@/lib/motion";
 
+/** The smallest value that counts up; a smaller one is simply shown. */
+export const COUNT_UP_MIN = 100;
+
 /**
- * A number that counts up to `value` when it appears or changes. With
- * reduced motion it is simply the number.
+ * A whole number that counts up to `value` when it appears or changes, in
+ * whole steps. Below `COUNT_UP_MIN`, or with reduced motion, it is simply the
+ * number.
  */
 export function CountUp({
   value,
-  format = (n) => Math.round(n).toLocaleString(),
+  format = (n) => n.toLocaleString(),
   durationSeconds = 0.9,
 }: {
   value: number;
@@ -16,23 +20,21 @@ export function CountUp({
   durationSeconds?: number;
 }) {
   const reduced = usePrefersReducedMotion();
-  const [shown, setShown] = useState(reduced ? value : 0);
+  const animated = !reduced && value >= COUNT_UP_MIN;
+  const [shown, setShown] = useState(0);
   useEffect(() => {
-    if (reduced) {
-      setShown(value);
-      return;
-    }
+    if (!animated) return;
     const controls = animate(0, value, {
       duration: durationSeconds,
       ease: [0.22, 1, 0.36, 1],
-      onUpdate: setShown,
+      onUpdate: (n) => setShown(Math.round(n)),
     });
     return () => controls.stop();
-  }, [value, reduced, durationSeconds]);
+  }, [value, animated, durationSeconds]);
   // Assistive technology reads the final figure, not the animation.
   return (
     <>
-      <span aria-hidden>{format(shown)}</span>
+      <span aria-hidden>{format(animated ? shown : value)}</span>
       <span className="sr-only">{format(value)}</span>
     </>
   );
