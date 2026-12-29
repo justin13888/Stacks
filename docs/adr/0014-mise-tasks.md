@@ -43,7 +43,8 @@ source of truth for every command and the tools they need:
   Outside it stay the PR title (linted again on an edit, without a full run),
   the composed stack, and the `ci-ok` aggregate. CI does not run `cargo audit`:
   `mise run audit:vuln` reports without failing, and `rust.advisories` blocks
-  on every advisory `deny.toml` does not ignore.
+  on every advisory `deny.toml` does not ignore, transitive and unsound ones
+  included, in the crates the build's dependency graph reaches.
 - **Bash lives in `scripts/`.** mise renders inline `run` strings as Tera
   templates, so bash syntax such as `${#x}` cannot appear there. A task
   whose body needs more than a short POSIX command calls a script, as the
