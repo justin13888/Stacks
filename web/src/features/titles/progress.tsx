@@ -50,8 +50,8 @@ export function Progress({
     ? null
     : entry?.runs.find((r) => r.number === run - 1)?.completed;
   // The server dates a run it finishes itself by the UTC day, which can be
-  // tomorrow here. No day here can follow that one, so a rewatch started
-  // today then leaves its date to the server too.
+  // tomorrow here. No day here can follow that one, so today is accepted, and
+  // a date before that finish, however precise, is left to the server too.
   const now: RunDate = { date: today(), precision: "day" };
   const finishedAhead = lastFinished ? runDateBefore(now, lastFinished) : false;
   const watchedCount = isShow
@@ -166,7 +166,7 @@ export function Progress({
             pending={rewatch.isPending}
             onConfirm={(date) =>
               rewatch.mutateAsync(
-                finishedAhead && date.precision === "day" ? null : date,
+                lastFinished && runDateBefore(date, lastFinished) ? null : date,
               )
             }
           >
